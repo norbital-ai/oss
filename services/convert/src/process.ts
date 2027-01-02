@@ -3,6 +3,13 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { constants } from 'node:os';
 import { Context, Deferred, Effect, Schema } from 'effect';
 
+/** A promise's work, its rejection as the Error it was. */
+export const io = <A>(work: () => Promise<A>) =>
+	Effect.tryPromise({
+		try: work,
+		catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause)))
+	});
+
 /** Told the CPU, in ms, of each program a conversion or a read ran: what its workspace is billed. */
 export const SpentCpu = Context.Reference<(cpuMs: number) => void>('convert/SpentCpu', {
 	defaultValue: () => () => {}
@@ -35,6 +42,7 @@ export class ProcessFailed extends Schema.TaggedError<ProcessFailed>()('ProcessF
 
 export type ProcessOptions = {
 	readonly cwd?: string;
+	readonly env?: NodeJS.ProcessEnv;
 	readonly input?: string | Uint8Array;
 	/** In a process group of its own, stopped whole and its CPU told to `SpentCpu`. */
 	readonly detached?: boolean;
@@ -92,7 +100,8 @@ const killChild = (
 /**
  * Runs `binary` inside an Effect `acquireUseRelease` scope with optional stdin, bounded stdout/stderr capture,
  * process-group isolation (`detached`), and `Effect.timeoutOrElse`. Interruption or timeout ends the child, a group
- * by `SIGTERM` first so its CPU is still counted, and waits for exit before completing finalization.
+ * by `SIGTERM` first so its CPU is still counted, and waits for exit before completing finalization. Nothing of a group
+ * is left running once its program ended.
  */
 export const runProcess = (
 	binary: string,
@@ -134,6 +143,7 @@ export const runProcess = (
 						: ([binary, args] as const);
 					const child = spawn(file, argv, {
 						...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+						...(options.env === undefined ? {} : { env: options.env }),
 						...(detached ? { detached: true } : {}),
 						stdio: [
 							options.input === undefined ? 'ignore' : 'pipe',
@@ -249,6 +259,8 @@ export const runProcess = (
 						if (!closed) yield* Deferred.await(exited);
 						child.off('close', onExit);
 					}
+					// what it started and left running: an engine sits out the TERM, and outlives a read that ran out of memory
+					if (detached) yield* killChild(child, detached, 'SIGKILL');
 					if (detached) {
 						const cpuMs = cpuMsOf(times);
 						if (cpuMs === undefined)

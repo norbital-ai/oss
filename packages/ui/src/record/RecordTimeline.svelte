@@ -507,7 +507,7 @@ representation, or as its captured data where its schema or values no longer fit
 
 <Popover.Root bind:open={() => open, (next) => (shown = next ? 'open' : 'closed')}>
 	<Popover.Trigger
-		class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring/40 relative grid size-8 @max-sm:size-11 shrink-0 place-items-center rounded-md outline-none focus-visible:ring-2"
+		class="text-muted-foreground hover:bg-muted hover:text-foreground active:scale-[0.98] active:bg-muted focus-visible:ring-ring/40 relative grid size-9 shrink-0 place-items-center rounded-md transition-[color,background-color,scale] outline-none focus-visible:ring-2 md:size-8"
 		aria-label={msg(fuselage, 'record.history')}
 		title={latest > 0
 			? msg(fuselage, 'record.revisionOf', {

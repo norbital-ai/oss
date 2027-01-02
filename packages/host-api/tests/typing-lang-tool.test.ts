@@ -529,6 +529,17 @@ describe('workspace_lang over a real compiler', () => {
 						}
 					}),
 					'@acme/kit/index.d.ts': 'export type Kit = 1;',
+					// (what a type expression may name without importing it comes from Fuselage)
+					'@norbital-ai/fuselage/build/script-types.d.ts': [
+						"declare module '@norbital-ai/fuselage' {",
+						...[
+							...['CreateInput', 'ImportInput', 'InputOf', 'Names', 'OrderBy', 'QueryAnswer'],
+							...['QueryRead', 'QueryRow', 'Row', 'StartInput', 'StartOutput', 'StoredRow'],
+							...['UpdateInput', 'ValueOf', 'Where', 'WriteInput', 'WriteOutput', 'ModelLiteral']
+						].map((name) => `export type ${name} = 1;`),
+						'export function query(): void;',
+						'}'
+					].join('\n'),
 					'@acme/kit/table.d.ts': 'export type Table = 1;'
 				});
 				const files = new Map([
@@ -546,6 +557,18 @@ describe('workspace_lang over a real compiler', () => {
 				).toMatchObject(
 					answered({
 						hint: 'No such module. @acme/kit exports exactly: @acme/kit, @acme/kit/table.'
+					})
+				);
+				// a name no one imported is told what the SDK has near it, and how each is named
+				expect(yield* call({ op: 'type', type: ['QueryTree'] })).toMatchObject(
+					answered({
+						code: 'invalid_type',
+						hint: "No type is called 'QueryTree' here. Near it import('@norbital-ai/fuselage') has: typeof import('package').query, QueryRow, QueryRead, QueryAnswer."
+					})
+				);
+				expect(yield* call({ op: 'type', type: ['ModelLiteral'] })).toMatchObject(
+					answered({
+						hint: expect.stringContaining("import('@norbital-ai/fuselage') has: ModelLiteral")
 					})
 				);
 				expect(yield* call({ op: 'diagnostics', path: ['src/a.ts', 'src/none.ts'] })).toMatchObject(

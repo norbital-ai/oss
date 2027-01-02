@@ -6,7 +6,9 @@ import {
 	HistoryTableMetadata,
 	index_column,
 	SYSTEM_COLUMN_SET,
-	type Json
+	type Json,
+	isJsonList,
+	isJsonObject
 } from '@norbital-ai/store';
 
 import { input_schema } from '@norbital-ai/store/kind';
@@ -30,18 +32,15 @@ export type HistoricalValue = {
 	readonly value: Json;
 };
 
-const json_object = (value: Json | undefined): value is Readonly<Record<string, Json>> =>
-	value !== undefined && value !== null && typeof value === 'object' && !Array.isArray(value);
-const json_list = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
 const decode_kind = Schema.decodeUnknownResult(FieldSpec, { onExcessProperty: 'error' });
 /** Project only validated current reference metadata for display; unsupported archived descriptors stay raw. */
 function historical_descriptor(value: Json): Json {
-	if (!json_object(value)) return value;
+	if (!isJsonObject(value)) return value;
 	const descriptor: Record<string, Json> = { ...value };
 	if (value['kind'] === 'ref' && Result.isSuccess(decode_kind(value)))
 		for (const key of ['on_delete', 'owned', 'inverse', 'where']) delete descriptor[key];
 	const fields = (members: Json): Json =>
-		!json_object(members)
+		!isJsonObject(members)
 			? members
 			: Object.fromEntries(
 					Object.entries(members).map(([name, kind]) => [name, historical_descriptor(kind)])
@@ -50,11 +49,11 @@ function historical_descriptor(value: Json): Json {
 		if (value['fields'] !== undefined) descriptor['fields'] = fields(value['fields']);
 		if (value['rest'] !== undefined) descriptor['rest'] = historical_descriptor(value['rest']);
 	} else if (value['kind'] === 'union') {
-		if (json_object(value['arms']))
+		if (isJsonObject(value['arms']))
 			descriptor['arms'] = Object.fromEntries(
 				Object.entries(value['arms']).map(([tag, members]) => [tag, fields(members)])
 			);
-		if (json_list(value['of'])) descriptor['of'] = value['of'].map(historical_descriptor);
+		if (isJsonList(value['of'])) descriptor['of'] = value['of'].map(historical_descriptor);
 	} else if (value['kind'] === 'record' && value['of'] !== undefined)
 		descriptor['of'] = historical_descriptor(value['of']);
 	else if (value['kind'] === 'json' && value['shape'] !== undefined)

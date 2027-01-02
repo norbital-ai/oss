@@ -1,6 +1,7 @@
-// The Code Mode SDK as the model reads it: one commented TypeScript reference, the same bytes for every workspace. `ctx`
-// is the pages' client and an automation's facilities; what a workspace adds to it (its models, relations, automations) is the catalogue's and
-// `describe_workspace`'s. The checker (`TypingPort.check_script`) holds a script to the client's exact types.
+// The Code Mode SDK as the model reads it: one commented TypeScript reference of the members of `ctx` a conversation holds.
+// `ctx` is the pages' client and an automation's facilities; what a workspace adds to it (its models, relations,
+// automations) is the catalogue's and `describe_workspace`'s. The checker (`TypingPort.check_script`) holds a script to the
+// client's exact types.
 import { LIMITS } from '../contracts.ts';
 import { SCRIPT_VALUES } from './code-mode-scope.ts';
 import { CLIENT_ANSWERS, CLIENT_MEMBERS, type ToolCall } from './tools.generated.ts';
@@ -107,7 +108,7 @@ const MEMBERS: readonly {
 		group: 'settings',
 		answer: 'Settings',
 		about:
-			'get answers { agent, retention, access, signup, disabled_automations }. A set_* takes the keys it changes; the person confirms each.'
+			'get answers { agent, retention, access, theme, alerts, signup, disabled_automations }. A set_* takes the keys it changes; the person confirms each.'
 	},
 	{ group: 'web', about: 'A public page as text; raw: its markup and links too.' },
 	{

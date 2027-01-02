@@ -260,7 +260,7 @@
 	</Popover.Trigger>
 	<Popover.Content
 		align="start"
-		class="flex w-64 flex-col gap-1 p-1"
+		class="flex w-64 max-w-[calc(100vw-1rem)] flex-col gap-1 p-1"
 		aria-label={msg(fuselage, 'view.field')}
 		data-field-list
 		onkeydown={keydown}
@@ -269,6 +269,11 @@
 			bind:this={search}
 			class="border-input bg-background h-8 w-full rounded-sm border px-2 text-sm outline-none"
 			type="search"
+			inputmode="search"
+			enterkeyhint="search"
+			autocomplete="off"
+			autocorrect="off"
+			spellcheck={false}
 			role="combobox"
 			aria-autocomplete="list"
 			aria-controls={lb.id}

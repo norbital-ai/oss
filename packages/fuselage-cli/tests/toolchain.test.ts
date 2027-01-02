@@ -1,12 +1,7 @@
 import { describe, expect, it } from '@effect/vitest';
 import * as BunServices from '@effect/platform-bun/BunServices';
 import { Effect, FileSystem, Path, Schema } from 'effect';
-import { lower_guest_module } from '@norbital-ai/host-api/node/guest-hooks';
-import {
-	LOCKFILE_NAMES,
-	detectPackageManager,
-	resolveBuildToolchain
-} from '../src/cli/toolchain.kernel.ts';
+import { detectPackageManager } from '../src/cli/toolchain.kernel.ts';
 import { checkTemplates, delegateTemplate, discoverTemplates } from '../src/cli/templates.ts';
 import { clientKey } from '../src/compiler/artifact/index.ts';
 import { compile } from '../src/compiler/check/index.ts';
@@ -23,69 +18,13 @@ const metadata = {
 	tags: []
 };
 
-describe('toolchain kernel & multi-PM / bundler support', () => {
-	it('resolves package manager precedence and install commands', () => {
-		expect(LOCKFILE_NAMES).toEqual([
-			'bun.lock',
-			'pnpm-lock.yaml',
-			'package-lock.json',
-			'yarn.lock'
-		]);
-		expect(detectPackageManager({ lockfiles: [] })).toEqual({
-			pm: 'bun',
-			frozenInstallArgs: ['install', '--frozen-lockfile'],
-			installArgs: ['install']
-		});
-		expect(detectPackageManager({ lockfiles: ['package-lock.json'] })).toEqual({
-			pm: 'npm',
-			frozenInstallArgs: ['ci'],
-			installArgs: ['install']
-		});
-		expect(detectPackageManager({ lockfiles: ['yarn.lock'] })).toEqual({
-			pm: 'yarn',
-			frozenInstallArgs: ['install', '--immutable'],
-			installArgs: ['install']
-		});
-		expect(
-			detectPackageManager({
-				packageManagerField: 'pnpm@10.2.0+sha256.deadbeef',
-				lockfiles: ['package-lock.json']
-			})
-		).toEqual({
-			pm: 'pnpm',
-			frozenInstallArgs: ['install', '--frozen-lockfile'],
-			installArgs: ['install']
-		});
-		expect(
-			detectPackageManager({
-				override: 'npm',
-				packageManagerField: 'pnpm@10.2.0',
-				lockfiles: ['bun.lock']
-			})
-		).toEqual({
-			pm: 'npm',
-			frozenInstallArgs: ['ci'],
-			installArgs: ['install']
-		});
-	});
-
-	it('gates --bundler=bun and --aot strictly to Bun while allowing vite everywhere', () => {
-		expect(resolveBuildToolchain({ bundler: 'vite', aot: false, isBun: false })).toEqual({
-			ok: true,
-			bundler: 'vite',
-			emitAot: false
-		});
-		expect(resolveBuildToolchain({ bundler: 'bun', aot: true, isBun: true })).toEqual({
-			ok: true,
-			bundler: 'bun',
-			emitAot: true
-		});
-		const noBunBundler = resolveBuildToolchain({ bundler: 'bun', aot: false, isBun: false });
-		expect(noBunBundler.ok).toBe(false);
-		const noBunAot = resolveBuildToolchain({ bundler: 'vite', aot: true, isBun: false });
-		expect(noBunAot.ok).toBe(false);
-		const noBunBoth = resolveBuildToolchain({ bundler: 'bun', aot: true, isBun: false });
-		expect(noBunBoth.ok).toBe(false);
+describe('toolchain kernel & multi-PM support', () => {
+	it('hands the package manager each install argument by itself', () => {
+		const frozen = (lockfile: string) =>
+			detectPackageManager({ lockfiles: [lockfile] }).frozenInstallArgs;
+		expect(frozen('bun.lock')).toEqual(['install', '--frozen-lockfile']);
+		expect(frozen('pnpm-lock.yaml')).toEqual(['install', '--frozen-lockfile']);
+		expect(frozen('yarn.lock')).toEqual(['install', '--immutable']);
 	});
 
 	it.live('templates check & delegate detect pnpm, npm, yarn lockfiles and --pm override', () =>
@@ -151,12 +90,12 @@ describe('toolchain kernel & multi-PM / bundler support', () => {
 	);
 
 	it.live(
-		'bundles guest.mjs with --bundler=bun in parity with vite (manifest, ?bytes, generator edge, node-import wall, clientKey)',
+		'bundles the guest with its ?bytes assets, refuses a node import, and keys the client by any lockfile',
 		() =>
 			Effect.gen(function* () {
 				const fs = yield* FileSystem.FileSystem;
 				const path = yield* Path.Path;
-				const root = yield* fs.makeTempDirectoryScoped({ prefix: 'fuselage-bun-bundler-' });
+				const root = yield* fs.makeTempDirectoryScoped({ prefix: 'fuselage-guest-bundle-' });
 				yield* fs.makeDirectory(path.join(root, 'src', 'data', 'model', 'item'), {
 					recursive: true
 				});
@@ -217,40 +156,22 @@ export default automation({
 `
 				);
 
-				const viteResult = yield* compile(root, {
-					migrations: { kind: 'generate' },
-					timing: false,
-					bundler: 'vite'
-				});
-				expect(viteResult.errors).toEqual([]);
-				expect(viteResult.manifest).toBeDefined();
-				expect(viteResult.guest).toBeDefined();
-
-				const bunResult = yield* compile(root, {
-					migrations: { kind: 'verify' },
-					timing: false,
-					bundler: 'bun'
-				});
-				expect(bunResult.errors).toEqual([]);
-				expect(bunResult.manifest).toEqual(viteResult.manifest);
-				expect(bunResult.guest).toBeDefined();
-				expect(Object.keys(bunResult.guest?.assets ?? {})).toEqual(
-					Object.keys(viteResult.guest?.assets ?? {})
-				);
-				// Both guest bundles must lower cleanly into classic guest scripts.
-				const loweredBun = lower_guest_module(bunResult.guest?.source ?? '');
-				expect(loweredBun).toContain('Object.freeze');
+				const built = yield* compile(root, { migrations: { kind: 'generate' }, timing: false });
+				expect(built.errors).toEqual([]);
+				expect(
+					Object.values(built.guest?.assets ?? {}).map((bytes) => new TextDecoder().decode(bytes))
+				).toEqual(['hello-bytes']);
 
 				// `clientKey` hashes whichever lockfile from LOCKFILE_NAMES exists (here pnpm-lock.yaml).
 				const { files } = yield* discover(root);
-				const manifest = viteResult.manifest;
+				const manifest = built.manifest;
 				if (manifest === undefined) return yield* Effect.fail(new Error('Expected manifest'));
 				const keyBefore = yield* clientKey(root, 'Toolchain fixture', manifest, files);
 				yield* fs.writeFileString(path.join(root, 'pnpm-lock.yaml'), 'lockfileVersion: 9.1\n');
 				const keyAfter = yield* clientKey(root, 'Toolchain fixture', manifest, files);
 				expect(keyAfter).not.toBe(keyBefore);
 
-				// Node builtin imports are rejected identically under --bundler=bun.
+				// guest code runs in the isolate, which has no node modules
 				yield* fs.writeFileString(
 					path.join(root, 'src', 'automation', '+bad.automation.ts'),
 					`import { readFileSync } from 'node:fs';
@@ -264,12 +185,8 @@ export default automation({
 });
 `
 				);
-				const badBun = yield* compile(root, {
-					migrations: { kind: 'verify' },
-					timing: false,
-					bundler: 'bun'
-				});
-				expect(badBun.errors.some((e) => e.code === 'guest/node-import')).toBe(true);
+				const bad = yield* compile(root, { migrations: { kind: 'verify' }, timing: false });
+				expect(bad.errors.some((e) => e.code === 'guest/node-import')).toBe(true);
 			}).pipe(Effect.scoped, Effect.provide(BunServices.layer))
 	);
 });

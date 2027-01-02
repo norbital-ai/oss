@@ -214,3 +214,51 @@ it.effect('retains search-index metadata in public hydration', () =>
 		expect(decoded.boot.catalog).toEqual(catalog);
 	})
 );
+
+it.effect(
+	'offers to describe a filter in words to internal members alone, where AI is set up',
+	() =>
+		Effect.gen(function* () {
+			const baseBoot = {
+				workspace: { name: 'Acme', locale: 'en', tz: 'UTC' },
+				actor: {
+					kind: 'member' as const,
+					id: 'alice',
+					email: 'alice@example.com',
+					phone: null,
+					external: false,
+					teams: [],
+					team_path: [],
+					admin: false,
+					party: null
+				},
+				policies: ['staff'],
+				name: 'Alice',
+				admin: false,
+				preview: null,
+				nav: [],
+				surfaces: { agent: false, studio: false, inbox: false, runs: false, settings: false },
+				kiosks: [],
+				envoys: {},
+				startable: [],
+				search: [],
+				push: null,
+				visitor: null,
+				catalog: {},
+				automations: {},
+				read_catalog: { models: {}, queries: {} },
+				operation_outputs: { automations: {} },
+				contract: 'c1'
+			};
+			const loc = { base: '', location: { pathname: '/app/x', search: '' }, kiosk: null };
+			expect((yield* toPublicBoot(baseBoot, loc)).describe).toBe(true);
+			expect(
+				(yield* toPublicBoot({ ...baseBoot, actor: { ...baseBoot.actor, external: true } }, loc))
+					.describe
+			).toBe(false);
+			expect((yield* toPublicBoot(baseBoot, { ...loc, kiosk: 'front-desk' })).describe).toBe(false);
+			expect((yield* toPublicBoot({ ...baseBoot, ai_unconfigured: true }, loc)).describe).toBe(
+				false
+			);
+		})
+);

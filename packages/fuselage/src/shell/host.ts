@@ -41,7 +41,6 @@ import {
 	Activation,
 	AgentHost,
 	Agents,
-	Deadlines,
 	Guest,
 	Live,
 	Manifest,
@@ -49,6 +48,7 @@ import {
 	HostIdentity,
 	RunEnds,
 	Runs,
+	Wake,
 	type Authenticated
 } from '../engine/services.ts';
 import { Syncs } from '../engine/sync/index.ts';
@@ -124,7 +124,8 @@ import {
 	canonical_path,
 	under
 } from '../protocol/wire.ts';
-import { agentConfigSql, bootNamesSql, instanceOwnerSql, memberNameSql } from './host.sql.ts';
+import { ownerSql } from '../engine/integrations/links.sql.ts';
+import { agentConfigSql, bootNamesSql, memberNameSql } from './host.sql.ts';
 import { inbox } from './inbox/data.ts';
 import { syncNoticeReader } from '../engine/notifications/rows.ts';
 import { instance_messages } from './integration/messages.ts';
@@ -179,8 +180,7 @@ import {
 import { signsIn } from '../engine/agent/browser.ts';
 import { logPage, runLog } from '../engine/log-read.ts';
 import { auditLine, AuditRead, LogsRead } from '../protocol/workspace-client.ts';
-import { alertsState, saveAlertSettings } from '../engine/notifications/workspace.ts';
-import { WorkspaceAlerts } from '../protocol/shell-schemas.ts';
+import { alertsState } from '../engine/notifications/workspace.ts';
 import { Audit } from '../engine/audit.ts';
 import { audited, auditContext } from '../engine/audit-operation.ts';
 
@@ -205,10 +205,6 @@ type TurnstileShape = {
 	readonly verify: (token: string, ip: string) => Effect.Effect<boolean, Unavailable>;
 };
 export class Turnstile extends Context.Service<Turnstile, TurnstileShape>()('fuselage/Turnstile') {
-	static readonly dev = Layer.succeed(Turnstile, {
-		site_key: 'dev',
-		verify: (token: string) => Effect.succeed(token === 'dev-pass')
-	});
 	/** The host's challenge facility; `off` verifies none (a challenged app's visitors are refused). */
 	static fromAbi(challenge: Challenge | Off): Layer.Layer<Turnstile> {
 		return Layer.succeed(
@@ -408,7 +404,7 @@ const refused = (code: string, message: string, status: number, retryAfter?: num
 		status,
 		retryAfter === undefined ? {} : { 'retry-after': String(retryAfter) }
 	);
-const duplicateCredentials = (
+export const duplicateCredentials = (
 	request: HttpServerRequest.HttpServerRequest,
 	names: ReadonlySet<string>
 ): boolean => {
@@ -531,10 +527,10 @@ const makeShell = Effect.gen(function* () {
 		logs = yield* Logs,
 		audit = yield* Audit,
 		grants = yield* RenderGrants,
-		ai = Option.getOrUndefined(yield* Effect.serviceOption(Ai)),
-		ends = Option.getOrUndefined(yield* Effect.serviceOption(RunEnds)),
-		deadlines = Option.getOrUndefined(yield* Effect.serviceOption(Deadlines));
-	const hasSystem1 = ai !== undefined && Ai.hasSystem1(ai);
+		agents = yield* Agents,
+		ends = yield* RunEnds,
+		wake = yield* Wake;
+	const hasSystem1 = Ai.hasSystem1(yield* Ai);
 	const readNotice = syncNoticeReader(m.messages);
 	const reads = yield* Reads;
 	/** What a request leaves behind without waiting for it. */
@@ -1048,7 +1044,7 @@ const makeShell = Effect.gen(function* () {
 				x.authority !== null && actor !== undefined && actor.kind === 'member'
 					? { auth: x.authority, actor }
 					: null;
-			if (me !== null) {
+			if (opened._tag === 'Member' && me !== null) {
 				const kioskAuth = opened.authority;
 				const b = {
 					...(yield* bootFor(
@@ -1513,7 +1509,7 @@ const makeShell = Effect.gen(function* () {
 	) {
 		const found = yield* db.one(
 			Schema.Struct({ owner: Schema.NullOr(Schema.String) }),
-			instanceOwnerSql(instance)
+			ownerSql(instance)
 		);
 		if (Option.isNone(found))
 			return yield* Effect.fail(
@@ -1701,8 +1697,6 @@ const makeShell = Effect.gen(function* () {
 				const budget = yield* rateLimits.charge(charges, now);
 				if (!budget.ok) return rateLimitedResponse(budget.retryAfter);
 				yield* rateLimits.save({ charges, now });
-				const agents = yield* Effect.serviceOption(Agents);
-				if (Option.isNone(agents)) return refused('unavailable', 'Norbius is unavailable.', 503);
 				const actorId = auth.actor.id;
 				const zh = input.locale.toLowerCase().startsWith('zh');
 				const labelOf = (en: string, cnText: string) => (zh ? cnText : en);
@@ -1741,7 +1735,7 @@ const makeShell = Effect.gen(function* () {
 							return undefined;
 						};
 						const replyResult = yield* Effect.result(
-							agents.value.guide({
+							agents.guide({
 								authority: current,
 								goal: input.goal,
 								locale: input.locale,
@@ -2081,7 +2075,7 @@ const makeShell = Effect.gen(function* () {
 							...auditContext(auth, body)
 						},
 						setAutomationEnabled(
-							{ manifest: m, db: h.db, publish: live.publish, ends, deadlines },
+							{ manifest: m, db: h.db, publish: live.publish, ends, wake },
 							body.automation,
 							body.enabled
 						)
@@ -2142,22 +2136,6 @@ const makeShell = Effect.gen(function* () {
 					return refused('forbidden', 'Only administrators manage workspace alerts.', 403);
 				return json({ value: yield* alertsState(h.db) });
 			}
-			case 'POST /alerts': {
-				if (!auth.admin || auth.actor.kind !== 'member')
-					return refused('forbidden', 'Only administrators manage workspace alerts.', 403);
-				const next = yield* requestBody(request, WorkspaceAlerts);
-				return json({
-					value: yield* audited(
-						h.db,
-						{
-							category: 'identity',
-							action: 'alerts.save',
-							...auditContext(auth, next)
-						},
-						saveAlertSettings(h.db, next)
-					).pipe(Effect.provideService(Audit, audit))
-				});
-			}
 			case 'GET /settings':
 				return json({ value: yield* settings(h, m, auth, secrets, hasSystem1) });
 			case 'GET /settings/retention-preview':
@@ -2189,7 +2167,7 @@ const makeShell = Effect.gen(function* () {
 							currentSessionToken: x.token,
 							publish: live.publish,
 							ends,
-							deadlines
+							wake
 						})
 					).pipe(Effect.provideService(Audit, audit))
 				});
@@ -2525,8 +2503,7 @@ const makeShell = Effect.gen(function* () {
 								)?.approvals?.find((held) => held.id === chosen.id)
 							: undefined;
 				const value = yield* hostCall(() => studio.run(auth, op.value));
-				const agents = yield* Effect.serviceOption(Agents);
-				if (decided !== undefined && auth.actor.kind === 'member' && Option.isSome(agents)) {
+				if (decided !== undefined && auth.actor.kind === 'member') {
 					const action =
 						decided.op.op === 'change.merge'
 							? 'merge'
@@ -2537,7 +2514,7 @@ const makeShell = Effect.gen(function* () {
 						chosen.op === 'approval.decide' && chosen.kind === 'approved'
 							? `The person approved your ${action}. It is running; check its status for progress.`
 							: `The person rejected your ${action}; it did not run. Do not ask again unless something changed.`;
-					yield* agents.value
+					yield* agents
 						.notify({
 							conversation: decided.conversation,
 							text,
@@ -2704,8 +2681,6 @@ const makeShell = Effect.gen(function* () {
 			)
 				return refused('forbidden', 'Use the managed Bulletin.', 403);
 			const body = request.method === 'GET' ? {} : yield* requestBody(request, Body);
-			const agents =
-				c.ai === false ? undefined : Option.getOrUndefined(yield* Effect.serviceOption(Agents));
 			return json({
 				value: yield* bulletin.handle(
 					auth.actor.id,
@@ -2714,13 +2689,19 @@ const makeShell = Effect.gen(function* () {
 					request.method,
 					suffix.slice('/bulletin/'.length),
 					body,
-					agents
+					c.ai === false ? undefined : agents
 				)
 			});
 		}
 		if (suffix === '/studio/ext' || suffix.startsWith('/studio/ext/')) {
 			const handleExt = c.studio?.handle?.bind(c.studio);
-			if (!s.studio || handleExt === undefined)
+			if (
+				!s.studio ||
+				handleExt === undefined ||
+				auth.agent !== undefined ||
+				auth.kiosk !== undefined ||
+				auth.render === true
+			)
 				return refused(
 					'forbidden',
 					'Host extensions are for workspace members on a host that serves them.',
@@ -2858,13 +2839,12 @@ const makeShell = Effect.gen(function* () {
 			)
 		);
 	const bootFailure = (request: HttpServerRequest.HttpServerRequest) =>
-		request.method === 'GET' && requestUrl(request).pathname === SHELL
+		// (a failure is being answered here, so a path that is no URL must not throw again)
+		request.method === 'GET' && URL.parse(request.url, 'http://fuselage.local')?.pathname === SHELL
 			? { workspace: shellWorkspace() }
 			: {};
 	return { authority, handle, publicPage };
 });
-/** The one shell's way to resolve a caller: what it remembers of them lives as long as the shell does. */
-export const session_authority = Effect.map(makeShell, (shell) => shell.authority);
 export const authority_of = (request: HttpServerRequest.HttpServerRequest) =>
 	Effect.flatMap(SessionAuthority, (session) => session.of(request)).pipe(
 		Effect.map(Option.getOrNull)

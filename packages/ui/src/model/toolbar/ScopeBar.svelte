@@ -37,6 +37,7 @@ popover trigger that surfaces an active-count indicator whenever non-default fil
 
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import type { Attachment } from 'svelte/attachments';
 	import { Button } from '../../primitives/button/index.js';
 	import * as Popover from '../../primitives/popover/index.js';
 	import Glyph from '../../primitives/icon/Glyph.svelte';
@@ -62,16 +63,81 @@ popover trigger that surfaces an active-count indicator whenever non-default fil
 
 	const triggerLabel = $derived(overflow_label ?? t('moreFilters'));
 	const activeCount = $derived(overflow.hidden_active_count);
+
+	// Keep each control mounted once in a detached off-document shelf when folded so component
+	// state survives collapse/expand and popover close/open without duplicating IDs in `document`.
+	let parking: HTMLElement | null = null;
+	const itemNodes = new Map<string, HTMLElement>();
+	let measured = $state(false);
+
+	const detachParking: Attachment<HTMLElement> = (el) => {
+		parking = el;
+		el.remove();
+		return () => {
+			if (parking === el) parking = null;
+		};
+	};
+
+	const registerItem =
+		(key: string): Attachment<HTMLElement> =>
+		(el) => {
+			itemNodes.set(key, el);
+			return () => {
+				if (itemNodes.get(key) === el) itemNodes.delete(key);
+			};
+		};
+
+	const adoptItem =
+		(key: string, popover = false): Attachment<HTMLElement> =>
+		(slot) => {
+			const node = itemNodes.get(key);
+			if (node === undefined) return;
+			node.dataset.scopeInPopover = popover ? 'true' : '';
+			slot.append(node);
+			overflow.remeasure();
+			return () => {
+				if (node.parentNode === slot) {
+					delete node.dataset.scopeInPopover;
+					parking?.append(node);
+				}
+			};
+		};
+
+	const revealAfterMeasure: Attachment<HTMLElement> = () => {
+		if (typeof requestAnimationFrame === 'undefined') {
+			measured = true;
+			return;
+		}
+		const frame = requestAnimationFrame(() => {
+			measured = true;
+		});
+		return () => cancelAnimationFrame(frame);
+	};
 </script>
+
+<!-- Detached live shelf: controls stay mounted once across inline <-> More popover transitions. -->
+<div hidden {@attach detachParking}>
+	{#each items as item (item.key)}
+		<div
+			class="flex min-w-0 items-center data-[scope-in-popover=true]:w-full data-[scope-in-popover=true]:[&>*]:w-full! data-[scope-in-popover=true]:[&>*]:max-w-full"
+			data-scope-content={item.key}
+			{@attach registerItem(item.key)}
+		>
+			{@render item.snippet()}
+		</div>
+	{/each}
+</div>
 
 <div
 	role="group"
 	aria-label={label}
 	{@attach overflow.container}
+	{@attach revealAfterMeasure}
 	data-scope-bar
 	data-scope-overflow={overflow.has_overflow ? 'true' : undefined}
 	class={cn(
-		'flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-clip',
+		'flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-clip transition-opacity duration-75',
+		!measured && items.length > 1 && 'opacity-0',
 		align === 'end' ? 'justify-end' : 'justify-start',
 		className
 	)}
@@ -80,10 +146,9 @@ popover trigger that surfaces an active-count indicator whenever non-default fil
 		<div
 			class="flex shrink-0 items-center"
 			data-scope-item={item.key}
+			{@attach adoptItem(item.key)}
 			{@attach overflow.item(item.key)}
-		>
-			{@render item.snippet()}
-		</div>
+		></div>
 	{/each}
 	{#if overflow.has_overflow}
 		<Popover.Root bind:open={overflow.more_open}>
@@ -121,7 +186,7 @@ popover trigger that surfaces an active-count indicator whenever non-default fil
 						{#if item.label}
 							<span class="text-xs font-medium text-muted-foreground">{item.label}</span>
 						{/if}
-						{@render item.snippet()}
+						<div class="min-w-0 w-full" {@attach adoptItem(item.key, true)}></div>
 					</div>
 				{/each}
 			</Popover.Content>

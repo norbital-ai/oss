@@ -33,9 +33,7 @@ export function bindWalkthrough(x: ToolContext, add: AddTool): void {
 		if (a.preview !== undefined)
 			return err('Walkthroughs are unavailable while previewing another role.');
 		// no goal is the overview, which the shell plans from the member's reachable targets with no model
-		const goal = i.goal?.trim() ?? '';
-		if (goal.length > 600) return err('Keep the walkthrough goal within 600 characters.');
-		return ok({ walkthrough: true, goal });
+		return ok({ walkthrough: true, goal: i.goal?.trim() ?? '' });
 	});
 }
 
@@ -52,8 +50,12 @@ export function bindNotifyMe(x: ToolContext, add: AddTool, member: string): void
 	});
 }
 
+/** The conversation's plan as it stands, and the way to keep the next one. */
+type Planning = Pick<ToolContext, 'setPlan'> & {
+	readonly conv: Pick<ToolContext['conv'], 'plan'>;
+};
 function* updatePlan(
-	x: ToolContext,
+	x: Planning,
 	{ body, patch, expected_revision }: InputOf<typeof updatePlanTool>
 ): Handling {
 	const { plan } = x.conv,
@@ -68,10 +70,10 @@ function* updatePlan(
 	const count = plan.body.split(patch.old).length - 1;
 	if (count === 0) return err('That passage is not in the plan.');
 	if (count > 1) return err('That passage occurs more than once; quote more of it.');
-	return yield* save(plan.body.replace(patch.old, patch.new));
+	return yield* save(plan.body.replace(patch.old, () => patch.new));
 }
 
-export function bindUpdatePlan(x: ToolContext, add: AddTool): void {
+export function bindUpdatePlan(x: Planning, add: AddTool): void {
 	add(updatePlanTool, (i) => updatePlan(x, i));
 }
 
@@ -105,31 +107,55 @@ const taskReply = (
 		'</task>'
 	].join('\n');
 
-function* startTask({ agents, subagent }: ToolContext, i: InputOf<typeof taskTool>): Handling {
-	const { task_id: task, prompt, description, subagent_type: agent = 'general' } = i;
-	if (!prompt?.trim()) return err("task action 'start' requires prompt.");
-	if (!agents.includes(agent))
-		return err(
-			`Unknown agent type: ${agent} is not a valid agent type. Agent types: ${agents.join(', ')}`
-		);
-	const started = yield* subagent.task({
+/** What a task may be, and the way to start and follow one. */
+type Delegating = Pick<ToolContext, 'envoys' | 'subagent'>;
+const GENERAL = 'general';
+/** The agent a task names, by an envoy's name or its id; or why it names none. */
+const agentOf = (
+	{ envoys }: Delegating,
+	asked: string
+): { readonly agent: string } | { readonly error: string } => {
+	if (asked === GENERAL) return { agent: GENERAL };
+	const [one, other] = envoys.filter(({ id, name }) => id === asked || name === asked);
+	if (one === undefined)
+		return {
+			error: `No agent '${asked}'. subagent_type is one of: ${[GENERAL, ...envoys.map(({ name }) => name)].join(', ')}.`
+		};
+	return other === undefined
+		? { agent: one.id }
+		: { error: `Two envoys are named '${asked}': give the id of one, ${one.id} or ${other.id}.` };
+};
+
+type TaskInput = InputOf<typeof taskTool>;
+function* startTask(
+	x: Delegating,
+	{ description, prompt, subagent_type = GENERAL }: Extract<TaskInput, { readonly action: 'start' }>
+): Handling {
+	if (prompt.trim() === '') return err("task action 'start' requires prompt.");
+	const named = agentOf(x, subagent_type);
+	if ('error' in named) return err(named.error);
+	const started = yield* x.subagent.start({
 		description: description ?? prompt.slice(0, 60),
 		prompt,
-		agent,
-		task
+		agent: named.agent
 	});
 	if ('error' in started) return err(started.error);
-	return ok(taskReply(started.id, TASK_REPLY[started.running ? 'running' : 'started']));
+	return ok(taskReply(started.id, TASK_REPLY.started));
 }
 
-export function bindTask(x: ToolContext, add: AddTool): void {
+export function bindTask(x: Delegating, add: AddTool): void {
 	add(taskTool, function* (i) {
-		const { action = 'start', task_id: task } = i;
-		if (action === 'start') return yield* startTask(x, i);
-		if (task?.trim()) return ok(yield* x.subagent[action](task));
-		return action === 'read'
-			? ok({ tasks: yield* x.subagent.list() })
-			: err("task action 'stop' requires task_id.");
+		if (i.action === 'start') return yield* startTask(x, i);
+		const { action, prompt, task_id: task } = i;
+		if (!task?.trim())
+			return action === 'read'
+				? ok({ tasks: yield* x.subagent.list() })
+				: err(`task action '${action}' requires task_id.`);
+		if (action !== 'tell') return ok(yield* x.subagent[action](task));
+		if (!prompt?.trim()) return err("task action 'tell' requires prompt.");
+		const told = yield* x.subagent.tell(task, prompt);
+		if ('error' in told) return err(told.error);
+		return ok(taskReply(task, TASK_REPLY[told.running ? 'running' : 'started']));
 	});
 }
 

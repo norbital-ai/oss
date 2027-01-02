@@ -92,6 +92,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 	} from '../behaviors/sheet.kernel.js';
 	import { pendingUnload } from '../form/unload.js';
 	import { Button } from '../primitives/button/index.js';
+	import EmptyState from '../primitives/empty-state/EmptyState.svelte';
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import SteadyLabel from '../primitives/steady-label/steady-label.svelte';
 	import { ui_text } from '../primitives/utils.js';
@@ -118,6 +119,8 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 	let activeCell = $state<GridCell | null>(null);
 	/** The day the phone shows; until one is picked, today's when it is here. */
 	let mobileDay = $state<string | null>(null);
+	/** Value present when a mobile cell input was focused, so Escape restores it even after live staging. */
+	let mobileFocusOrigin: { readonly key: string; readonly value: string } | null = null;
 	let dragMode = $state<DragMode>('none');
 	let sheet = $state<Staged<string>>(noStaged());
 	const staged = $derived(sheet.edits);
@@ -199,7 +202,8 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 
 	function stageBatch(
 		edits: readonly { readonly row: number; readonly col: number; readonly raw: string }[],
-		done?: 'matrixFilled' | 'matrixPasted'
+		done?: 'matrixFilled' | 'matrixPasted',
+		options?: { readonly silent?: boolean }
 	): { readonly applied: number; readonly skipped: number; readonly invalid: number } {
 		if (!canWrite || edits.length === 0) return { applied: 0, skipped: edits.length, invalid: 0 };
 		const verdicts: Verdict<string>[] = [];
@@ -225,7 +229,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 		const step = stage(sheet, verdicts);
 		sheet = step.state;
 		const { applied, skipped, invalid, refusal: firstErr } = step;
-		if (applied === 0 && firstErr !== null) {
+		if (applied === 0 && firstErr !== null && options?.silent !== true) {
 			toast.error(firstErr);
 		} else if (done !== undefined && applied > 0) {
 			const parts = [fill(t(done), { n: applied })];
@@ -616,7 +620,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 			<thead class="bg-surface-table-header sticky top-0 z-20">
 				<tr>
 					<th
-						class="bg-surface-table-header sticky left-0 z-30 min-w-44 border-r px-3 py-1.5 text-left font-medium text-muted-foreground"
+						class="bg-surface-table-header sticky left-0 z-30 min-w-44 max-w-[14rem] border-r px-3 py-1.5 text-left font-medium text-muted-foreground"
 					>
 						{t('matrixItem')}
 					</th>
@@ -651,9 +655,16 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 				</tr>
 			</thead>
 			<tbody>
+				{#if rows.length === 0 || columns.length === 0}
+					<tr>
+						<td colspan={Math.max(1, columns.length + 1)} class="h-auto! border-b-0 p-0">
+							<EmptyState variant="inset" title={t('noResults')} />
+						</td>
+					</tr>
+				{/if}
 				{#each rows as row, r (row.id)}
 					<tr class="group/row" data-matrix-row={row.id}>
-						<td class="bg-card sticky left-0 z-10 border-r px-3 py-1">
+						<td class="bg-card sticky left-0 z-10 max-w-[14rem] border-r px-3 py-1">
 							<div class="truncate text-[13px] font-medium">{row.label}</div>
 							{#if row.sublabel}
 								<div class="text-muted-foreground truncate text-micro">{row.sublabel}</div>
@@ -716,6 +727,11 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 								{@attach gridFocus.cell(coord)}
 								onpointerdown={(e) => {
 									if (e.button !== 0 || isEditing) return;
+									if (e.pointerType === 'touch') {
+										activeCell = coord;
+										cellRange.start(coord);
+										return;
+									}
 									e.preventDefault();
 									activeCell = coord;
 									cellRange.cell_attrs(coord).onpointerdown(e);
@@ -766,6 +782,9 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 									<input
 										{@attach inlineEdit.input}
 										type="text"
+										inputmode={numeric ? 'decimal' : undefined}
+										enterkeyhint="next"
+										autocomplete="off"
 										aria-label={`${row.label} · ${col.id}`}
 										value={inlineEdit.draft}
 										oninput={(e) => (inlineEdit.draft = e.currentTarget.value)}
@@ -787,7 +806,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 										now={val === '' ? undefined : now}
 									/>
 								{:else}
-									<span class="truncate">{val || '—'}</span>
+									<span class="block truncate">{val || '—'}</span>
 								{/if}
 								{#if err !== null}
 									<span
@@ -829,26 +848,74 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 				picked === -1 ? columns.findIndex((col) => col.today) : picked
 			)}
 			{@const activeCol = columns[safeIndex]}
-			<div
-				class="flex shrink-0 snap-x snap-proximity gap-1 overflow-x-auto pb-1 [&>button]:snap-center"
-			>
-				{#each columns as col, ci (col.id)}
-					<button
-						type="button"
-						aria-pressed={ci === safeIndex}
-						{@attach ci === safeIndex ? revealDay : undefined}
-						onclick={() => (mobileDay = col.id)}
-						class={[
-							'relative isolate flex shrink-0 flex-col items-center justify-center rounded-control px-2.5 py-1 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-ring',
-							ci === safeIndex
-								? 'text-brand-text font-medium before:absolute before:inset-x-0 before:inset-y-1 before:-z-10 before:rounded-control before:bg-brand/10'
-								: 'text-muted-foreground'
-						]}
-					>
-						<span>{col.label}</span>
-						{#if col.sublabel}<span class="text-tiny opacity-75">{col.sublabel}</span>{/if}
-					</button>
-				{/each}
+			<div class="flex shrink-0 items-center gap-1 pb-1">
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon"
+					class="size-8 shrink-0"
+					disabled={safeIndex <= 0}
+					aria-label={t('previousDay')}
+					data-matrix-prev-day
+					onclick={() => {
+						const prev = columns[safeIndex - 1];
+						if (prev !== undefined) mobileDay = prev.id;
+					}}
+				>
+					<Glyph name="left" class="size-3.5" />
+				</Button>
+				<div
+					class="flex min-w-0 flex-1 snap-x snap-proximity gap-1 overflow-x-auto [&>button]:snap-center"
+				>
+					{#each columns as col, ci (col.id)}
+						{@const colHasError = rows.some((_, r) => errorAt(r, ci) !== null)}
+						{@const colHasDirty = rows.some((_, r) => isDirtyAt(r, ci))}
+						{@const colLocked =
+							col.locked === true || rows.every((_, r) => lockReasonAt(r, ci) !== null)}
+						<button
+							type="button"
+							aria-pressed={ci === safeIndex}
+							{@attach ci === safeIndex ? revealDay : undefined}
+							onclick={() => (mobileDay = col.id)}
+							class={[
+								'relative isolate flex shrink-0 flex-col items-center justify-center rounded-control px-2.5 py-1 text-xs transition-colors active:bg-accent focus-visible:outline-2 focus-visible:outline-ring',
+								ci === safeIndex
+									? 'text-brand-text font-medium before:absolute before:inset-x-0 before:inset-y-1 before:-z-10 before:rounded-control before:bg-brand/10'
+									: 'text-muted-foreground'
+							]}
+						>
+							<span>{col.label}</span>
+							{#if col.sublabel}<span class="text-tiny opacity-75">{col.sublabel}</span>{/if}
+							{#if colHasError || colHasDirty || colLocked}
+								<span class="mt-0.5 flex h-1.5 items-center gap-0.5" aria-hidden="true">
+									{#if colHasError}
+										<span class="bg-destructive size-1.5 rounded-full" data-day-error></span>
+									{:else if colHasDirty}
+										<span class="bg-warning size-1.5 rounded-full" data-day-dirty></span>
+									{/if}
+									{#if colLocked && !isReadonlyTable}
+										<Glyph name="lock" class="size-2 opacity-60" />
+									{/if}
+								</span>
+							{/if}
+						</button>
+					{/each}
+				</div>
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon"
+					class="size-8 shrink-0"
+					disabled={safeIndex >= columns.length - 1}
+					aria-label={t('nextDay')}
+					data-matrix-next-day
+					onclick={() => {
+						const next = columns[safeIndex + 1];
+						if (next !== undefined) mobileDay = next.id;
+					}}
+				>
+					<Glyph name="right" class="size-3.5" />
+				</Button>
 			</div>
 			{#if activeCol !== undefined}
 				<div class="divide-border-subtle min-h-0 divide-y overflow-y-auto" data-matrix-scroll>
@@ -856,70 +923,98 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 						{@const lock = lockReasonAt(r, safeIndex)}
 						{@const err = errorAt(r, safeIndex)}
 						{@const val = displayAt(r, safeIndex)}
-						<div
-							class="flex min-h-9 items-center justify-between gap-2 ps-2 pointer-coarse:min-h-9"
-						>
-							<div class="min-w-0">
-								<div class="truncate text-sm font-medium">{row.label}</div>
-								{#if row.sublabel}<div class="text-muted-foreground truncate text-xs">
-										{row.sublabel}
-									</div>{/if}
-							</div>
-							{#if lock !== null}
-								<span
-									class="bg-muted text-muted-foreground inline-flex min-h-9 w-24 shrink-0 items-center justify-end gap-1 truncate px-2 text-xs pointer-coarse:min-h-9"
-								>
-									<Glyph name="lock" class="size-3" />
-									{val || '—'}
-								</span>
-							{:else}
-								{@const former = isDirtyAt(r, safeIndex) ? value(row.id, activeCol.id) : ''}
-								{#if former !== ''}<del
-										class="text-destructive ml-auto shrink-0 text-xs tabular-nums"
-										data-before
-										aria-label={t('previousValue')}>{former}</del
-									>{/if}
-								<input
-									type="text"
-									aria-label={`${row.label} · ${activeCol.id}`}
-									value={val}
-									aria-invalid={err !== null ? 'true' : undefined}
-									onchange={(e) =>
-										stageBatch([{ row: r, col: safeIndex, raw: e.currentTarget.value }])}
-									onkeydown={(e) => {
-										if (e.isComposing || e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey)
-											return;
-										const input = e.currentTarget;
-										if (e.key === 'Escape') {
+						<div class="flex flex-col py-1" data-matrix-mobile-row={row.id}>
+							<div
+								class="flex min-h-9 items-center justify-between gap-2 ps-2 pointer-coarse:min-h-10"
+							>
+								<div class="min-w-0">
+									<div class="truncate text-sm font-medium">{row.label}</div>
+									{#if row.sublabel}<div class="text-muted-foreground truncate text-xs">
+											{row.sublabel}
+										</div>{/if}
+								</div>
+								{#if lock !== null}
+									<span
+										class="bg-muted text-muted-foreground inline-flex min-h-9 w-28 shrink-0 items-center justify-end gap-1 truncate rounded-control px-2 text-xs pointer-coarse:min-h-9"
+									>
+										<Glyph name="lock" class="size-3" />
+										{val || '—'}
+									</span>
+								{:else}
+									{@const former = isDirtyAt(r, safeIndex) ? value(row.id, activeCol.id) : ''}
+									{#if former !== ''}<del
+											class="text-destructive ml-auto shrink-0 text-xs tabular-nums"
+											data-before
+											aria-label={t('previousValue')}>{former}</del
+										>{/if}
+									<input
+										type="text"
+										inputmode={numeric ? 'decimal' : undefined}
+										enterkeyhint="next"
+										autocomplete="off"
+										aria-label={`${row.label} · ${activeCol.id}`}
+										value={val}
+										aria-invalid={err !== null ? 'true' : undefined}
+										onfocus={() => {
+											mobileFocusOrigin = { key: keyOf(row.id, activeCol.id), value: val };
+										}}
+										oninput={(e) =>
+											stageBatch(
+												[{ row: r, col: safeIndex, raw: e.currentTarget.value }],
+												undefined,
+												{ silent: true }
+											)}
+										onchange={(e) =>
+											stageBatch([{ row: r, col: safeIndex, raw: e.currentTarget.value }])}
+										onkeydown={(e) => {
+											if (e.isComposing || e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey)
+												return;
+											const input = e.currentTarget;
+											if (e.key === 'Escape') {
+												e.preventDefault();
+												e.stopPropagation();
+												const cellKey = keyOf(row.id, activeCol.id);
+												const revert =
+													mobileFocusOrigin?.key === cellKey ? mobileFocusOrigin.value : val;
+												stageBatch([{ row: r, col: safeIndex, raw: revert }], undefined, {
+													silent: true
+												});
+												input.value = revert;
+												input.select();
+												return;
+											}
+											if (!['Enter', 'ArrowDown', 'ArrowUp'].includes(e.key)) return;
 											e.preventDefault();
-											e.stopPropagation();
-											input.value = val;
-											input.select();
-											return;
-										}
-										if (!['Enter', 'ArrowDown', 'ArrowUp'].includes(e.key)) return;
-										e.preventDefault();
-										const reverse = e.key === 'ArrowUp' || (e.key === 'Enter' && e.shiftKey);
-										const fields = [
-											...(input.closest('[data-matrix-scroll]')?.querySelectorAll('input') ?? [])
-										];
-										const next = fields[fields.indexOf(input) + (reverse ? -1 : 1)];
-										if (next) {
-											next.focus();
-											next.select();
-										} else if (e.key === 'Enter') input.blur();
-									}}
-									class={[
-										'h-9 w-24 shrink-0 bg-transparent px-2 text-xs outline-none focus:ring-2 focus:ring-inset focus:ring-ring',
-										err !== null && 'text-destructive ring-1 ring-destructive ring-inset',
-										numeric && 'text-right font-mono tabular-nums'
-									]}
-								/>
+											const reverse = e.key === 'ArrowUp' || (e.key === 'Enter' && e.shiftKey);
+											const fields = [
+												...(input.closest('[data-matrix-scroll]')?.querySelectorAll('input') ?? [])
+											];
+											const next = fields[fields.indexOf(input) + (reverse ? -1 : 1)];
+											if (next) {
+												next.focus();
+												next.select();
+											} else if (e.key === 'Enter') input.blur();
+										}}
+										class={[
+											'h-9 w-28 shrink-0 rounded-control border border-border-control bg-surface-input px-2 text-xs outline-none focus:border-ring focus:ring-2 focus:ring-inset focus:ring-ring',
+											err !== null &&
+												'border-destructive text-destructive ring-1 ring-destructive ring-inset',
+											numeric && 'text-right font-mono tabular-nums'
+										]}
+									/>
+								{/if}
+							</div>
+							{#if err !== null}
+								<p role="alert" class="text-destructive pt-0.5 ps-2 text-xs" data-mobile-cell-error>
+									{err}
+								</p>
 							{/if}
 						</div>
 					{/each}
 				</div>
 			{/if}
+		{:else}
+			<EmptyState variant="inset" title={t('noResults')} />
 		{/if}
 	</div>
 
@@ -938,7 +1033,11 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 					</span>
 				{/if}
 				{#if rangeSummary.compatible > 0 && canWrite}
-					<Button variant="outline" class="h-6 px-2 text-xs" onclick={fillFromTopLeft}>
+					<Button
+						variant="outline"
+						class="h-7 px-2 text-xs pointer-coarse:min-h-9"
+						onclick={fillFromTopLeft}
+					>
 						{fill(t('matrixFill'), { n: rangeSummary.compatible, keys: format_shortcut('mod+d') })}
 					</Button>
 				{/if}
@@ -948,7 +1047,11 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 						{fill(t('matrixLocked'), { n: rangeSummary.locked })}
 					</span>
 				{/if}
-				<Button variant="outline" class="h-6 gap-1 px-2 text-xs" onclick={copySelection}>
+				<Button
+					variant="outline"
+					class="h-7 gap-1 px-2 text-xs pointer-coarse:min-h-9"
+					onclick={copySelection}
+				>
 					<Glyph name="copy" class="size-3" />{t('copy')}
 				</Button>
 			{:else}
@@ -970,7 +1073,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 				{/if}
 				{#if stagedCount > 0}
 					<span
-						class="text-warning inline-flex items-center gap-1 font-medium tabular-nums"
+						class="text-tone-warning-text inline-flex items-center gap-1 font-medium tabular-nums"
 						data-dirty-count
 					>
 						<span class="bg-warning size-1.5 rounded-full"></span>
@@ -978,13 +1081,16 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 					</span>
 				{/if}
 				{#if sheet.undo.length > 0}
-					<Button variant="ghost" class="h-6 px-1.5 text-xs" data-dirty-undo onclick={undoLast}
-						>{t('undo')}</Button
+					<Button
+						variant="ghost"
+						class="h-7 px-2 text-xs pointer-coarse:min-h-9"
+						data-dirty-undo
+						onclick={undoLast}>{t('undo')}</Button
 					>
 				{/if}
 				<Button
 					variant="ghost"
-					class="h-6 px-1.5 text-xs"
+					class="h-7 px-2 text-xs pointer-coarse:min-h-9"
 					data-dirty-discard
 					disabled={saving}
 					onclick={discardAll}
@@ -996,7 +1102,10 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 					{@const pendingSave = t('saving')}
 					<Button
 						variant="default"
-						class={['h-6 px-2.5 text-xs', isConditional && 'border border-dashed']}
+						class={[
+							'h-7 px-2.5 text-xs pointer-coarse:min-h-9',
+							isConditional && 'border border-dashed'
+						]}
 						disabled={saving || errorCount > 0}
 						data-dirty-save
 						onclick={saveAll}

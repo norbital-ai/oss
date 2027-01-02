@@ -9,15 +9,12 @@ import {
 	Automations,
 	Approvals,
 	Callables,
-	ChannelTriage,
 	Conversations,
-	Deadlines,
-	Decisions,
 	Envoys,
 	Facilities,
 	Guest,
+	HostIdentity,
 	Identity,
-	Links,
 	Live,
 	Manifest,
 	Outbound,
@@ -25,7 +22,6 @@ import {
 	RunEnds,
 	RunHandlers,
 	Runs,
-	Telemetry,
 	Turns,
 	Wake
 } from './services.ts';
@@ -36,7 +32,6 @@ import {
 	DeadlinePort,
 	Drivers,
 	Files,
-	Docs,
 	Geo,
 	GuestIsolates,
 	Http,
@@ -54,29 +49,25 @@ import { Secrets } from './secrets.ts';
 import { ReadsLive } from './query/engine.ts';
 import { CallablesLive } from './callables/index.ts';
 import { ApprovalsLive } from './approvals/approvals.ts';
-import { DecisionsLive } from './decision.ts';
 import { AdminAi } from './agent/settings.ts';
 import { IdentityLive } from './identity/session.ts';
 import { liveHub, LiveHubLive, type LiveHubOptions } from './live/hub.ts';
-import { DeadlinesLive } from './runs/deadlines.ts';
+import { WakeLive } from './runs/deadlines.ts';
 import { boot_triggers } from './runs/queue.ts';
-import { RunHandlersLive, RunsLive, WakeLive } from './runs/index.ts';
+import { RunEndsLive, RunHandlersLive, RunsLive } from './runs/index.ts';
 import { AutomationsLive } from './runs/invoke.ts';
 import { ConversationsLive } from './conversations/index.ts';
 import { ChannelTriageLive } from './conversations/triage.ts';
 import { EnvoysLive } from './envoys/index.ts';
-import { TurnHandlers, TurnsLive } from './agent/turns.ts';
-import { MessageQueue } from './agent/queue.ts';
+import { TurnsLive } from './agent/turns.ts';
 import { SmartThrottle, SmartThrottleLive } from './agent/throttle.ts';
-import { AgentDrains, AgentsLive } from './agent/index.ts';
-import { LinksLive } from './integrations/links.ts';
+import { AgentsLive } from './agent/index.ts';
 import { Syncs, SyncsLive } from './sync/index.ts';
 import { OutboundLive } from './integrations/outbound.ts';
 import { FacilitiesLive } from './facilities.ts';
 import { GuestLive } from './guest/runner.ts';
 import { RateLimits } from './access/limits.ts';
 import { RenderGrants } from './render.ts';
-import { TelemetryLive } from './guest/telemetry.ts';
 import { WorkspaceNotices, WorkspaceNoticesLive } from './notifications/workspace.ts';
 
 export type EngineServices =
@@ -86,29 +77,21 @@ export type EngineServices =
 	| Automations
 	| Callables
 	| Approvals
-	| Decisions
 	| Identity
 	| Live
 	| Runs
 	| RunHandlers
-	| Deadlines
 	| Wake
 	| Conversations
-	| ChannelTriage
 	| Envoys
 	| Turns
 	| Agents
-	| Links
 	| Syncs
 	| Outbound
 	| Facilities
 	| Guest
-	| Telemetry
 	| RunEnds
-	| TurnHandlers
 	| SmartThrottle
-	| MessageQueue
-	| AgentDrains
 	| RateLimits
 	| RenderGrants
 	| WorkspaceNotices;
@@ -116,13 +99,13 @@ export type EngineHost =
 	| SecureRandom.SecureRandom
 	| TenantDb
 	| Activation
+	| HostIdentity
 	| Files
 	| Convert
 	| Render
 	| WebRead
 	| Browser
 	| Geo
-	| Docs
 	| Transport
 	| DeadlinePort
 	| Drivers
@@ -137,8 +120,7 @@ export type EngineHost =
 
 export function EngineLive(
 	manifest: EngineManifest,
-	liveOptions?: LiveHubOptions,
-	readLayer: typeof ReadsLive = ReadsLive
+	liveOptions?: LiveHubOptions
 ): Layer.Layer<EngineServices, EngineError, EngineHost> {
 	const values = Layer.effect(Manifest, Effect.as(boot_triggers(manifest), layered(manifest)));
 	const secrets = Secrets.layer(declared_secrets(manifest)).pipe(Layer.provideMerge(values));
@@ -190,24 +172,22 @@ export function EngineLive(
 				);
 			})
 		),
-		TelemetryLive,
 		TurnsLive,
-		DeadlinesLive,
+		WakeLive,
+		RunEndsLive,
 		RunHandlersLive,
 		RateLimits.layer,
 		RenderGrants.layer
 	).pipe(Layer.provideMerge(values));
-	const wake = WakeLive.pipe(Layer.provideMerge(bottom));
-	const guest = GuestLive.pipe(Layer.provideMerge(wake));
-	const reads = readLayer.pipe(Layer.provideMerge(guest));
+	const guest = GuestLive.pipe(Layer.provideMerge(bottom));
+	const reads = ReadsLive.pipe(Layer.provideMerge(guest));
 	const live = (liveOptions === undefined ? LiveHubLive : liveHub(liveOptions)).pipe(
 		Layer.provideMerge(reads)
 	);
 	const notices = WorkspaceNoticesLive.pipe(Layer.provideMerge(live));
-	const ai = DecisionsLive.pipe(Layer.provideMerge(AdminAi), Layer.provideMerge(notices));
+	const ai = AdminAi.pipe(Layer.provideMerge(notices));
 	const identity = IdentityLive.pipe(Layer.provideMerge(ai));
-	const links = LinksLive.pipe(Layer.provideMerge(identity));
-	const callables = CallablesLive.pipe(Layer.provideMerge(links));
+	const callables = CallablesLive.pipe(Layer.provideMerge(identity));
 	const approvals = ApprovalsLive.pipe(Layer.provideMerge(callables));
 	const facilities = Layer.mergeAll(FacilitiesLive, SyncsLive, OutboundLive).pipe(
 		Layer.provideMerge(approvals)

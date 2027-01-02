@@ -32,6 +32,7 @@ import {
 	type ReadsShape,
 	type CallablesShape
 } from '../services.ts';
+import { keyedSerial } from '../keyed-serial.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { SyncEntry } from '../../decl/model.ts';
 import type { ConnectionStatus } from '../../decl/runtime/connection.ts';
@@ -158,7 +159,6 @@ export const syncActor = (s: RemoteSync, instance: string, run: string): EngineA
 	by: { sync: s.name, instance }
 });
 
-export { SyncHealth } from './health-schema.ts';
 import { SyncHealth, SyncDeadLetter } from './health-schema.ts';
 export type SyncsShape = {
 	/** A pushing driver's `invalidate` of sync `'<model>.<sync>'`: one read of that instance and partition, unless one is queued. */
@@ -184,15 +184,6 @@ export type SyncsShape = {
 	) => Effect.Effect<{ readonly retired: number }, EngineError>;
 	/** The definition's `test` body for a paired instance: fails with the body's failure; no body passes. */
 	readonly test: (instance: string) => Effect.Effect<void, EngineError>;
-	/**
-	 * One page of read rows (`$id`, `$version`, `$deleted` and fields) committed for `instance` as a read run commits
-	 * one, without the read body; a refused page fails with the act's outcome as its cause.
-	 */
-	readonly page: (
-		sync: string,
-		instance: string,
-		rows: readonly Json[]
-	) => Effect.Effect<void, EngineError>;
 };
 export class Syncs extends Context.Service<Syncs, SyncsShape>()('fuselage/Syncs') {}
 
@@ -254,7 +245,7 @@ export const SyncsLive = Layer.effect(
 			log: logs.write,
 			epoch: activation.epoch
 		};
-		const reading = makeRead(e),
+		const reading = makeRead(e, yield* keyedSerial()),
 			delivering = makeDeliver(e),
 			backfilling = makeBackfill(e),
 			hinting = makeHint(e);
@@ -351,7 +342,6 @@ export const SyncsLive = Layer.effect(
 				return { replayed: answer.replayed };
 			}),
 			invalidate: reading.invalidate,
-			page: reading.page,
 			hint: hinting.hint,
 			test: Effect.fn('Syncs.test')(function* (instance: string) {
 				const [inst] = yield* instancesOf(manifest, db, { ids: [instance] });

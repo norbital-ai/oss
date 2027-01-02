@@ -1,7 +1,7 @@
 <!--
 @component
 A fixed number of equal columns (1–7) that collapse to one per row below a width of the element itself. Two columns of
-form fields stay two to a row down to 20rem: a field that needs the row spans it (`Field`).
+form fields stay two to a row down to 26rem: a field that needs the row spans it (`Field`).
 -->
 <script lang="ts" module>
 	import type { Snippet } from 'svelte';
@@ -86,7 +86,7 @@ form fields stay two to a row down to 20rem: a field that needs the row spans it
 			grid-column: 1 / -1;
 		}
 	}
-	@container (min-width: 20rem) {
+	@container (min-width: 26rem) {
 		.columns[data-columns='2'] > :global([data-field-control]:not([data-field-large])) {
 			grid-column: auto;
 		}

@@ -38,8 +38,15 @@ A progress bar of `value` out of `max`.
 	class={cn('relative h-2 w-full overflow-clip rounded-full bg-secondary', className)}
 	{...restProps}
 >
-	<div
-		class="h-full w-full flex-1 bg-primary transition-transform duration-200 ease-spring-snappy motion-reduce:transition-none"
-		style={`transform: translateX(-${100 - (100 * clamped) / safeMax}%)`}
-	></div>
+	{#if state === 'indeterminate'}
+		<div
+			data-progress-indeterminate
+			class="h-full w-2/5 rounded-full bg-primary animate-[norbital-progress-indeterminate_1.2s_cubic-bezier(0.4,0,0.2,1)_infinite] motion-reduce:w-1/2 motion-reduce:translate-x-1/2 motion-reduce:animate-none"
+		></div>
+	{:else}
+		<div
+			class="h-full w-full flex-1 bg-primary transition-transform duration-200 ease-spring-snappy motion-reduce:transition-none"
+			style={`transform: translateX(-${100 - (100 * clamped) / safeMax}%)`}
+		></div>
+	{/if}
 </div>

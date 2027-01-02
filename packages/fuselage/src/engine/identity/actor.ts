@@ -10,13 +10,14 @@ import { Cache, Clock, Duration, Effect, Exit, Option, Schema } from 'effect';
 import type { DbError } from '@norbital-ai/host-api';
 import { BoundedLru } from '@norbital-ai/store';
 import { CapturedResult, nativeCommit, type CommitPublication } from '../db/captured.ts';
+import { Held } from '../db/held.ts';
 import { triggers_of } from '../runs/queue.ts';
-import { signup_of, SESSION_MEMO_MS } from './session.ts';
+import { signup_of } from './session.ts';
 import { partySql } from './session.sql.ts';
 import { bindCommit, channelSql, heldSql, keySql, memberSql } from './actor.sql.ts';
 import { envoySpec } from '../envoys/spec.ts';
-import { closure, path, teamGraph } from './graph.ts';
-import { agentSettings } from '../agent/settings.ts';
+import { closure, path, readTeamGraph, teamGraph } from './graph.ts';
+import { agentSettings, cachedAgentSettings } from '../agent/settings.ts';
 const UserSchema = Schema.Struct({
 	id: Schema.String,
 	email: Schema.NullOr(Schema.String),
@@ -39,8 +40,8 @@ const UserSchema = Schema.Struct({
 	revision: Schema.Number
 });
 type UserRow = typeof UserSchema.Type;
-/** A member read: their row (`null`: no such user), the identity writes it started after, and when. */
-type MemberRead = { readonly found: UserRow | null; readonly stamp: number; readonly at: number };
+/** A member read: their row, or `null` for no such user. */
+type MemberRead = Held<UserRow | null>;
 const decodeUser = Schema.decodeUnknownEffect(UserSchema);
 const decodeIdRows = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: Schema.String })));
 const decodeApiKeyRow = Schema.decodeUnknownEffect(
@@ -55,20 +56,12 @@ export class Authorities {
 	private readonly compiled: BoundedLru<string, Authority>;
 	private readonly holds: BoundedLru<
 		string,
-		{
-			records: readonly { readonly collection: string; readonly id: string }[];
-			stamp: number;
-			at: number;
-		}
+		Held<readonly { readonly collection: string; readonly id: string }[]>
 	>;
-	/** With the session cache: each database's active member rows, each with the identity writes it was read after and when. */
+	/** With the session cache: each database's active member rows. */
 	private readonly rows = new WeakMap<
 		TenantDb,
 		Cache.Cache<string, MemberRead, DbError | FuselageError>
-	>();
-	private readonly personalMcpFlag = new WeakMap<
-		TenantDb,
-		{ readonly enabled: boolean; readonly stamp: number; readonly at: number }
 	>();
 	private readonly m: EngineManifest;
 	private readonly release: string;
@@ -162,31 +155,23 @@ export class Authorities {
 			}.bind(this)
 		);
 	}
-	/** A member's row as it stands (`null`: none), the identity writes the read started after, and when. */
-	private read(db: TenantDb, userId: string) {
-		return Effect.gen(
-			function* (this: Authorities) {
-				const at = yield* Clock.currentTimeMillis,
-					stamp = db.identityWrites();
-				const [users] = yield* db.read([memberSql(this.m.workspace, userId, at)]);
+	/** A member's row as it stands (`null`: none). */
+	private read(db: TenantDb, userId: string): Effect.Effect<MemberRead, DbError | FuselageError> {
+		return Held.reading(db.identityWrites, (at) =>
+			Effect.flatMap(db.read([memberSql(this.m.workspace, userId, at)]), ([users]) => {
 				if (users === undefined)
-					return yield* FuselageError.make(
-						'corrupt',
-						'decode',
-						'The member query returned no result.'
+					return Effect.fail(
+						FuselageError.make('corrupt', 'decode', 'The member query returned no result.')
 					);
 				const value = users.rows[0];
-				const found =
-					value === undefined
-						? null
-						: yield* decodeUser(value).pipe(
-								Effect.mapError((error) =>
-									FuselageError.make('corrupt', 'decode', error.message, error)
-								)
-							);
-				const read: MemberRead = { found, stamp, at };
-				return read;
-			}.bind(this)
+				return value === undefined
+					? Effect.succeed(null)
+					: decodeUser(value).pipe(
+							Effect.mapError((error) =>
+								FuselageError.make('corrupt', 'decode', error.message, error)
+							)
+						);
+			})
 		);
 	}
 	/**
@@ -196,35 +181,30 @@ export class Authorities {
 	private remembered(db: TenantDb, userId: string) {
 		return Effect.gen(
 			function* (this: Authorities) {
-				const now = yield* Clock.currentTimeMillis,
-					stamp = db.identityWrites();
+				const now = yield* Clock.currentTimeMillis;
 				const rows =
 					this.rows.get(db) ??
 					(yield* Cache.makeWith((id: string) => this.read(db, id), {
 						capacity: this.max,
 						timeToLive: (exit) =>
 							Exit.isSuccess(exit) &&
-							exit.value.found !== null &&
-							exit.value.found.active &&
-							exit.value.found.kind !== 'anonymous' &&
-							!this.matched(exit.value.found)
+							exit.value.value !== null &&
+							exit.value.value.active &&
+							exit.value.value.kind !== 'anonymous' &&
+							!this.matched(exit.value.value)
 								? Duration.infinity
 								: Duration.zero
 					}));
 				this.rows.set(db, rows);
 				const prior = Option.getOrUndefined(yield* Cache.getOption(rows, userId));
-				yield* Cache.invalidateWhen(
-					rows,
-					userId,
-					(held) => held.stamp !== stamp || now - held.at >= SESSION_MEMO_MS
-				);
+				yield* Cache.invalidateWhen(rows, userId, (held) => !held.stands(now));
 				const fresh = yield* Cache.get(rows, userId);
 				// a membership change seen here may be another activation's: every row read before it is read again
 				if (
 					prior !== undefined &&
 					fresh !== prior &&
-					fresh.found !== null &&
-					(prior.found?.revision !== fresh.found.revision || !fresh.found.active)
+					fresh.value !== null &&
+					(prior.value?.revision !== fresh.value.revision || !fresh.value.active)
 				)
 					yield* Cache.invalidateAll(rows);
 				return fresh;
@@ -235,7 +215,7 @@ export class Authorities {
 	private row(db: TenantDb, publication: CommitPublication, userId: string) {
 		return Effect.gen(
 			function* (this: Authorities) {
-				const { found, at } =
+				const { value: found, at } =
 					this.cache === 'session' && this.m.workspace.memberships === undefined
 						? yield* this.remembered(db, userId)
 						: yield* this.read(db, userId);
@@ -251,18 +231,13 @@ export class Authorities {
 		);
 	}
 	private personalMcp(db: TenantDb) {
-		return Effect.gen(
-			function* (this: Authorities) {
-				const now = yield* Clock.currentTimeMillis,
-					stamp = db.writes(),
-					hit = this.cache === 'compiled' ? undefined : this.personalMcpFlag.get(db);
-				if (hit !== undefined && hit.stamp === stamp && now - hit.at < SESSION_MEMO_MS)
-					return hit.enabled;
-				const enabled = (yield* agentSettings(db)).personal_mcp === true;
-				if (this.cache !== 'compiled') this.personalMcpFlag.set(db, { enabled, stamp, at: now });
-				return enabled;
-			}.bind(this)
+		return Effect.map(
+			this.cache === 'compiled' ? agentSettings(db) : cachedAgentSettings(db),
+			({ personal_mcp }) => personal_mcp === true
 		);
+	}
+	private graph(db: TenantDb) {
+		return this.cache === 'compiled' ? readTeamGraph(db) : teamGraph(db);
 	}
 	/**
 	 * A member's authority, or `null` for an unknown or deactivated user. One pipelined read. `preview` clears
@@ -273,7 +248,7 @@ export class Authorities {
 			function* (this: Authorities) {
 				const u = yield* this.row(db, publication, userId);
 				if (u === null) return null;
-				const graph = yield* teamGraph(db, this.cache === 'compiled'),
+				const graph = yield* this.graph(db),
 					personalMcp = u.kind === 'staff' ? yield* this.personalMcp(db) : false,
 					direct = u.granted_teams ?? (u.team === null ? [] : [u.team]);
 				const actor: EngineActor = {
@@ -314,23 +289,23 @@ export class Authorities {
 	}
 	/**
 	 * The records of the open approval requests this member may decide: in a team or among the users of any step, or
-	 * in a superseding team, and not the requester. Remembered while nothing this generation wrote could have changed it.
+	 * in a superseding team, and not the requester. Remembered while no statement writing `fus_approvals` has finished since
+	 * it was read and the session memo has not passed.
 	 */
 	private held(db: TenantDb, id: string, direct: readonly string[]) {
 		return Effect.gen(
 			function* (this: Authorities) {
-				const now = yield* Clock.currentTimeMillis,
-					stamp = db.writes(),
-					key = `${id}:${direct.join(',')}`,
+				const key = `${id}:${direct.join(',')}`,
 					hit = this.cache === 'compiled' ? undefined : this.holds.get(key);
-				if (hit !== undefined && hit.stamp === stamp && now - hit.at < SESSION_MEMO_MS)
-					return hit.records;
-				const records = yield* db.rows(
-					Schema.Struct({ collection: Schema.String, id: Schema.String }),
-					heldSql(id, direct)
+				if (hit?.stands(yield* Clock.currentTimeMillis) === true) return hit.value;
+				const read = yield* Held.reading(db.approvalWrites, () =>
+					db.rows(
+						Schema.Struct({ collection: Schema.String, id: Schema.String }),
+						heldSql(id, direct)
+					)
 				);
-				if (this.cache !== 'compiled') this.holds.set(key, { records, stamp, at: now });
-				return records;
+				if (this.cache !== 'compiled') this.holds.set(key, read);
+				return read.value;
 			}.bind(this)
 		);
 	}
@@ -347,7 +322,7 @@ export class Authorities {
 	) {
 		return Effect.gen(
 			function* (this: Authorities) {
-				const graph = yield* teamGraph(db, this.cache === 'compiled'),
+				const graph = yield* this.graph(db),
 					personalMcp = yield* this.personalMcp(db),
 					definition = Object.hasOwn(graph.teams, team) ? graph.teams[team] : undefined;
 				if (definition === undefined) return null;
@@ -444,7 +419,7 @@ export class Authorities {
 				const k = yield* decodeApiKeyRow(raw).pipe(
 					Effect.mapError((error) => FuselageError.make('corrupt', 'decode', error.message, error))
 				);
-				const graph = yield* teamGraph(db, this.cache === 'compiled'),
+				const graph = yield* this.graph(db),
 					policies = k.team === null ? [] : (graph.teams[k.team]?.policies ?? []);
 				return yield* this.compile(
 					{ actor: { kind: 'api_key', key: k.id }, admin: false, policies },

@@ -1,16 +1,16 @@
 // `ctx` in a script (`ScriptCtx`): the page's own client. Its members cross with the client's own arguments, and each is
 // answered by an entry of the step's table (`caller: 'client'`), where the caller's authority and a person's yes are asked.
+import { isJsonObject } from '@norbital-ai/store';
 import { Schema } from 'effect';
 import { together } from '../../decl/runtime/writer.ts';
 import type { Json } from '../../decl/values.ts';
 import type { FacilityMember } from '../../decl/runtime/facility-members.ts';
 import { SETTINGS_OPS } from '../../protocol/workspace-client.ts';
-import { isObj } from './json.ts';
 import { VALUES } from './tools.generated.ts';
 
 /** `input` throws, in the script's own terms, what its arguments cannot mean. */
 type Entry = { readonly entry: string; readonly input: (args: readonly Json[]) => Json };
-const named = (options: Json | undefined) => (isObj(options) ? options : {});
+const named = (options: Json | undefined) => (isJsonObject(options) ? options : {});
 /** The facilities a script has of an automation's (`tools/facilities.ts`). */
 export const FACILITIES = [
 	'web.read',
@@ -96,26 +96,70 @@ export const CLIENT_CALLS: { readonly [member: string]: Entry } = {
 		])
 	)
 };
-const MEMBERS = new Map(Object.entries(CLIENT_CALLS).map(([member, { entry }]) => [entry, member]));
+const MEMBERS = Map.groupBy(Object.keys(CLIENT_CALLS), (member) => CLIENT_CALLS[member]?.entry);
 
-/** How a script calls the table's `name`, a read and a write by the model its input names; undefined where `ctx` has no such call. */
-export const scriptCall = (name: string, input?: Json): string | undefined => {
-	const given = isObj(input) ? input : {};
-	if (name === 'settings')
-		return `ctx.settings.${typeof given['op'] === 'string' ? given['op'] : 'get'}`;
-	if (typeof given['member'] === 'string' && Object.hasOwn(CLIENT_CALLS, given['member']))
-		return `ctx.${given['member']}`;
-	const member = MEMBERS.get(name);
-	if (member === 'write') {
-		const [callable, ...more] = isObj(given['acts']) ? Object.keys(given['acts']) : [];
-		if (more.length > 0) return 'ctx.transaction';
+/**
+ * How a script calls the table's `name`: the one call its input names (a read and a write by its model), else each
+ * member of `ctx` that it answers; none where `ctx` has no such call.
+ */
+export const scriptCalls = (name: string, input?: Json): readonly string[] => {
+	const given = isJsonObject(input) ? input : {},
+		members = MEMBERS.get(name) ?? [];
+	if (members.includes('query'))
+		return [`ctx.query.${typeof given['model'] === 'string' ? given['model'] : '<model>'}`];
+	if (members.includes('write')) {
+		const [callable, ...more] = isJsonObject(given['acts']) ? Object.keys(given['acts']) : [];
+		if (more.length > 0) return ['ctx.transaction'];
 		const [model, verb] = callable?.split('.') ?? ['<model>', 'create'];
-		return `ctx.${verb}.${model}`;
+		return [`ctx.${verb}.${model}`];
 	}
-	const model =
-		member === 'query' && typeof given['model'] === 'string' ? `.${given['model']}` : '';
-	return member === undefined ? undefined : `ctx.${member}${model}`;
+	const asked = typeof given['op'] === 'string' ? `settings.${given['op']}` : given['member'],
+		named = members.filter((member) => member === asked);
+	return (named.length > 0 ? named : members).map((member) => `ctx.${member}`);
 };
+
+/** The changes a call held for the person would make, each as a script writes it; a tool of the model's own is its name. */
+export const changesOf = ({
+	name,
+	input
+}: {
+	readonly name: string;
+	readonly input: Json;
+}): readonly string[] => {
+	const acts = isJsonObject(input) ? input['acts'] : undefined;
+	if (isJsonObject(acts))
+		return Object.keys(acts).flatMap((callable) => scriptCalls(name, { acts: { [callable]: [] } }));
+	const [call = name] = scriptCalls(name, input);
+	return [call];
+};
+const CHANGES =
+	/\bctx\.(?:(?:create|update|delete|import|erase|settings)\.\w+|approvals\.decide|request|run)\b/g;
+/** The other changes `code` writes after those `held`: what a script that stopped at them never reached. */
+export const changesAfter = (code: string, held: readonly string[]): readonly string[] => {
+	const written = [...code.matchAll(CHANGES)].map(([call]) => call),
+		at = written.findIndex((call) => held.includes(call));
+	return at < 0 ? [] : [...new Set(written.slice(at))].filter((call) => !held.includes(call));
+};
+
+/** Why a call of a tool that is not on offer does not run, and what to call in its place. */
+export const notOffered = (
+	name: string,
+	input: Json,
+	offered: readonly { readonly name: string }[]
+): string => {
+	const calls = scriptCalls(name, input);
+	return calls.length === 0
+		? `No tool '${name}'. Yours are ${offered.map((tool) => tool.name).join(', ')}.`
+		: `'${name}' runs inside run_js: await ${calls.map((call) => `${call}(…)`).join(', ')}.`;
+};
+
+/** What a call left beside its answer (`ToolAnswer.more`), under the call as a script writes it. */
+export const leftBy = (
+	name: string,
+	input: Json,
+	more: { readonly [left: string]: Json } = {}
+): readonly Json[] =>
+	Object.keys(more).length === 0 ? [] : [{ call: scriptCalls(name, input)[0] ?? name, ...more }];
 
 /** What `ctx` holds as values: the client's `clock()`, `actor` and `policies`. */
 export type ClientFacts = {

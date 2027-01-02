@@ -165,8 +165,15 @@ export function create_floating(options: FloatingOptions) {
 		const aRect = measureAnchor(anchorNode);
 		// a surface sized by its anchor is measured at that size
 		contentEl.style.setProperty('--anchor-width', `${aRect.width}px`);
-		const vw = document.documentElement.clientWidth || window.innerWidth || 1024;
-		const vh = document.documentElement.clientHeight || window.innerHeight || 768;
+		const layoutW = document.documentElement.clientWidth || window.innerWidth || 1024;
+		const layoutH = document.documentElement.clientHeight || window.innerHeight || 768;
+		const vv = window.visualViewport;
+		const vLeft = vv?.offsetLeft ?? 0;
+		const vTop = vv?.offsetTop ?? 0;
+		const vWidth = vv !== null && vv !== undefined && vv.width > 0 ? vv.width : layoutW;
+		const vHeight = vv !== null && vv !== undefined && vv.height > 0 ? vv.height : layoutH;
+		const vRight = vLeft + vWidth;
+		const vBottom = vTop + vHeight;
 
 		// Measure untransformed layout dimensions first (`offsetWidth`/`offsetHeight`) so CSS
 		// scale/translate enter animations never shrink the box and trigger mid-flight jumps.
@@ -188,30 +195,50 @@ export function create_floating(options: FloatingOptions) {
 		const sOff = sideOffsetOf();
 		const aOff = alignOffsetOf();
 		const pad = padOf();
+		const rootStyle =
+			typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement) : null;
+		const safeInset = (name: string) => {
+			const raw = rootStyle?.getPropertyValue(name);
+			const parsed = raw ? Number.parseFloat(raw) : 0;
+			return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+		};
+		const keyboardOpen = (vv?.scale ?? 1) <= 1.05 && layoutH - vBottom > 80;
+		const padLeft = Math.max(pad, safeInset('--safe-area-inset-left'));
+		const padRight = Math.max(pad, safeInset('--safe-area-inset-right'));
+		const padTop = Math.max(pad, safeInset('--safe-area-inset-top'));
+		const padBottom = keyboardOpen ? pad : Math.max(pad, safeInset('--safe-area-inset-bottom'));
 
 		let pos = computeCoords(aRect, { width, height }, side, align, sOff, aOff);
 		if (flipOf()) {
 			const overflows =
 				(side === 'bottom' &&
-					pos.y + height > vh - pad &&
-					(aRect.top - height - sOff >= pad || aRect.top > vh - aRect.bottom)) ||
+					pos.y + height > vBottom - padBottom &&
+					(aRect.top - height - sOff >= vTop + padTop ||
+						aRect.top - vTop > vBottom - aRect.bottom)) ||
 				(side === 'top' &&
-					pos.y < pad &&
-					(aRect.bottom + height + sOff <= vh - pad || vh - aRect.bottom > aRect.top)) ||
+					pos.y < vTop + padTop &&
+					(aRect.bottom + height + sOff <= vBottom - padBottom ||
+						vBottom - aRect.bottom > aRect.top - vTop)) ||
 				(side === 'right' &&
-					pos.x + width > vw - pad &&
-					(aRect.left - width - sOff >= pad || aRect.left > vw - aRect.right)) ||
+					pos.x + width > vRight - padRight &&
+					(aRect.left - width - sOff >= vLeft + padLeft ||
+						aRect.left - vLeft > vRight - aRect.right)) ||
 				(side === 'left' &&
-					pos.x < pad &&
-					(aRect.right + width + sOff <= vw - pad || vw - aRect.right > aRect.left));
+					pos.x < vLeft + padLeft &&
+					(aRect.right + width + sOff <= vRight - padRight ||
+						vRight - aRect.right > aRect.left - vLeft));
 			if (overflows) {
 				side = opposite(side);
 				pos = computeCoords(aRect, { width, height }, side, align, sOff, aOff);
 			}
 		}
 
-		const nextX = Math.round(Math.max(pad, Math.min(pos.x, Math.max(pad, vw - width - pad))));
-		const nextY = Math.round(Math.max(pad, Math.min(pos.y, Math.max(pad, vh - height - pad))));
+		const minX = vLeft + padLeft;
+		const maxX = Math.max(minX, vRight - width - padRight);
+		const minY = vTop + padTop;
+		const maxY = Math.max(minY, vBottom - height - padBottom);
+		const nextX = Math.round(Math.max(minX, Math.min(pos.x, maxX)));
+		const nextY = Math.round(Math.max(minY, Math.min(pos.y, maxY)));
 		const anchorCenterX = aRect.left + aRect.width / 2;
 		const anchorCenterY = aRect.top + aRect.height / 2;
 		const horizontal = side === 'top' || side === 'bottom';
@@ -230,22 +257,30 @@ export function create_floating(options: FloatingOptions) {
 				? `${Math.round(Math.max(0, Math.min(height, anchorCenterY - nextY)))}px`
 				: '50%';
 		const availableWidth = horizontal
-			? Math.max(0, Math.round(vw - pad * 2))
+			? Math.max(0, Math.round(vWidth - padLeft - padRight))
 			: Math.max(
 					0,
-					Math.round(side === 'right' ? vw - aRect.right - sOff - pad : aRect.left - sOff - pad)
+					Math.round(
+						side === 'right'
+							? vRight - aRect.right - sOff - padRight
+							: aRect.left - vLeft - sOff - padLeft
+					)
 				);
 		const availableHeight = horizontal
 			? Math.max(
 					0,
-					Math.round(side === 'bottom' ? vh - aRect.bottom - sOff - pad : aRect.top - sOff - pad)
+					Math.round(
+						side === 'bottom'
+							? vBottom - aRect.bottom - sOff - padBottom
+							: aRect.top - vTop - sOff - padTop
+					)
 				)
-			: Math.max(0, Math.round(vh - pad * 2));
+			: Math.max(0, Math.round(vHeight - padTop - padBottom));
 
 		layout = {
 			x: nextX,
 			y: nextY,
-			bottom: vh - nextY - height,
+			bottom: layoutH - nextY - height,
 			side,
 			anchorWidth,
 			availableWidth,
@@ -277,12 +312,17 @@ export function create_floating(options: FloatingOptions) {
 		const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
 		if (isElement(anchorNode)) ro?.observe(anchorNode);
 		ro?.observe(contentNode);
+		const vv = window.visualViewport;
 		window.addEventListener('resize', schedule, { passive: true });
+		vv?.addEventListener('resize', schedule, { passive: true });
+		vv?.addEventListener('scroll', schedule, { passive: true });
 		document.addEventListener('scroll', schedule, { capture: true, passive: true });
 		return () => {
 			if (raf !== 0 && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf);
 			ro?.disconnect();
 			window.removeEventListener('resize', schedule);
+			vv?.removeEventListener('resize', schedule);
+			vv?.removeEventListener('scroll', schedule);
 			document.removeEventListener('scroll', schedule, { capture: true });
 		};
 	});

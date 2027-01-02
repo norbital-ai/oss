@@ -11,10 +11,12 @@ import { HOST_LIMITS, type TcpPort } from './facilities.ts';
 import type { Json } from '@norbital-ai/store';
 
 /** An optional key whose value is dropped, not fatal, when it does not decode: one stray member never hides the rest. */
-const tolerant = <S extends Schema.Constraint>(schema: S) =>
+export const tolerant = <S extends Schema.Constraint>(schema: S) =>
 	Schema.optionalKey(Schema.catchDecoding<S>(() => Effect.succeedNone)(schema));
 /** The members of a list that decode as `item`, the others dropped; anything but a list is empty. */
-const listOf = <A>(item: Schema.Codec<A, unknown>): Schema.Codec<ReadonlyArray<A>, unknown> =>
+export const listOf = <A>(
+	item: Schema.Codec<A, unknown>
+): Schema.Codec<ReadonlyArray<A>, unknown> =>
 	Schema.Unknown.pipe(
 		Schema.decodeTo(
 			Schema.Array(Schema.toType(item)),

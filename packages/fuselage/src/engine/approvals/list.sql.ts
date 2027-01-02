@@ -62,6 +62,48 @@ export const heldChangesSql = (
 	return { text: arms.join('\nUNION ALL\n'), params };
 };
 
+/**
+ * Each field of `own` (by model) that the requests `seen` changed, told from what they keep: from a row's checkpoint to
+ * what the request's own writes up to `until` left of it (nothing, once one took the row out), as the row's history has
+ * them. The rows as they stand are never read. A row without a history (a key that is no uuid, or revisions past the
+ * retention) tells no change.
+ */
+export const recordedChangesSql = (
+	seen: readonly { readonly id: string; readonly until: string }[],
+	own: ReadonlyMap<string, readonly Pick<FieldInfo, 'column' | 'pg'>[]>
+): Sql => {
+	const columns = (numeric: boolean) =>
+		JSON.stringify(
+			Object.fromEntries(
+				[...own].map(([model, fields]) => [
+					model,
+					fields.filter((f) => !numeric || f.pg === 'numeric').map((f) => f.column)
+				])
+			)
+		);
+	// a decimal crosses as text, as a read gives it
+	const told = (value: string) =>
+		`CASE WHEN ($3::jsonb -> (r ->> 'collection')) ? e.key THEN to_jsonb(${value} #>> '{}') ELSE ${value} END`;
+	const writes = `h.collection = r ->> 'collection' AND h.record = CASE WHEN pg_input_is_valid(r ->> 'id', 'uuid') THEN (r ->> 'id')::uuid END
+			AND h.request = a.id AND h.cause <> 'restored' AND h.at <= seen.until`;
+	return sql(
+		`SELECT a.id::text AS request, r ->> 'op' AS op, r ->> 'collection' AS model, r ->> 'id' AS id, e.key AS column,
+		${told('e.value')} AS before, ${told('asked.value')} AS after
+	FROM jsonb_to_recordset($1::jsonb) AS seen(id uuid, until timestamptz)
+	JOIN fus_approvals a ON a.id = seen.id CROSS JOIN LATERAL jsonb_array_elements(a.records) r
+	CROSS JOIN LATERAL (SELECT coalesce(jsonb_object_agg(w.key, w.value), '{}'::jsonb) AS n FROM (
+		SELECT DISTINCT ON (c.key) c.key, c.value FROM fus_history h CROSS JOIN LATERAL jsonb_each(h.changes) c
+		WHERE ${writes} ORDER BY c.key, h.revision DESC) w) wrote
+	CROSS JOIN LATERAL (SELECT EXISTS (SELECT 1 FROM fus_history h WHERE ${writes} AND h.op = 'delete') AS out) taken
+	CROSS JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(r -> 'o') = 'object' THEN r -> 'o' END) e
+	CROSS JOIN LATERAL (SELECT CASE WHEN taken.out THEN 'null'::jsonb ELSE coalesce(wrote.n -> e.key, e.value) END AS value) asked
+	WHERE ($2::jsonb -> (r ->> 'collection')) ? e.key AND e.value IS DISTINCT FROM asked.value`,
+		JSON.stringify(seen),
+		columns(false),
+		columns(true)
+	);
+};
+
 /** The requests of `pending` whose step no active member but the requester may decide; `now` where memberships are dated. */
 export const stalledSql = (
 	workspace: EngineManifest['workspace'],

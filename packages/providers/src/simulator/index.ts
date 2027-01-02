@@ -1,4 +1,4 @@
-// `@norbital-ai/providers/simulator`: the real WhatsApp and Telegram providers aimed at the channel simulator
+// The real WhatsApp and Telegram providers aimed at the channel simulator
 // (`server.ts`). A connection picks one like any other provider, so a host offers them beside the real ones and
 // everything but the far end of the wire is the production path. `simulated-chat` is a platform on the chat contract
 // whose history can be read, for what a real one does unasked: lose a delivery, or delete a message with no event.
@@ -217,4 +217,3 @@ export const simulatedProviders = (url: string): readonly ProviderDef[] => {
 		chatProvider(simulatedChat(url))
 	];
 };
-export { startSimulator } from './server.ts';

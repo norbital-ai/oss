@@ -14,7 +14,7 @@ import { buildPacks, seedRows } from '../src/compiler/artifact/seed.ts';
 import { rowsIn } from '../src/compiler/seed.ts';
 import type { CheckDiagnostic } from '@norbital-ai/host-api';
 import type { EngineManifest } from '../../fuselage/src/engine/manifest.ts';
-import { engine_manifest } from '../../fuselage/src/engine/manifest.ts';
+import { engine_manifest } from '../../fuselage/tests/support/engine-manifest.ts';
 import { load, manifestErrors } from '../src/compiler/load.ts';
 import { namesIndex } from '../src/compiler/names.ts';
 import { install } from '../../fuselage/src/decl/runtime/guest.ts';

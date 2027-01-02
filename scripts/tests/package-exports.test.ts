@@ -34,7 +34,7 @@ it('ignores service IDs and other data while retaining literal module import che
 		[
 			'identities.ts',
 			`
-			class TestWorkspace extends Context.Service<TestWorkspace, {}>()('@norbital-ai/fuselage/test/TestWorkspace') {}
+			class Engine extends Context.Service<Engine, {}>()('@norbital-ai/fuselage/engine-service/Engine') {}
 			const ShellConfiguration = Context.Reference('@norbital-ai/fuselage/ShellConfiguration', {});
 			const text = '@norbital-ai/fuselage/plain-data';
 			object.resolve('@norbital-ai/fuselage/data-resolution');
@@ -84,7 +84,7 @@ it('ignores service IDs and other data while retaining literal module import che
 	]);
 });
 
-it('exports declarations, artifact and the CLI test kit on their current entries', () => {
+it('exports declarations, artifact and the CLI verification helpers on their current entries', () => {
 	const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Manifest));
 	const manifests = new Map<string, Pick<Manifest, 'exports'>>([
 		[
@@ -103,7 +103,7 @@ it('exports declarations, artifact and the CLI test kit on their current entries
 			'current.ts',
 			`
 			import { model } from '@norbital-ai/fuselage';
-			import { TestWorkspace } from '@norbital-ai/fuselage-cli/test';
+			import { verifyManifest } from '@norbital-ai/fuselage-cli/verify';
 			import { read_artifact } from '@norbital-ai/fuselage/artifact';
 		`
 		]

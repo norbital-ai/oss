@@ -25,6 +25,21 @@ import { blobOf, field, hostCall, str, storedCredential, withFetch, type Obj } f
 const API = 'https://discord.com/api/v10';
 const QUERY = '?v=10&encoding=json';
 const GATEWAY = `wss://gateway.discord.gg/${QUERY}`;
+const isDiscordGatewayUrl = (raw: string): boolean => {
+	try {
+		const parsed = new URL(raw);
+		const host = parsed.hostname.toLowerCase();
+		return (
+			parsed.protocol === 'wss:' &&
+			!parsed.username &&
+			!parsed.password &&
+			(!parsed.port || parsed.port === '443') &&
+			(host === 'discord.gg' || host.endsWith('.discord.gg'))
+		);
+	} catch {
+		return false;
+	}
+};
 /** Discord's epoch: a snowflake's timestamp counts from here, in its bits above 22. */
 const EPOCH = 1420070400000n;
 const PAGE = 100;
@@ -207,7 +222,11 @@ export function discord(options: DiscordOptions = {}): ProviderDef {
 								? {}
 								: yield* HttpClientResponse.schemaBodyJson(Schema.Json)(response).pipe(
 										Effect.mapError(
-											() => new ProviderUnavailable({ message: 'Discord response is malformed' })
+											() =>
+												new ProviderUnavailable({
+													message: 'Discord response is malformed',
+													status: response.status
+												})
 										)
 									);
 						if (response.status >= 400) {
@@ -240,7 +259,12 @@ export function discord(options: DiscordOptions = {}): ProviderDef {
 						Effect.gen(function* () {
 							const opened = yield* Effect.acquireRelease(
 								Effect.try({
-									try: () => socketOf(session === null ? GATEWAY : `${session.url}${QUERY}`),
+									try: () =>
+										socketOf(
+											session !== null && isDiscordGatewayUrl(session.url)
+												? `${session.url}${QUERY}`
+												: GATEWAY
+										),
 									catch: () =>
 										new ProviderUnavailable({ message: 'Discord gateway could not open' })
 								}),
@@ -337,7 +361,8 @@ export function discord(options: DiscordOptions = {}): ProviderDef {
 									yield* set({ state: 'connected' });
 									const id = str(data['session_id']),
 										url = str(data['resume_gateway_url']);
-									if (id !== null && url !== null) session = { id, url };
+									if (id !== null && url !== null && isDiscordGatewayUrl(url))
+										session = { id, url };
 								} else if (frame.t === 'RESUMED') yield* set({ state: 'connected' });
 								else if (frame.t === 'GUILD_CREATE' && typeof data['id'] === 'string') {
 									guilds.add(data['id']);

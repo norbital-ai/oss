@@ -16,6 +16,7 @@ import {
 	media_type,
 	type PortFailure
 } from '../index.ts';
+import { isRedirectStatus } from './net.kernel.ts';
 import { pinned_lookup, public_destination, type Address } from './net.ts';
 import { upstreamFailure } from './worker.ts';
 
@@ -151,7 +152,7 @@ export const download_media = <U>(
 						location = response.headers.location;
 					if (status >= 200 && status < 300) return { response, url: target };
 					response.destroy();
-					if (status < 300 || status >= 400 || location === undefined)
+					if (!isRedirectStatus(status) || location === undefined)
 						return yield* Effect.fail(
 							new FacilityFailure({
 								kind: 'upstream',

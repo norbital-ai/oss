@@ -15,6 +15,34 @@ export type ViewportState = {
 	readonly keyboard_height: number;
 };
 
+const activeViewportWatchers = new WeakMap<Document, Set<object>>();
+const activeZoomLocks = new WeakMap<Document, () => void>();
+
+function acquireViewportZoomLock(doc: Document): void {
+	if (activeZoomLocks.has(doc)) return;
+	// Prevent WebKit/Safari browser-level pinch-zoom gestures (`gesturestart`/`gesturechange`) so
+	// mobile browser tabs stay locked at 1× like a native app without interfering with single-finger
+	// scrolling or in-canvas pointer/touch gestures (maps, croppers, 3D/photo viewports).
+	const blockGesture = (event: Event) => {
+		event.preventDefault();
+	};
+	doc.addEventListener('gesturestart', blockGesture, { passive: false });
+	doc.addEventListener('gesturechange', blockGesture, { passive: false });
+	doc.addEventListener('gestureend', blockGesture, { passive: false });
+	activeZoomLocks.set(doc, () => {
+		doc.removeEventListener('gesturestart', blockGesture);
+		doc.removeEventListener('gesturechange', blockGesture);
+		doc.removeEventListener('gestureend', blockGesture);
+	});
+}
+
+function releaseViewportZoomLock(doc: Document): void {
+	const release = activeZoomLocks.get(doc);
+	if (release === undefined) return;
+	activeZoomLocks.delete(doc);
+	release();
+}
+
 function readViewport(): ViewportState {
 	if (typeof window === 'undefined') {
 		return { width: 0, height: 0, offset_top: 0, offset_left: 0, scale: 1, keyboard_height: 0 };
@@ -30,34 +58,48 @@ function readViewport(): ViewportState {
 			keyboard_height: 0
 		};
 	}
-	const keyboardHeight = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+	const scale = vv.scale ?? 1;
+	const rawKeyboard =
+		scale > 1.05 ? 0 : Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+	const keyboardHeight = rawKeyboard > 80 ? rawKeyboard : 0;
 	return {
 		width: Math.round(vv.width),
 		height: Math.round(vv.height),
 		offset_top: Math.round(vv.offsetTop),
 		offset_left: Math.round(vv.offsetLeft),
-		scale: vv.scale,
-		keyboard_height: keyboardHeight > 80 ? keyboardHeight : 0
+		scale,
+		keyboard_height: keyboardHeight
 	};
 }
 
 /**
  * Tracks `window.visualViewport` resize/scroll changes and writes `--viewport-height`,
  * `--keyboard-height` and `--keyboard-inset` CSS custom properties onto the bound element
- * (or `document.documentElement`).
+ * (or `document.documentElement`), while stamping `data-keyboard-open` on the root element
+ * and locking Safari browser pinch-zoom gestures like a native app.
  */
 export function bind_viewport(on_change?: (state: ViewportState) => void): Attachment<HTMLElement> {
 	return (el) => {
+		const doc = el.ownerDocument;
+		const token = {};
+		let watchers = activeViewportWatchers.get(doc);
+		if (watchers === undefined) {
+			watchers = new Set();
+			activeViewportWatchers.set(doc, watchers);
+		}
+		watchers.add(token);
+		acquireViewportZoomLock(doc);
+
 		const update = () => {
 			const state = readViewport();
-			const vv = typeof window !== 'undefined' ? window.visualViewport : null;
-			const rawInset =
-				vv !== null && vv !== undefined
-					? Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop))
-					: 0;
 			el.style.setProperty('--viewport-height', `${state.height}px`);
 			el.style.setProperty('--keyboard-height', `${state.keyboard_height}px`);
-			el.style.setProperty('--keyboard-inset', `${rawInset}px`);
+			el.style.setProperty('--keyboard-inset', `${state.keyboard_height}px`);
+			if (state.keyboard_height > 0) {
+				doc.documentElement.setAttribute('data-keyboard-open', '');
+			} else {
+				doc.documentElement.removeAttribute('data-keyboard-open');
+			}
 			on_change?.(state);
 		};
 		update();
@@ -69,6 +111,11 @@ export function bind_viewport(on_change?: (state: ViewportState) => void): Attac
 			vv?.removeEventListener('resize', update);
 			vv?.removeEventListener('scroll', update);
 			window.removeEventListener('resize', update);
+			watchers.delete(token);
+			if (watchers.size === 0) {
+				doc.documentElement.removeAttribute('data-keyboard-open');
+				releaseViewportZoomLock(doc);
+			}
 		};
 	};
 }
@@ -78,19 +125,22 @@ export function bind_viewport(on_change?: (state: ViewportState) => void): Attac
  * `visualViewport` keyboard-height measurements (`padding-bottom` or `transform`).
  */
 export function bind_avoid_keyboard(
-	options: { readonly mode?: 'padding' | 'translate' } = {}
+	options: {
+		/** CSS strategy used to keep the element clear of the keyboard (`'translate'` default or `'padding'`). */
+		readonly mode?: 'padding' | 'translate';
+	} = {}
 ): Attachment<HTMLElement> {
 	const mode = options.mode ?? 'translate';
 	return (el) => {
 		const prevTransform = el.style.transform;
 		const prevPadding = el.style.paddingBottom;
 		const stop = bind_viewport((state) => {
+			const kbOpen = state.keyboard_height > 0;
 			if (mode === 'padding') {
-				el.style.paddingBottom =
-					state.keyboard_height > 0 ? `${state.keyboard_height}px` : prevPadding;
+				el.style.paddingBottom = kbOpen ? `${state.keyboard_height}px` : prevPadding;
 			} else {
-				el.style.transform =
-					state.keyboard_height > 0 ? `translateY(-${state.keyboard_height}px)` : prevTransform;
+				el.style.transform = kbOpen ? `translateY(-${state.keyboard_height}px)` : prevTransform;
+				el.style.paddingBottom = kbOpen ? '0px' : prevPadding;
 			}
 		})(el);
 		return () => {
@@ -218,11 +268,35 @@ export function color_scheme_of(): ResolvedColorScheme {
 	return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
+const DEFAULT_THEME_COLOR = { light: '#fdfdfc', dark: '#08090a' } as const;
+
+function syncThemeColor(doc: Document, color: string): void {
+	const existing = Array.from(doc.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'));
+	let target = existing[0] ?? null;
+	for (let i = 1; i < existing.length; i++) {
+		existing[i]?.remove();
+	}
+	if (target === null && doc.head !== null) {
+		target = doc.createElement('meta');
+		target.name = 'theme-color';
+		doc.head.appendChild(target);
+	}
+	if (target !== null) {
+		target.removeAttribute('media');
+		target.setAttribute('content', color);
+	}
+}
+
 /** Options for `create_color_scheme`. */
 export type ColorSchemeOptions = {
+	/** Optional `localStorage` key used to persist user preference. */
 	readonly storage_key?: string;
+	/** Fallback preference when nothing is stored (default `'system'`). */
 	readonly default_value?: ColorSchemePreference;
+	/** Toggle `.dark`, `data-color-scheme`, `color-scheme` and `<meta name="theme-color">` on `documentElement` (default `true`). */
 	readonly apply_class?: boolean;
+	/** Browser chrome / status bar `<meta name="theme-color">` values for light and dark themes. */
+	readonly theme_color?: { readonly light: string; readonly dark: string };
 };
 
 /** Reactive color-scheme preference (`'light' | 'dark' | 'system'`) synced with OS and optional storage. */
@@ -257,9 +331,11 @@ export function create_color_scheme(options: ColorSchemeOptions = {}) {
 
 	$effect(() => {
 		if (options.apply_class === false || typeof document === 'undefined') return;
+		const colors = options.theme_color ?? DEFAULT_THEME_COLOR;
 		document.documentElement.classList.toggle('dark', resolved === 'dark');
 		document.documentElement.dataset['colorScheme'] = resolved;
 		document.documentElement.style.colorScheme = resolved;
+		syncThemeColor(document, resolved === 'dark' ? colors.dark : colors.light);
 	});
 
 	function set(next: ColorSchemePreference): void {
@@ -287,10 +363,15 @@ export function create_color_scheme(options: ColorSchemeOptions = {}) {
 	};
 }
 
-/** Generates a minimal inline script body to apply stored color scheme before first paint (no FOUC). */
-export function color_scheme_script(storageKey: string): string {
+/** Generates a minimal inline script body to apply stored color scheme and `<meta name="theme-color">` before first paint (no FOUC). */
+export function color_scheme_script(
+	storageKey: string,
+	themeColor: { readonly light: string; readonly dark: string } = DEFAULT_THEME_COLOR
+): string {
 	const safe = JSON.stringify(storageKey);
-	return `(function(){try{var p=localStorage.getItem(${safe});var d=p==='dark'||((!p||p==='system')&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.classList.toggle('dark',d);}catch(e){}})();`;
+	const light = JSON.stringify(themeColor.light);
+	const dark = JSON.stringify(themeColor.dark);
+	return `(function(){try{var p=localStorage.getItem(${safe});var d=p==='dark'||((!p||p==='system')&&matchMedia('(prefers-color-scheme: dark)').matches);var r=document.documentElement;r.classList.toggle('dark',d);r.dataset.colorScheme=d?'dark':'light';r.style.colorScheme=d?'dark':'light';var c=d?${dark}:${light};var ms=document.querySelectorAll('meta[name="theme-color"]');var m=ms[0];for(var i=1;i<ms.length;i++)ms[i].remove();if(!m&&document.head){m=document.createElement('meta');m.name='theme-color';document.head.appendChild(m);}if(m){m.removeAttribute('media');m.setAttribute('content',c);}}catch(e){}})();`;
 }
 
 /** Input interaction modality (`'keyboard'` vs `'pointer'`). */
@@ -298,6 +379,7 @@ export type InputModality = 'keyboard' | 'pointer';
 
 let modalityInitialized = false;
 let lastModality: InputModality = 'pointer';
+let lastPointerType = '';
 
 function ensureModalityListeners(): void {
 	if (modalityInitialized || typeof window === 'undefined') return;
@@ -306,8 +388,11 @@ function ensureModalityListeners(): void {
 		if (event.metaKey || event.ctrlKey || event.altKey) return;
 		lastModality = 'keyboard';
 	};
-	const onPointer = () => {
+	const onPointer = (event: Event) => {
 		lastModality = 'pointer';
+		if (typeof PointerEvent !== 'undefined' && event instanceof PointerEvent) {
+			lastPointerType = event.pointerType;
+		}
 	};
 	window.addEventListener('keydown', onKey, true);
 	window.addEventListener('pointerdown', onPointer, true);
@@ -350,18 +435,27 @@ export function keep_focus(): Attachment<HTMLElement> {
 
 /** Options for `bind_drag_preview`. */
 export type DragPreviewOptions = {
-	/** Reactive active drag coordinates (`null` when not dragging). */
-	readonly point: () => { readonly x: number; readonly y: number } | null;
-	/** Offset in px relative to pointer (default `{ x: 12, y: 12 }`). */
+	/** Reactive active drag coordinates (`null` when not dragging); optional `pointer_type` overrides coarse detection. */
+	readonly point: () => {
+		readonly x: number;
+		readonly y: number;
+		readonly pointer_type?: string;
+	} | null;
+	/** Offset in px relative to fine pointer (default `{ x: 12, y: 12 }`). */
 	readonly offset?: { readonly x: number; readonly y: number };
+	/** Offset in px relative to coarse/touch pointer so the preview lifts above the finger (default `{ x: 0, y: -48 }`). */
+	readonly touch_offset?: { readonly x: number; readonly y: number };
 };
 
 /**
- * Positions a custom floating drag-ghost element under the pointer without HTML5 drag ghost clipping.
+ * Positions a custom floating drag-ghost element under the pointer (lifted above the finger on touch)
+ * without HTML5 drag ghost clipping.
  */
 export function bind_drag_preview(options: DragPreviewOptions): Attachment<HTMLElement> {
 	const ox = options.offset?.x ?? 12;
 	const oy = options.offset?.y ?? 12;
+	const tx = options.touch_offset?.x ?? 0;
+	const ty = options.touch_offset?.y ?? -48;
 	return (el) => {
 		el.style.position = 'fixed';
 		el.style.pointerEvents = 'none';
@@ -373,8 +467,14 @@ export function bind_drag_preview(options: DragPreviewOptions): Attachment<HTMLE
 				el.hidden = true;
 				return;
 			}
+			const isTouch =
+				pt.pointer_type !== undefined
+					? pt.pointer_type === 'touch'
+					: lastPointerType === 'touch' || pointer_kind_of().precision === 'coarse';
+			const dx = isTouch ? tx : ox;
+			const dy = isTouch ? ty : oy;
 			el.hidden = false;
-			el.style.transform = `translate3d(${Math.round(pt.x + ox)}px, ${Math.round(pt.y + oy)}px, 0)`;
+			el.style.transform = `translate3d(${Math.round(pt.x + dx)}px, ${Math.round(pt.y + dy)}px, 0)`;
 		});
 	};
 }

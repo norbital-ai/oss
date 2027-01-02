@@ -1,9 +1,12 @@
 // The automation switch's statements (`automation-control.ts`), described against the schema by
 // `automation-control.verify.sql.ts`.
 import type { Commit } from '../db/captured.ts';
+import type { EngineManifest } from '../manifest.ts';
 import { Chain } from '../write/sql.ts';
 import { AUTOMATIONS_DISABLED_KEY, DISABLED_ERROR } from './disabled.ts';
 import { runPiece } from './rows.ts';
+import type { CompiledTimers } from './timers.ts';
+import { armTurnedOn } from './timers.sql.ts';
 
 /** An automation turned off: its name kept in the setting, its queued runs stopped and its timers dropped. */
 export const disableCommit = (automation: string, now: string): Commit => {
@@ -42,8 +45,17 @@ export const disableCommit = (automation: string, now: string): Commit => {
 	};
 };
 
-/** An automation turned back on: its name leaves the setting. */
-export const enableCommit = (automation: string): Commit => {
+/**
+ * An automation turned back on: its name leaves the setting and its own timers (`compiled`, with each cron's `zones`) are
+ * armed, in one statement, so it never shows as on without them.
+ */
+export const enableCommit = (
+	m: EngineManifest,
+	automation: string,
+	compiled: Pick<CompiledTimers, 'time' | 'dynamicCrons'>,
+	zones: readonly (readonly { readonly zone: string }[])[],
+	now: string
+): Commit => {
 	const c = new Chain();
 	const name = c.p(automation);
 	c.cte(
@@ -57,5 +69,11 @@ export const enableCommit = (automation: string): Commit => {
 		WHERE key = '${AUTOMATIONS_DISABLED_KEY}'
 		RETURNING key`
 	);
-	return { chain: c, select: '' };
+	const dues = armTurnedOn(c, m, compiled, zones, now).map(
+		(name) => `(SELECT min(due_at) FROM ${name})`
+	);
+	return {
+		chain: c,
+		select: `least(${[`(SELECT min(due_at) FROM sys_run WHERE state = 'queued')`, '(SELECT min(due_at) FROM fus_timer)', ...dues].join(', ')})::text AS next_due`
+	};
 };

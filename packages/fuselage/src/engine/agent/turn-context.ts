@@ -7,6 +7,7 @@ import {
 	type WorkspaceNote
 } from '@norbital-ai/host-api';
 import { Effect, Schema } from 'effect';
+import { selectedLanguage } from '../../shell/locale.kernel.ts';
 import { acting_member } from '../access/actor.ts';
 import { LIMITS, type Authority } from '../contracts.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
@@ -14,8 +15,10 @@ import { activeEnvoys, envoySpec } from '../envoys/spec.ts';
 import type { EngineError } from '../errors.ts';
 import { type Authorities, preview_as } from '../identity/actor.ts';
 import type { EngineManifest } from '../manifest.ts';
+import { formatNoticeMessage } from '../notifications/i18n.ts';
 import { hears } from '../notifications/workspace.ts';
 import { type Convert, Drivers } from '../ports.ts';
+import { languagesOf } from '../runs/translation.ts';
 import type { LiveShape } from '../services.ts';
 import { approvedSessionScopes } from './calls.ts';
 import { scopeMatches } from './permission-scope.ts';
@@ -41,6 +44,7 @@ import { TEXT_FIRST_BYTES, type Audience, type Skill, type ToolContext } from '.
 import {
 	heardSinceSql,
 	historySql,
+	languageChoicesSql,
 	newestSenderSql,
 	outputSql,
 	planSql,
@@ -122,12 +126,10 @@ const previewed = Effect.fnUntraced(function* (
 	return seen?.authority ?? null;
 });
 export const makeAuthorityResolver = (
-	config: AgentConfig,
 	authorities: Authorities,
 	db: TenantDbShape,
 	publish: LiveShape['publish']
 ): ((as: As) => Effect.Effect<Authority | null, EngineError>) =>
-	config.resolve ??
 	Effect.fn('Agents.authority')(function* (as: As) {
 		if ('envoy' in as) {
 			const { name, ...sender } = as.envoy;
@@ -157,6 +159,39 @@ export const servedBy = Effect.fn('Agents.servedBy')(function* (
 	const spec = yield* envoySpec(db, id);
 	return { envoy: conv.envoy === null ? undefined : spec, external: spec?.audience === 'public' };
 });
+
+/** The member a message comes from, in the app or linked in their own chat on a channel; a group's is no one's own. */
+const memberOf = (as: As | null): string | null => {
+	if (as === null) return null;
+	if ('member' in as) return as.member;
+	return 'envoy' in as && as.envoy.dm ? as.envoy.member : null;
+};
+const Choices = Schema.Array(Schema.NullOr(Schema.String));
+/** The language of the person a conversation now answers, if they selected one (`language.ts`); a sub-agent's is its parent's. */
+export const personLanguage = Effect.fnUntraced(function* (
+	{ db, manifest }: AgentConfig['engine'],
+	conv: ConversationRow,
+	as: As | null
+) {
+	const member = memberOf(as);
+	if (member === null) return undefined;
+	const page = inApp(conv) ? (conv.parent ?? conv.id) : null;
+	const choices = yield* db.value(Choices, languageChoicesSql(member, page));
+	return selectedLanguage(choices, languagesOf(manifest));
+});
+/** A fixed reply (`FIXED`) in the language of the person it answers, else in the workspace's own. */
+export const fixedReply = (
+	engine: AgentConfig['engine'],
+	conv: ConversationRow,
+	as: As | null,
+	text: string
+) =>
+	personLanguage(engine, conv, as).pipe(
+		// what it tells of may be the database itself failing
+		Effect.tapCause(Effect.logWarning),
+		Effect.orElseSucceed(() => undefined),
+		Effect.map((language) => formatNoticeMessage(engine.manifest, language, { key: text }))
+	);
 
 /**
  * The workspace events whoever an in-app conversation works for hears and it was not told: after its newest event row,
@@ -202,8 +237,8 @@ export const openTools = Effect.fnUntraced(function* (
 		watched,
 		late: (lines) => steer(id, state.as, lines),
 		record: {
-			open: (job, label) => store.openJob(id, state.as, job, label),
-			close: (record, late) => store.closeJob(id, record, late)
+			open: (job, label, runs) => store.openJob(id, state.as, job, label, runs),
+			drop: store.dropJob
 		}
 	});
 	return { mcp, work };
@@ -287,9 +322,15 @@ const ingestThrough =
 				...(page !== undefined ? { page } : size > TEXT_FIRST_BYTES ? { pictures: false } : {})
 			}
 		).pipe(Port.call('ingest', JOBS.ingestMs));
-const STAFF_SKILLS: ReadonlySet<string> = new Set(['research', 'skill-authoring']);
-/** The platform's skills by who can use them: authoring ones to authors, research and skill-authoring to in-app staff. */
-const teaches = (skill: string, audience: Audience, authors: boolean): boolean => {
+/** What only the workspace's own staff can act on: an envoy's sender and an external member are told none of it. */
+const STAFF_SKILLS: ReadonlySet<string> = new Set([
+	'research',
+	'skill-authoring',
+	'capabilities',
+	'norbital-platform'
+]);
+/** Whether a platform skill is for this audience: an authoring one (its header's `authoring: true`) for authors alone. */
+export const teaches = (skill: string, audience: Audience, authors: boolean): boolean => {
 	if (AUTHORING_SKILLS.has(skill)) return authors;
 	return audience === 'staff' || !STAFF_SKILLS.has(skill);
 };
@@ -346,7 +387,7 @@ export const buildToolContext = Effect.fn('Agents.context')(function* (
 		workspace: external ? undefined : config.workspace,
 		...host,
 		skills: { ...Object.fromEntries(skills), ...host.skills },
-		agents: ['general', ...(yield* activeEnvoys(engine.db)).map((active) => active.id)],
+		envoys: yield* activeEnvoys(engine.db),
 		receipts: state.receipts,
 		audience,
 		reading: agent.reading,
@@ -354,7 +395,6 @@ export const buildToolContext = Effect.fn('Agents.context')(function* (
 		files: state.files,
 		looks: state.looks,
 		jobs: work,
-		inlineMs: config.host_inline_ms,
 		model,
 		typeService: config.typeService,
 		setPlan: (body) => {

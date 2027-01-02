@@ -23,7 +23,7 @@ import {
 	workspaceFiles
 } from '@norbital-ai/host-api/node';
 import { DOCS_DIR } from '@norbital-ai/fuselage/docs';
-import { call, serve_release, node_ports } from '@norbital-ai/fuselage/tooling';
+import { call, serve_release } from '@norbital-ai/fuselage/tooling';
 import { HOST_API } from '@norbital-ai/fuselage/host-api';
 import { client_page } from '@norbital-ai/host-api';
 import { buildWorkspace, ToolFailure, watchWorkspace, type Built, type Log } from './build.ts';
@@ -117,7 +117,6 @@ export const dev = Effect.fn('fuselage.dev')(function* (
 	const io = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
 	const { facilities, serving } = yield* load_host(hostFile);
 	const public_url = `http://127.0.0.1:${options.port}`;
-	const native = node_ports();
 	const guests = node_guests();
 	// both are read as they are asked for: an edit changes the source, and a build the names it is typed with
 	const types = yield* typesClient(),
@@ -167,7 +166,6 @@ export const dev = Effect.fn('fuselage.dev')(function* (
 				},
 				// the untethered loop runs guest code as fuselage-server does: `node:vm` contexts in this process
 				guests,
-				native,
 				typing,
 				workspace: { name: built.artifact.artifact.name, handle: built.artifact.artifact.handle },
 				admit: (work) => work,
@@ -240,7 +238,7 @@ export const dev = Effect.fn('fuselage.dev')(function* (
 		const url = new URL(incoming.url ?? '/', public_url);
 		const headers = new Headers();
 		for (const [k, v] of Object.entries(incoming.headers)) {
-			if (v === undefined) continue;
+			if (v === undefined || k.toLowerCase() === 'fuselage-stored') continue;
 			if (Array.isArray(v)) for (const item of v) headers.append(k, item);
 			else headers.set(k, v);
 		}

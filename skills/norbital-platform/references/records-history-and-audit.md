@@ -1,15 +1,9 @@
 # Records, history and audit
 
-## System columns & history
-
-- Read-only system columns: `id` (UUIDv7), `revision` (optimistic concurrency — stale revision returns `conflict`), `created_at`, `created_by`, `updated_at`, `updated_by`. Read `row.$approval` instead of mirroring approval status.
-- History is always on: one revision per committed change (`direct`, `cascade`, `derived`, `seed`, `erased`, `restored`, plus approval `request`), pruned to ~256 revisions/row.
-- Pages read past states with `ctx.history(model, id, { at: { instant } | { revision } })` ; server code uses `ctx.query` with `as_of`. Access requires a query grant with `history: true` + current root `where` (unrestricted/admin sees deleted history until pruned/erased).
-- Restore (`RecordShell`'s native history restore, backed by `ctx.ui.fuselage?.restore?.preview` → `run(model, record, revision, live)`) is a guarded update appending a revision; never rewinds DB or restores deleted rows, owned children or derived fields.
-- Records belong to the workspace: by default they are created, updated, deleted and archived (a member who leaves is archived), never erased. A model whose records hold personal data a law may require erasing (a customer under PDPA or GDPR) opts in with `erase: { fields: [...] }`, its personal fields; only it has `<model>.erase`, granted as `erase: {}`. Erasure removes the records with their whole history, or anonymises those fields and purges their earlier values, records `erased` revisions without old values, and purges holding approval requests and notices. Deleting a whole workspace is a separate host action.
-
-## Audit, telemetry & live data
-
-- Administrator audit uses the host audit facility (bounded cursors; unavailable backend is an error, never empty). Colony buffers flushes (~1s); records expire after 30 days (deactivation recoverable 30 days; purge deletes namespace).
-- Operational telemetry lives in the host log store (not a model); e.g. `read.refused` warns with `caller`, `model`, `output` (the query's name), `holds`.
-- Workspace tabs stream live reads; fleet browser snapshots use explicit `ctx.refresh()`. Writes paint optimistically (`committed` keeps, `ActRefused`/`conflict` rolls back, `pending_approval` holds). Approval participation grants no ordinary read/write access.
+- **System columns:** `id` (UUIDv7), `revision`, `created_at`, `created_by`, `updated_at`, `updated_by` are read-only. A write against a stale revision answers `conflict`.
+- **History is always on:** one revision for every committed change, pruned to about 256 a row. Read it with `ctx.history`, or with `as_of` in server code. It needs a query grant with `history: true` on a row the reader still sees. An administrator, or a holder whose history grant has no `where`, also reads a deleted record's history, until it is pruned or erased.
+- **Restore** is a guarded update that appends a revision. It never rewinds the database, and never restores a deleted row, an owned child or a derived field.
+- **Records belong to the workspace.** They are archived or deleted, a member who leaves is archived, and only a model that declares `erase` can have personal data erased (an author declares it in source). Deleting a whole workspace is a separate host action.
+- **Audit** covers 30 days and is read by administrators. An unavailable audit is an error, never an empty one.
+- **Logs** live in the host, not in a model. A refused read is logged as `read.refused` with its caller, model and query.
+- A write shows at once and rolls back when it is refused or conflicts. Deciding an approval grants no ordinary access to its records.

@@ -3,7 +3,8 @@
 A record's approval requests: a scope selector when there are several, the chosen request's timeline (one
 node for the request, one per step; each node a button whose popover holds that step's back-and-forth), the rows it
 holds when it holds more than one of its model (each as the model's list shows it, a new or removed row marked as such
-and a changed value beside the one rejection restores), its history
+and a changed value beside the one rejection restores; once the request has closed, what it changed is listed beneath
+them, as the request keeps it), its history
 as the shared compact timeline (the last entry says where it stands and why), and, for whoever
 may decide now, a two-step form: pick Approve, Reject, Request changes or (the requester) Withdraw, then give the
 reason and confirm.
@@ -34,6 +35,8 @@ reason and confirm.
 	import Timeline from '../timeline/Timeline.svelte';
 	import type { TimelineEntry } from '../timeline/timeline.js';
 	import Table from '../table/Table.svelte';
+	import { scrollAffordance } from '../layout/scroll-affordance.svelte.js';
+	import RequestChanges from './RequestChanges.svelte';
 	import { HeldChanges, provide_held_changes } from './changed.svelte.js';
 
 	let { ctx, requests, on_outcome }: ApprovalPanelProps = $props();
@@ -199,11 +202,17 @@ reason and confirm.
 			? []
 			: [...new Set([current.model, ...held.map((r) => r.model)])]
 	);
+	const open = $derived(current !== null && OPEN.has(current.status));
 	const changes = provide_held_changes(
 		new HeldChanges(
 			() => ctx,
-			() => held
+			() => (open ? held : [])
 		)
+	);
+	// once it has closed, its rows may be changed again, gone or not the viewer's to read: what it changed is told apart
+	const kept = new HeldChanges(
+		() => ctx,
+		() => (open ? [] : held.filter((r) => (r.changes ?? []).length > 0))
 	);
 	/** A model's columns: what names a row, then what the request changed, then the rest. */
 	const heldColumns = (model: string) => {
@@ -240,7 +249,7 @@ reason and confirm.
 				<label for={`${ids}-scope`} class="text-label">{msg(fuselage, 'approval.request')}</label>
 				<select
 					id={`${ids}-scope`}
-					class="border-input bg-background focus-visible:ring-ring/40 h-8 min-w-0 rounded-md border px-2 text-sm focus-visible:ring-2 focus-visible:outline-none"
+					class="border-input bg-background focus-visible:ring-ring/40 h-8 min-w-0 max-w-full rounded-md border px-2 text-sm focus-visible:ring-2 focus-visible:outline-none"
 					value={v.id}
 					onchange={(e) => {
 						picked = e.currentTarget.value;
@@ -255,6 +264,7 @@ reason and confirm.
 		{/if}
 
 		<ol
+			{@attach scrollAffordance()}
 			class="flex overflow-x-auto pb-1 max-md:snap-x max-md:snap-proximity max-md:[&>li]:snap-start"
 			data-view="approval-timeline"
 		>
@@ -267,7 +277,7 @@ reason and confirm.
 				>
 					{#if !last}<span
 							class={[
-								'absolute top-3.5 left-1/2 h-0.5 w-full -translate-y-1/2 @max-sm:top-5.5 pointer-coarse:top-4.5',
+								'absolute top-3.5 left-1/2 h-0.5 w-full -translate-y-1/2 @max-sm:top-5.5 pointer-coarse:top-5.5',
 								node.look === 'done' && steps[i + 1]?.look !== 'later' ? 'bg-success' : 'bg-border'
 							]}
 							aria-hidden="true"
@@ -284,7 +294,7 @@ reason and confirm.
 							close_delay={150}
 							aria-label={`${node.label}: ${lookText(node.look)}`}
 							data-node={node.look}
-							class="focus-visible:ring-ring/40 relative z-10 grid size-7 shrink-0 place-items-center rounded-full focus-visible:ring-2 focus-visible:outline-none @max-sm:size-11 pointer-coarse:size-9"
+							class="focus-visible:ring-ring/40 relative z-10 grid size-7 shrink-0 place-items-center rounded-full focus-visible:ring-2 focus-visible:outline-none @max-sm:size-11 pointer-coarse:size-11"
 							onpointerdown={() => {
 								pointing = true;
 							}}
@@ -355,8 +365,22 @@ reason and confirm.
 							select: false,
 							actions: false
 						}}
+						{...open ? {} : { empty: rowsGone }}
 					/>
+					{#snippet rowsGone()}<p class="text-caption p-4" role="status" data-rows-gone>
+							{msg(fuselage, 'approval.rowsGone', {
+								n: ids.length,
+								rows: label(fuselage, model)
+							})}
+						</p>{/snippet}
 				{/each}
+			</section>
+		{/if}
+
+		{#if kept.rows.length > 0}
+			<section class="flex min-w-0 flex-col gap-2" data-view="approval-kept">
+				<p class="text-label">{msg(fuselage, 'approval.kept')}</p>
+				<RequestChanges {ctx} held={kept} />
 			</section>
 		{/if}
 

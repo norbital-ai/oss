@@ -136,12 +136,16 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 			href={`mailto:${text}`}>{text}</a
 		>
 	{:else if kind.kind === 'text' && kind.format === 'url'}
-		<a
-			class={cn('min-w-0 break-words underline-offset-2 hover:underline', className)}
-			href={text}
-			target="_blank"
-			rel="noopener">{text}</a
-		>
+		{#if /^https?:\/\//i.test(text)}
+			<a
+				class={cn('min-w-0 break-words underline-offset-2 hover:underline', className)}
+				href={text}
+				target="_blank"
+				rel="noopener noreferrer">{text}</a
+			>
+		{:else}
+			<span class={cn('min-w-0 break-words', className)}>{text}</span>
+		{/if}
 	{:else}
 		<span class={cn('min-w-0 break-words', numeric && 'tabular-nums', className)}>{text}</span>
 	{/if}

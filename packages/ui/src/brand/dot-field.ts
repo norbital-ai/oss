@@ -427,7 +427,8 @@ export function attach_dot_field<Seed, State extends string>(
 		start();
 	}
 
-	function enter(): void {
+	function enter(e: PointerEvent): void {
+		if (e.pointerType === 'touch') return;
 		hovered = true;
 		start();
 	}

@@ -1,6 +1,6 @@
 {
 	"name": "@norbital-ai/fuselage",
-	"version": "0.0.163",
+	"version": "0.0.165",
 	"description": "Fuselage: the business OS framework \u2014 declarations, page SDK, protocol and the engine hosts run.",
 	"type": "module",
 	"sideEffects": [
@@ -58,7 +58,6 @@
 	"scripts": {
 		"build": "bun scripts/agent-skills.ts && bun scripts/system-names.ts && bun scripts/tool-signatures.ts && bun ../../scripts/build-package.ts svelte-package -i src -o {} --tsconfig tsconfig.json --then bun scripts/docs.ts --then bun scripts/script-types.ts",
 		"bench:resources": "bun bench/run.ts --budget=bench/budget.json",
-		"bench:permissions": "bun bench/run.ts permissions",
 		"lint": "bun scripts/agent-skills.ts && bun scripts/system-names.ts && bun scripts/tool-signatures.ts && svelte-check-native --tsconfig tsconfig.json src && tsrs -p tests/tsconfig.json --noEmit",
 		"types:compat": "bun scripts/agent-skills.ts && bun scripts/system-names.ts && bun scripts/tool-signatures.ts && tsc -p tests/tsconfig.json --noEmit",
 		"prepack": "bun run turbo run build --filter=@norbital-ai/fuselage"

@@ -21,6 +21,7 @@ import { StoreError } from '../errors.ts';
 import { canonical, sha256_hex } from '../hash.ts';
 import { equal_json } from '../lang/kind.ts';
 import type { SchemaSpec } from '../schema/spec.ts';
+import { LABEL_FOLLOW, STATEMENT_RULES } from '../schema/rules.ts';
 import { schema_snapshot, type SchemaSnapshot } from '../schema/snapshot.ts';
 import { INTROSPECT } from './introspect.ts';
 import type { Sql } from '../read/sql.ts';
@@ -81,8 +82,8 @@ export type MigrationLock = typeof MigrationLock.Type;
 
 /** The table a database records its applied files in, and each record. */
 export const MIGRATIONS_TABLE = `create table if not exists store_migration (name text primary key, checksum text not null, applied_at timestamptz not null default now())`;
-export const record_applied = (file: MigrationFile) => ({
-	text: 'insert into store_migration (name, checksum) values ($1, $2)',
+export const record_applied = (file: MigrationFile, schema = 'public') => ({
+	text: `insert into ${ident(schema)}.store_migration (name, checksum) values ($1, $2)`,
 	params: [file.name, checksum_of(file)]
 });
 export const APPLIED = 'select name, checksum from store_migration order by name';
@@ -93,91 +94,98 @@ const LEDGER_LIST =
 	"'store_migration','fus_schema','fus_audit_receipt','fus_history','fus_approvals','fus_rate'";
 
 /**
- * Prepares the restricted `fus_migrator` role idempotently: creates it (`NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE`),
- * transfers ownership of non-ledger workspace objects in `current_schema()` to it so `ALTER`/`DROP` on user tables
- * works cleanly, and revokes all privileges on host-owned system ledgers from `fus_migrator` and `PUBLIC`.
+ * Prepares the restricted `fus_migrator` role idempotently for `schema`: creates it (`NOLOGIN NOSUPERUSER NOCREATEDB
+ * NOCREATEROLE`), transfers ownership of non-ledger workspace objects in `schema` to it, and revokes all privileges on
+ * host-owned system ledgers from `fus_migrator` and `PUBLIC`. All catalog/built-in references are `pg_catalog.`-qualified
+ * so tenant functions in `schema` cannot shadow variadic built-ins (CVE-2018-1058).
  */
-export const MIGRATION_ROLE_PREPARE = `do $$
+export const migration_role_prepare = (schema = 'public'): string => `do $$
 declare
 	obj record;
-	schema_name text := current_schema();
+	schema_name text := ${lit(schema)};
 begin
-	if not (current_setting('is_superuser') = 'on' or exists (select 1 from pg_roles where rolname = current_user and rolcreaterole)) then
+	if not (pg_catalog.current_setting('is_superuser') = 'on' or exists (select 1 from pg_catalog.pg_roles where rolname = current_user and rolcreaterole)) then
 		return;
 	end if;
-	if not exists (select 1 from pg_roles where rolname = '${MIGRATION_ROLE}') then
+	if not exists (select 1 from pg_catalog.pg_roles where rolname = '${MIGRATION_ROLE}') then
 		create role ${MIGRATION_ROLE} nologin nosuperuser nocreatedb nocreaterole noinherit;
 	end if;
-	if current_setting('is_superuser') <> 'on' then
-		execute format('grant ${MIGRATION_ROLE} to %I', current_user);
+	if pg_catalog.current_setting('is_superuser') <> 'on' then
+		execute pg_catalog.format('grant ${MIGRATION_ROLE} to %I', current_user);
 	end if;
-	execute format('grant usage, create on schema %I to ${MIGRATION_ROLE}', schema_name);
+	execute pg_catalog.format('grant usage, create on schema %I to ${MIGRATION_ROLE}', schema_name);
 	for obj in
 		select c.relname, c.relkind
-		from pg_class c
-		join pg_namespace n on n.oid = c.relnamespace
-		join pg_roles r on r.oid = c.relowner
+		from pg_catalog.pg_class c
+		join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+		join pg_catalog.pg_roles r on r.oid = c.relowner
 		where n.nspname = schema_name
 			and c.relkind in ('r', 'p', 'v', 'm', 'S')
 			and c.relname not in (${LEDGER_LIST})
 			and r.rolname <> '${MIGRATION_ROLE}'
-			and not (c.relkind = 'S' and exists (select 1 from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype in ('a', 'i')))
-			and not exists (select 1 from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype = 'e')
+			and not (c.relkind = 'S' and exists (select 1 from pg_catalog.pg_depend d where d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass and d.objid = c.oid and d.deptype in ('a', 'i')))
+			and not exists (select 1 from pg_catalog.pg_depend d where d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass and d.objid = c.oid and d.deptype = 'e')
 	loop
 		if obj.relkind = 'S' then
-			execute format('alter sequence %I.%I owner to ${MIGRATION_ROLE}', schema_name, obj.relname);
+			execute pg_catalog.format('alter sequence %I.%I owner to ${MIGRATION_ROLE}', schema_name, obj.relname);
 		elsif obj.relkind = 'v' then
-			execute format('alter view %I.%I owner to ${MIGRATION_ROLE}', schema_name, obj.relname);
+			execute pg_catalog.format('alter view %I.%I owner to ${MIGRATION_ROLE}', schema_name, obj.relname);
 		elsif obj.relkind = 'm' then
-			execute format('alter materialized view %I.%I owner to ${MIGRATION_ROLE}', schema_name, obj.relname);
+			execute pg_catalog.format('alter materialized view %I.%I owner to ${MIGRATION_ROLE}', schema_name, obj.relname);
 		else
-			execute format('alter table %I.%I owner to ${MIGRATION_ROLE}', schema_name, obj.relname);
+			execute pg_catalog.format('alter table %I.%I owner to ${MIGRATION_ROLE}', schema_name, obj.relname);
 		end if;
 	end loop;
 	for obj in
-		select p.proname, pg_get_function_identity_arguments(p.oid) as args, p.prokind
-		from pg_proc p
-		join pg_namespace n on n.oid = p.pronamespace
-		join pg_roles r on r.oid = p.proowner
+		select p.proname, pg_catalog.pg_get_function_identity_arguments(p.oid) as args, p.prokind
+		from pg_catalog.pg_proc p
+		join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+		join pg_catalog.pg_roles r on r.oid = p.proowner
 		where n.nspname = schema_name
 			and p.prokind in ('f', 'p')
 			and r.rolname <> '${MIGRATION_ROLE}'
-			and not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')
+			and not exists (select 1 from pg_catalog.pg_depend d where d.classid = 'pg_catalog.pg_proc'::pg_catalog.regclass and d.objid = p.oid and d.deptype = 'e')
 	loop
 		if obj.prokind = 'p' then
-			execute format('alter procedure %I.%I(%s) owner to ${MIGRATION_ROLE}', schema_name, obj.proname, obj.args);
+			execute pg_catalog.format('alter procedure %I.%I(%s) owner to ${MIGRATION_ROLE}', schema_name, obj.proname, obj.args);
 		else
-			execute format('alter function %I.%I(%s) owner to ${MIGRATION_ROLE}', schema_name, obj.proname, obj.args);
+			execute pg_catalog.format('alter function %I.%I(%s) owner to ${MIGRATION_ROLE}', schema_name, obj.proname, obj.args);
 		end if;
 	end loop;
 	for obj in
 		select c.relname
-		from pg_class c
-		join pg_namespace n on n.oid = c.relnamespace
+		from pg_catalog.pg_class c
+		join pg_catalog.pg_namespace n on n.oid = c.relnamespace
 		where n.nspname = schema_name
 			and c.relkind in ('r', 'p')
 			and c.relname in (${LEDGER_LIST})
 	loop
-		execute format('revoke all on table %I.%I from ${MIGRATION_ROLE}, public', schema_name, obj.relname);
+		execute pg_catalog.format('revoke all on table %I.%I from ${MIGRATION_ROLE}, public', schema_name, obj.relname);
 		if obj.relname = 'fus_approvals' then
-			execute format('grant select, update on table %I.%I to ${MIGRATION_ROLE}', schema_name, obj.relname);
+			execute pg_catalog.format('grant select, update on table %I.%I to ${MIGRATION_ROLE}', schema_name, obj.relname);
 		elsif obj.relname = 'fus_history' then
-			execute format('grant select, insert on table %I.%I to ${MIGRATION_ROLE}', schema_name, obj.relname);
+			execute pg_catalog.format('grant select, insert on table %I.%I to ${MIGRATION_ROLE}', schema_name, obj.relname);
 		end if;
 	end loop;
 end $$`;
 
+export const MIGRATION_ROLE_PREPARE = migration_role_prepare('public');
+
 /** Enters the restricted `fus_migrator` role for the current transaction when the session has permission to set it. */
 export const MIGRATION_ROLE_ENTER = `do $$
 begin
-	if exists (select 1 from pg_roles where rolname = '${MIGRATION_ROLE}')
-		and (current_setting('is_superuser') = 'on' or pg_has_role(current_user, '${MIGRATION_ROLE}', 'SET')) then
+	if exists (select 1 from pg_catalog.pg_roles where rolname = '${MIGRATION_ROLE}')
+		and (pg_catalog.current_setting('is_superuser') = 'on' or pg_catalog.pg_has_role(current_user, '${MIGRATION_ROLE}', 'SET')) then
 		execute 'set local role ${MIGRATION_ROLE}';
 	end if;
 end $$`;
 
 /** Exits the restricted migration role back to the session user for host ledger receipts and post-guards. */
 export const MIGRATION_ROLE_EXIT = 'reset role';
+
+/** Pins `search_path` to `pg_catalog`, then tenant `schema` (for `INTROSPECT` type/expr formatting parity), with `pg_temp` explicitly last (PostgreSQL §5.9.3). All host built-ins are `pg_catalog.`-qualified against CVE-2018-1058. */
+export const migration_search_path = (schema = 'public'): string =>
+	`set local search_path = pg_catalog, ${ident(schema)}, pg_temp`;
 
 /** Returns true when `text` is a single allowlisted `CREATE EXTENSION` statement requiring host role privileges. */
 export function is_extension_statement(text: string): boolean {
@@ -208,25 +216,27 @@ export function migration_guard(
 	applied: readonly Applied[],
 	definitions: readonly string[],
 	stage: 'before' | 'after',
-	excluded: readonly (readonly [string, string])[] = []
+	excluded: readonly (readonly [string, string])[] = [],
+	schema = 'public'
 ): Sql {
 	const history = [...applied].sort((a, b) => a.name.localeCompare(b.name));
 	const ledgerCode =
 		stage === 'before' ? MIGRATION_GUARD_CODES.beforeLedger : MIGRATION_GUARD_CODES.afterLedger;
 	const physicalCode =
 		stage === 'before' ? MIGRATION_GUARD_CODES.beforePhysical : MIGRATION_GUARD_CODES.afterPhysical;
+	const inspected = INTROSPECT.replaceAll('current_schema()', lit(schema));
 	const body = `declare held jsonb; moved boolean; begin
-		select coalesce(jsonb_agg(jsonb_build_object('name', name, 'checksum', checksum) order by name), '[]'::jsonb) into held from store_migration;
+		select coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('name', name, 'checksum', checksum) order by name), '[]'::jsonb) into held from ${ident(schema)}.store_migration;
 		if held is distinct from ${lit(JSON.stringify(history))}::jsonb then
 			raise exception using errcode = '${ledgerCode}', message = 'the migration ledger moved';
 		end if;
-		with inspected as (${INTROSPECT}), actual as (
+		with inspected as (${inspected}), actual as (
 			select line from inspected i where not exists (
-				select 1 from jsonb_array_elements(${lit(JSON.stringify(excluded))}::jsonb) x
+				select 1 from pg_catalog.jsonb_array_elements(${lit(JSON.stringify(excluded))}::jsonb) x
 				where (x->>0 = i.kind and x->>1 = i.owner)
-					or (x->>0 = 'index_name' and i.kind = 'index' and split_part(i.line, ' ', 2) = x->>1)
+					or (x->>0 = 'index_name' and i.kind = 'index' and pg_catalog.split_part(i.line, ' ', 2) = x->>1)
 			)
-		), expected as (select jsonb_array_elements_text(${lit(JSON.stringify(definitions))}::jsonb) as line)
+		), expected as (select pg_catalog.jsonb_array_elements_text(${lit(JSON.stringify(definitions))}::jsonb) as line)
 		select exists ((select line from actual except select line from expected) union all (select line from expected except select line from actual)) into moved;
 		if moved then raise exception using errcode = '${physicalCode}', message = 'the physical migration prefix moved'; end if;
 	end`;
@@ -277,27 +287,120 @@ type Block = MigrationBlock;
 /** A file's steps as its markers say, each with whether it carries its accept line. */
 const blocksOf = (file: MigrationFile): readonly Block[] => parseMigrationBlocks(file.sql);
 type SqlToken = {
-	readonly kind: 'word' | 'literal' | 'body' | 'quoted' | 'symbol';
+	readonly kind: 'word' | 'literal' | 'body' | 'quoted' | 'symbol' | 'comment';
 	readonly text: string;
 	readonly at: number;
 };
-// Comments and quoted text cannot turn a description or a string value into a SQL command. Keep dollar bodies
-// separate: a function definition stores one; a DO statement executes one.
-function sqlTokens(sql: string): SqlToken[] {
-	const tokens: SqlToken[] = [];
-	let i = 0;
-	while (i < sql.length) {
-		const rest = sql.slice(i);
-		if (/^\s/.test(rest)) {
-			i++;
+function decodePgEscape(raw: string): string {
+	let out = '';
+	for (let j = 0; j < raw.length;) {
+		const ch = raw[j] ?? '';
+		if (ch === "'" && raw[j + 1] === "'") {
+			out += "'";
+			j += 2;
 			continue;
 		}
-		if (rest.startsWith('--')) {
+		if (ch === '\\' && j + 1 < raw.length) {
+			j++;
+			const next = raw[j] ?? '';
+			if (next === 'b') {
+				out += '\b';
+				j++;
+			} else if (next === 'f') {
+				out += '\f';
+				j++;
+			} else if (next === 'n') {
+				out += '\n';
+				j++;
+			} else if (next === 'r') {
+				out += '\r';
+				j++;
+			} else if (next === 't') {
+				out += '\t';
+				j++;
+			} else if (next === 'x') {
+				const hex = /^[0-9a-f]{1,2}/i.exec(raw.slice(j + 1))?.[0];
+				if (hex !== undefined) {
+					out += String.fromCharCode(Number.parseInt(hex, 16));
+					j += 1 + hex.length;
+				} else {
+					out += next;
+					j++;
+				}
+			} else if (next === 'u') {
+				const hex = /^[0-9a-f]{4}/i.exec(raw.slice(j + 1))?.[0];
+				if (hex !== undefined) {
+					out += String.fromCharCode(Number.parseInt(hex, 16));
+					j += 5;
+				} else {
+					out += next;
+					j++;
+				}
+			} else if (next === 'U') {
+				const hex = /^[0-9a-f]{8}/i.exec(raw.slice(j + 1))?.[0];
+				if (hex !== undefined) {
+					const cp = Number.parseInt(hex, 16);
+					if (cp <= 0x10ffff) out += String.fromCodePoint(cp);
+					j += 9;
+				} else {
+					out += next;
+					j++;
+				}
+			} else if (next >= '0' && next <= '7') {
+				const oct = /^[0-7]{1,3}/.exec(raw.slice(j))?.[0] ?? next;
+				out += String.fromCharCode(Number.parseInt(oct, 8) & 0xff);
+				j += oct.length;
+			} else {
+				out += next;
+				j++;
+			}
+			continue;
+		}
+		out += ch;
+		j++;
+	}
+	return out;
+}
+function decodeUnicodeEscape(raw: string, escapeChar: string): string {
+	let out = '';
+	for (let j = 0; j < raw.length;) {
+		if (raw[j] === escapeChar) {
+			if (raw[j + 1] === escapeChar) {
+				out += escapeChar;
+				j += 2;
+				continue;
+			}
+			if (raw[j + 1] === '+') {
+				const hex = /^[0-9a-f]{6}/i.exec(raw.slice(j + 2))?.[0];
+				if (hex !== undefined) {
+					const cp = Number.parseInt(hex, 16);
+					if (cp <= 0x10ffff) out += String.fromCodePoint(cp);
+					j += 8;
+					continue;
+				}
+			} else {
+				const hex = /^[0-9a-f]{4}/i.exec(raw.slice(j + 1))?.[0];
+				if (hex !== undefined) {
+					out += String.fromCharCode(Number.parseInt(hex, 16));
+					j += 5;
+					continue;
+				}
+			}
+		}
+		out += raw[j] ?? '';
+		j++;
+	}
+	return out;
+}
+function skipWsAndComments(sql: string, pos: number): number {
+	let i = pos;
+	while (i < sql.length) {
+		if (/\s/.test(sql[i] ?? '')) {
+			i++;
+		} else if (sql.startsWith('--', i)) {
 			const end = sql.indexOf('\n', i + 2);
 			i = end < 0 ? sql.length : end + 1;
-			continue;
-		}
-		if (rest.startsWith('/*')) {
+		} else if (sql.startsWith('/*', i)) {
 			i += 2;
 			let depth = 1;
 			while (i < sql.length && depth > 0) {
@@ -309,9 +412,49 @@ function sqlTokens(sql: string): SqlToken[] {
 					i += 2;
 				} else i++;
 			}
+		} else break;
+	}
+	return i;
+}
+// Comments and quoted text cannot turn a description or a string value into a SQL command. Keep dollar bodies
+// separate: a function definition stores one; a DO statement executes one.
+function sqlTokens(sql: string, includeComments = false): SqlToken[] {
+	const tokens: SqlToken[] = [];
+	let i = 0;
+	let lastLiteralEnd = -1;
+	const pushLiteral = (text: string, at: number, end: number) => {
+		const prev = tokens.at(-1);
+		if (
+			prev?.kind === 'literal' &&
+			lastLiteralEnd >= 0 &&
+			/[\r\n]/.test(sql.slice(lastLiteralEnd, at))
+		) {
+			tokens[tokens.length - 1] = { kind: 'literal', text: prev.text + text, at: prev.at };
+		} else {
+			tokens.push({ kind: 'literal', text, at });
+		}
+		lastLiteralEnd = end;
+	};
+	while (i < sql.length) {
+		const rest = sql.slice(i);
+		if (/^\s/.test(rest)) {
+			i++;
 			continue;
 		}
-		const delimiter = /^\$(?:[a-z_][a-z0-9_]*)?\$/i.exec(rest)?.[0];
+		if (rest.startsWith('--')) {
+			const end = sql.indexOf('\n', i + 2);
+			const stop = end < 0 ? sql.length : end;
+			if (includeComments) tokens.push({ kind: 'comment', text: sql.slice(i, stop), at: i });
+			i = end < 0 ? sql.length : end + 1;
+			continue;
+		}
+		if (rest.startsWith('/*')) {
+			i = skipWsAndComments(sql, i);
+			continue;
+		}
+		const delimiter = /^\$(?:[a-z_\u0080-\u{10ffff}][a-z0-9_\u0080-\u{10ffff}]*)?\$/iu.exec(
+			rest
+		)?.[0];
 		if (delimiter !== undefined) {
 			const end = sql.indexOf(delimiter, i + delimiter.length);
 			tokens.push({
@@ -319,11 +462,67 @@ function sqlTokens(sql: string): SqlToken[] {
 				text: sql.slice(i + delimiter.length, end < 0 ? sql.length : end),
 				at: i
 			});
+			lastLiteralEnd = -1;
 			i = end < 0 ? sql.length : end + delimiter.length;
+			continue;
+		}
+		const unicodePrefix = /^u&(['"])/i.exec(rest);
+		if (unicodePrefix !== null) {
+			const quote = unicodePrefix[1] === "'" ? "'" : '"';
+			const tokenAt = i;
+			const start = (i += 3);
+			while (i < sql.length) {
+				if (sql[i] === quote) {
+					if (sql[i + 1] === quote) {
+						i += 2;
+						continue;
+					}
+					break;
+				}
+				i++;
+			}
+			const raw = sql.slice(start, i).replaceAll(quote + quote, quote);
+			i++;
+			let escapeChar = '\\';
+			const afterQuote = skipWsAndComments(sql, i);
+			if (/^uescape(?![a-z0-9_$])/i.test(sql.slice(afterQuote))) {
+				const afterKw = skipWsAndComments(sql, afterQuote + 7);
+				const escLit = /^'([^'])'/.exec(sql.slice(afterKw));
+				if (escLit !== null) {
+					escapeChar = escLit[1] ?? '\\';
+					i = afterKw + escLit[0].length;
+				}
+			}
+			const decoded = decodeUnicodeEscape(raw, escapeChar);
+			if (quote === "'") pushLiteral(decoded, tokenAt, i);
+			else {
+				tokens.push({ kind: 'quoted', text: decoded, at: tokenAt });
+				lastLiteralEnd = -1;
+			}
+			continue;
+		}
+		if (/^e'/i.test(rest)) {
+			const tokenAt = i;
+			const start = (i += 2);
+			while (i < sql.length) {
+				if (sql[i] === "'") {
+					if (sql[i + 1] === "'") {
+						i += 2;
+						continue;
+					}
+					break;
+				}
+				if (sql[i] === '\\') i++;
+				i++;
+			}
+			const raw = sql.slice(start, i);
+			i++;
+			pushLiteral(decodePgEscape(raw), tokenAt, i);
 			continue;
 		}
 		const quote = sql[i];
 		if (quote === "'" || quote === '"') {
+			const tokenAt = i;
 			const start = ++i;
 			while (i < sql.length) {
 				if (sql[i] === quote) {
@@ -333,25 +532,25 @@ function sqlTokens(sql: string): SqlToken[] {
 					}
 					break;
 				}
-				// PostgreSQL E'...' strings admit escaped quotes.
-				if (sql[i] === '\\' && quote === "'" && /(?:^|[^a-z0-9_])e$/i.test(sql.slice(0, start - 1)))
-					i++;
 				i++;
 			}
-			tokens.push({
-				kind: quote === "'" ? 'literal' : 'quoted',
-				text: sql.slice(start, i),
-				at: start - 1
-			});
+			const text = sql.slice(start, i).replaceAll(quote + quote, quote);
 			i++;
+			if (quote === "'") pushLiteral(text, tokenAt, i);
+			else {
+				tokens.push({ kind: 'quoted', text, at: tokenAt });
+				lastLiteralEnd = -1;
+			}
 			continue;
 		}
 		const word = /^[a-z_][a-z0-9_$]*/i.exec(rest)?.[0];
 		if (word !== undefined) {
 			tokens.push({ kind: 'word', text: word.toLowerCase(), at: i });
+			lastLiteralEnd = -1;
 			i += word.length;
 		} else {
 			tokens.push({ kind: 'symbol', text: sql[i] ?? '', at: i });
+			lastLiteralEnd = -1;
 			i++;
 		}
 	}
@@ -373,15 +572,27 @@ type Check = {
 };
 /** `-- check: <name>` and the one statement after it: a query whose rows are what must not exist. */
 function checksOf(sql: string): Check[] {
+	const tokens = sqlTokens(sql, true);
 	const out: Check[] = [];
-	for (const marker of sql.matchAll(/^-- check: (\S+)[ \t]*$/gm)) {
-		const from = marker.index + marker[0].length;
-		const semi = sqlTokens(sql.slice(from)).find((t) => t.kind === 'symbol' && t.text === ';');
-		const end = semi === undefined ? sql.length : from + semi.at;
+	for (let i = 0; i < tokens.length; i++) {
+		const token = tokens[i];
+		if (token?.kind !== 'comment') continue;
+		if (token.at > 0 && sql[token.at - 1] !== '\n') continue;
+		const marker = /^-- check: (\S+)[ \t]*\r?$/.exec(token.text);
+		if (marker === null) continue;
+		const from = token.at + token.text.length;
+		let semi: SqlToken | undefined;
+		for (let j = i + 1; j < tokens.length; j++) {
+			if (tokens[j]?.kind === 'symbol' && tokens[j]?.text === ';') {
+				semi = tokens[j];
+				break;
+			}
+		}
+		const end = semi === undefined ? sql.length : semi.at;
 		out.push({
 			name: marker[1] ?? '',
 			query: sql.slice(from, end).trim(),
-			start: marker.index,
+			start: token.at,
 			end: semi === undefined ? end : end + 1
 		});
 	}
@@ -395,6 +606,12 @@ export function executable(file: MigrationFile): string {
 	let out = '';
 	let from = 0;
 	for (const check of checksOf(file.sql)) {
+		if (check.start < from)
+			throw StoreError.of(
+				'migration_invalid',
+				'admission',
+				`${file.name}: overlapping -- check: ${check.name}`
+			);
 		const body = `declare n bigint; begin\n\texecute ${lit(`select count(*) from (${check.query}\n) store_check`)} into n;\n\tif n > 0 then raise exception using errcode = '${MIGRATION_GUARD_CODES.check}', message = format('check %s failed: %s row(s) returned', ${lit(check.name)}, n); end if;\nend`;
 		let delimiter = '$store_check$';
 		while (body.includes(delimiter)) delimiter = `${delimiter.slice(0, -1)}_$`;
@@ -485,7 +702,10 @@ const DANGEROUS_SQL_FUNCTIONS = new Set([
 	'dblink',
 	'dblink_exec',
 	'dblink_connect',
-	'pg_execute_server_program'
+	'pg_execute_server_program',
+	'query_to_xml',
+	'query_to_xml_and_xmlschema',
+	'query_to_xmlschema'
 ]);
 const PROTECTED_LEDGERS = new Set([
 	'fus_audit_receipt',
@@ -495,14 +715,92 @@ const PROTECTED_LEDGERS = new Set([
 	'store_migration',
 	'fus_schema'
 ]);
-function changesHostBounds(tokens: readonly SqlToken[]): boolean {
+const isPlatformSchema = (schema: string | undefined): boolean =>
+	schema === undefined || schema === 'public';
+const isCreateTrigger = (tokens: readonly SqlToken[]): boolean => {
+	if (tokens[0]?.kind !== 'word' || tokens[0]?.text !== 'create') return false;
+	let at = 1;
+	if (tokens[at]?.text === 'or' && tokens[at + 1]?.text === 'replace') at += 2;
+	if (tokens[at]?.text === 'constraint' || tokens[at]?.text === 'event') at++;
+	return tokens[at]?.kind === 'word' && tokens[at]?.text === 'trigger';
+};
+function routineBodies(tokens: readonly SqlToken[]):
+	| {
+			readonly schema: string | undefined;
+			readonly name: string;
+			readonly bodies: readonly string[];
+	  }
+	| undefined {
+	if (tokens[0]?.kind !== 'word' || tokens[0]?.text !== 'create') return undefined;
+	let at = 1;
+	if (
+		tokens[at]?.kind === 'word' &&
+		tokens[at]?.text === 'or' &&
+		tokens[at + 1]?.kind === 'word' &&
+		tokens[at + 1]?.text === 'replace'
+	)
+		at += 2;
+	if (
+		tokens[at]?.kind !== 'word' ||
+		(tokens[at]?.text !== 'function' && tokens[at]?.text !== 'procedure')
+	)
+		return undefined;
+	at++;
+	let schema: string | undefined;
+	let name = tokens[at]?.text.toLowerCase() ?? '';
+	if (tokens[at + 1]?.text === '.') {
+		schema = name;
+		name = tokens[at + 2]?.text.toLowerCase() ?? '';
+	}
+	const bodies: string[] = [];
+	for (let i = at; i < tokens.length; i++) {
+		const token = tokens[i];
+		if (token === undefined) continue;
+		if (token.kind === 'body') {
+			bodies.push(token.text);
+		} else {
+			const nextToken = tokens[i + 1];
+			if (token.kind === 'word' && token.text === 'as' && nextToken?.kind === 'literal') {
+				bodies.push(nextToken.text);
+			}
+		}
+	}
+	return { schema, name, bodies };
+}
+const tokenSignature = (tokens: readonly SqlToken[]): string =>
+	tokens.map((token) => `${token.kind}:${token.text}`).join('\0');
+let platformBodiesCache: Readonly<Record<string, string>> | undefined;
+const platformRoutineBodies = (): Readonly<Record<string, string>> => {
+	if (platformBodiesCache !== undefined) return platformBodiesCache;
+	const bodyOf = (sql: string) => {
+		const body = routineBodies(sqlTokens(sql))?.bodies[0];
+		return body === undefined ? '' : tokenSignature(sqlTokens(body));
+	};
+	platformBodiesCache = {
+		store_statement_rules: bodyOf(STATEMENT_RULES),
+		store_label_follow: bodyOf(LABEL_FOLLOW)
+	};
+	return platformBodiesCache;
+};
+function changesHostBounds(
+	tokens: readonly SqlToken[],
+	inFunctionBody = false,
+	allowAuditFormatSelect = false
+): boolean {
 	for (const [index, token] of tokens.entries()) {
 		if (token.kind !== 'word' && token.kind !== 'quoted') continue;
 		const name = token.text.toLowerCase();
 		if (token.kind === 'word' && (name === 'set' || name === 'reset')) {
 			const next = tokens[index + 1]?.text.toLowerCase();
-			const setting =
-				next === 'local' || next === 'session' ? tokens[index + 2]?.text.toLowerCase() : next;
+			const third = tokens[index + 2]?.text.toLowerCase();
+			if (
+				(next === 'session' && third === 'authorization') ||
+				((next === 'local' || next === 'session') &&
+					third === 'session' &&
+					tokens[index + 3]?.text.toLowerCase() === 'authorization')
+			)
+				return true;
+			const setting = next === 'local' || next === 'session' ? third : next;
 			if (HOST_BOUNDS.includes(setting ?? '') || (name === 'reset' && setting === 'all'))
 				return true;
 		}
@@ -515,39 +813,108 @@ function changesHostBounds(tokens: readonly SqlToken[]): boolean {
 		}
 		if (token.kind === 'word' && name === 'execute') {
 			const next = tokens[index + 1];
-			if (next?.kind === 'word' && ['function', 'procedure'].includes(next.text.toLowerCase()))
+			if (
+				!inFunctionBody &&
+				isCreateTrigger(tokens) &&
+				next?.kind === 'word' &&
+				(next.text === 'function' || next.text === 'procedure')
+			)
 				continue;
+			if (
+				allowAuditFormatSelect &&
+				next?.kind === 'word' &&
+				next.text === 'format' &&
+				tokens[index + 2]?.text === '(' &&
+				tokens[index + 3]?.kind === 'literal'
+			) {
+				const fmt = tokens[index + 3]?.text ?? '';
+				if (/%(?:\d+\$)?[-0-9]*s/i.test(fmt)) return true;
+				const inner = sqlTokens(fmt);
+				if (
+					inner[0]?.text.toLowerCase() !== 'select' ||
+					changesHostBounds(inner) ||
+					unsafeMigrationReason(inner) !== undefined
+				)
+					return true;
+				continue;
+			}
 			const after = tokens[index + 2]?.text.toLowerCase();
 			if (next?.kind !== 'literal' || (after !== 'into' && after !== ';' && after !== undefined))
 				return true;
-			const inner = sqlTokens(next.text.replaceAll("''", "'"));
-			if (inner[0]?.text.toLowerCase() !== 'select' || changesHostBounds(inner)) return true;
+			const inner = sqlTokens(next.text);
+			if (
+				inner[0]?.text.toLowerCase() !== 'select' ||
+				changesHostBounds(inner) ||
+				unsafeMigrationReason(inner) !== undefined
+			)
+				return true;
 		}
 	}
-	return (
+	if (
 		tokens[0]?.text === 'do' &&
 		tokens.some(
 			(token) =>
 				(token.kind === 'body' || token.kind === 'literal') &&
-				changesHostBounds(
-					sqlTokens(token.kind === 'literal' ? token.text.replaceAll("''", "'") : token.text)
-				)
+				changesHostBounds(sqlTokens(token.text), inFunctionBody, allowAuditFormatSelect)
 		)
-	);
+	)
+		return true;
+	if (!inFunctionBody) {
+		const routine = routineBodies(tokens);
+		if (routine !== undefined) {
+			const platform = isPlatformSchema(routine.schema);
+			const known = platform ? platformRoutineBodies()[routine.name] : undefined;
+			for (const body of routine.bodies) {
+				const bodyTokens = sqlTokens(body);
+				if (known !== undefined && tokenSignature(bodyTokens) === known) continue;
+				if (changesHostBounds(bodyTokens, true, platform && routine.name === 'fus_audit'))
+					return true;
+			}
+		}
+	}
+	return false;
 }
 function unsafeMigrationReason(
 	tokens: readonly SqlToken[],
-	allowSecurityDefiner = false
+	allowSecurityDefiner = false,
+	inFunctionBody = false,
+	allowFusHistory = false
 ): string | undefined {
 	for (const [index, token] of tokens.entries()) {
 		if (token.kind !== 'word' && token.kind !== 'quoted') continue;
 		const name = token.text.toLowerCase();
 		if (DANGEROUS_SQL_FUNCTIONS.has(name) && tokens[index + 1]?.text === '(')
 			return `${name}() is not permitted in workspace migrations`;
+		if (token.kind === 'word' && name === 'execute') {
+			const next = tokens[index + 1];
+			if (next?.kind === 'literal') {
+				const inner = unsafeMigrationReason(
+					sqlTokens(next.text),
+					allowSecurityDefiner,
+					inFunctionBody,
+					allowFusHistory
+				);
+				if (inner !== undefined) return inner;
+			}
+		}
 		if (token.kind === 'word' && name === 'copy') {
-			for (let j = index + 1; j < tokens.length; j++)
-				if (tokens[j]?.kind === 'word' && tokens[j]?.text.toLowerCase() === 'program')
-					return 'COPY PROGRAM is not permitted in workspace migrations';
+			for (let j = index + 1; j < tokens.length; j++) {
+				const kw = tokens[j]?.kind === 'word' ? tokens[j]?.text.toLowerCase() : '';
+				if (kw === 'program') return 'COPY PROGRAM is not permitted in workspace migrations';
+				if ((kw === 'from' || kw === 'to') && tokens[j + 1]?.kind === 'literal')
+					return 'COPY TO/FROM file paths is not permitted in workspace migrations';
+			}
+			let at = index + 1;
+			let target = tokens[at]?.text.toLowerCase() ?? '';
+			if (tokens[at + 1]?.text === '.') {
+				target = tokens[at + 2]?.text.toLowerCase() ?? '';
+				at += 2;
+			}
+			if (PROTECTED_LEDGERS.has(target)) {
+				for (let j = at + 1; j < tokens.length; j++)
+					if (tokens[j]?.kind === 'word' && tokens[j]?.text.toLowerCase() === 'from')
+						return `direct DML on protected system ledger '${target}' is not permitted in migrations`;
+			}
 		}
 		if (
 			!allowSecurityDefiner &&
@@ -576,7 +943,11 @@ function unsafeMigrationReason(
 		}
 		if (
 			token.kind === 'word' &&
-			(name === 'insert' || name === 'update' || name === 'delete' || name === 'truncate')
+			(name === 'insert' ||
+				name === 'update' ||
+				name === 'delete' ||
+				name === 'truncate' ||
+				name === 'merge')
 		) {
 			let at = index + 1;
 			while (
@@ -587,7 +958,10 @@ function unsafeMigrationReason(
 				at++;
 			let target = tokens[at]?.text.toLowerCase() ?? '';
 			if (tokens[at + 1]?.text === '.') target = tokens[at + 2]?.text.toLowerCase() ?? '';
-			if (PROTECTED_LEDGERS.has(target))
+			if (
+				PROTECTED_LEDGERS.has(target) &&
+				!(inFunctionBody && allowFusHistory && target === 'fus_history')
+			)
 				return `direct DML on protected system ledger '${target}' is not permitted in migrations`;
 		}
 	}
@@ -595,10 +969,27 @@ function unsafeMigrationReason(
 		for (const token of tokens) {
 			if (token.kind !== 'body' && token.kind !== 'literal') continue;
 			const inner = unsafeMigrationReason(
-				sqlTokens(token.kind === 'literal' ? token.text.replaceAll("''", "'") : token.text),
-				allowSecurityDefiner
+				sqlTokens(token.text),
+				allowSecurityDefiner,
+				inFunctionBody,
+				allowFusHistory
 			);
 			if (inner !== undefined) return inner;
+		}
+	}
+	if (!inFunctionBody) {
+		const routine = routineBodies(tokens);
+		if (routine !== undefined) {
+			const allowHistory = isPlatformSchema(routine.schema) && routine.name === 'fus_audit';
+			for (const body of routine.bodies) {
+				const inner = unsafeMigrationReason(
+					sqlTokens(body),
+					allowSecurityDefiner,
+					true,
+					allowHistory
+				);
+				if (inner !== undefined) return inner;
+			}
 		}
 	}
 	return undefined;
@@ -621,12 +1012,20 @@ export const check_file_with = /*#__PURE__*/ (() =>
 				'migration_invalid',
 				`${file.name}: unknown step class '${blockCheck.klass}': it is one of ${STEP_CLASSES.join(', ')}`
 			);
-		for (const check of checksOf(file.sql))
+		let checkFrom = 0;
+		for (const check of checksOf(file.sql)) {
+			if (check.start < checkFrom)
+				return yield* refuse(
+					'migration_invalid',
+					`${file.name}: overlapping -- check: ${check.name}`
+				);
+			checkFrom = check.end;
 			if (!['select', 'with'].includes(sqlTokens(check.query)[0]?.text ?? ''))
 				return yield* refuse(
 					'migration_invalid',
 					`${file.name}: check ${check.name} needs one SELECT whose rows are the violations`
 				);
+		}
 		if (!blockCheck.ok && blockCheck.reason === 'unaccepted_destructive')
 			return yield* refuse(
 				'migration_invalid',
@@ -644,14 +1043,14 @@ export const check_file_with = /*#__PURE__*/ (() =>
 					'migration_invalid',
 					`${file.name}: transaction control cannot run inside an atomic migration`
 				);
+			const unsafe = unsafeMigrationReason(statement, options?.allowSecurityDefiner === true);
+			if (unsafe !== undefined)
+				return yield* refuse('migration_invalid', `${file.name}: ${unsafe}`);
 			if (changesHostBounds(statement))
 				return yield* refuse(
 					'migration_invalid',
 					`${file.name}: lock_timeout, statement_timeout, idle_in_transaction_session_timeout and transaction_timeout belong to the host's bounded migration transaction`
 				);
-			const unsafe = unsafeMigrationReason(statement, options?.allowSecurityDefiner === true);
-			if (unsafe !== undefined)
-				return yield* refuse('migration_invalid', `${file.name}: ${unsafe}`);
 			if (
 				words.includes('concurrently') &&
 				(words[0] === 'reindex' ||

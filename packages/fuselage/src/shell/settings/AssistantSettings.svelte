@@ -1,7 +1,7 @@
 <!--
 	Settings → Organization → Assistant (`/workspace/organization/assistant`):
 	1. Visual monthly spend bar + inline "Alert admins at [80%]" toggle & threshold synced with
-	   `sys_config 'alerts'` (`api.alerts()` / `api.save_alerts()`).
+	   `sys_config 'alerts'` (`api.alerts()` / the `set_alerts` operation).
 	2. Footgun-free explicit limit mode controls (`Unlimited | Monthly cap`, plus explicit `Paused`
 	   for workspace AI & record translation where `Auto-translate: Paused` -> `translation = 0`);
 	   confirmation dialog when pausing workspace AI listing what stops.
@@ -54,7 +54,7 @@
 		on_navigate,
 		on_inspect_policy
 	}: {
-		api: Pick<ShellApi, 'agent' | 'alerts' | 'save_alerts'>;
+		api: Pick<ShellApi, 'agent' | 'alerts'>;
 		t: (key: string) => string;
 		locale: string;
 		settings: Pick<Settings, 'has_system1' | 'envoys' | 'instances' | 'integrations'>;
@@ -333,16 +333,8 @@
 				const baseAlerts: WorkspaceAlerts = alertsRead.current.settings ?? DEFAULT_WORKSPACE_ALERTS;
 				const nextThreshold = alertEnabled ? Math.trunc(Number(alertPct)) : null;
 				if (nextThreshold !== baseAlerts.ai_spend_threshold_pct) {
-					const alertRes = yield* Effect.result(
-						api.save_alerts({
-							...baseAlerts,
-							ai_spend_threshold_pct: nextThreshold
-						})
-					);
-					if (alertRes._tag === 'Failure') {
-						localError = alertRes.failure.message;
-						return;
-					}
+					const saved = yield* on_op('set_alerts', { ai_spend_threshold_pct: nextThreshold });
+					if (saved === undefined) return;
 					yield* alertsRead.refetch();
 				}
 				alertTouched = false;

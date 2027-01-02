@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { Effect, Schema } from 'effect';
 import * as BunRuntime from '@effect/platform-bun/BunRuntime';
-import { skill_file } from '../src/engine/docs-corpus.ts';
+import { doc_file, skill_file } from './docs-corpus.ts';
 import type {
 	DocIndex,
 	DocKind,
@@ -27,7 +27,7 @@ import type {
 	DocParam,
 	DocSkill,
 	DocSymbol
-} from '../src/engine/docs-corpus.ts';
+} from './docs-corpus.ts';
 
 class DocsFailed extends Schema.TaggedError<DocsFailed>()('DocsFailed', {
 	message: Schema.String,
@@ -230,6 +230,8 @@ const CONTRACT: { readonly [role: string]: { readonly [namespace: string]: reado
 			'nearest_snap_point',
 			'step_spring',
 			'create_drawer',
+			'bind_auto_height',
+			'bind_active_indicator',
 			'create_token_input',
 			'create_trigger_menu',
 			'create_checkbox_group',
@@ -301,6 +303,16 @@ const CONTRACT: { readonly [role: string]: { readonly [namespace: string]: reado
 	}
 };
 const CONTRACT_SKILL = 'fuselage-contract';
+/** What each card opens with: how to look up a type it names and leaves at that. */
+const NOT_SPELLED =
+	"A type named here and not spelled out may be internal: ask `workspace_lang` for the member that has it, `ModelLiteral['queries']`.";
+/** A list of members up to this long is spelled out again where a second card of a role has the same one. */
+const LISTED_AGAIN = 6;
+/** An internal type that an exported one spells out. */
+const SAME_AS: { readonly [name: string]: string } = {
+	FieldKind: 'Kind',
+	InputKind: 'Kind'
+};
 const CARDED = new Set(Object.values(CONTRACT).flatMap((named) => Object.values(named).flat()));
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..'); // oss/packages
 const out = join(root, 'fuselage', 'build', 'docs');
@@ -484,8 +496,8 @@ export const generateDocs = Effect.try({
 				.filter(
 					(p) =>
 						(p.declarations ?? []).some(ours) &&
-						!p.name.startsWith('__') &&
-						!p.name.startsWith('$$')
+						!/^(__|\$\$|#)/.test(p.name) &&
+						!p.getJsDocTags(checker).some((tag) => tag.name === 'internal')
 				)
 				.slice(0, 80)
 				.map((p) => {
@@ -587,12 +599,17 @@ export const generateDocs = Effect.try({
 			return false;
 		}
 
+		/** Where each carded symbol is declared, for what its card names to be looked up from there, and what a function answers. */
+		const declaredAt = new Map<string, ts.Declaration>(),
+			returned = new Map<string, string>();
+
 		function symbolOf(exported: ts.Symbol): DocSymbol | null {
 			const sym =
 				exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
 			const d = sym.valueDeclaration ?? sym.declarations?.[0];
 			if (d === undefined) return null;
 			const name = exported.name;
+			if (CARDED.has(name)) declaredAt.set(name, d);
 			// `export type { PlainDate }` of a function-and-type pair documents the type
 			const f = typeOnly(exported)
 				? sym.flags & ~(ts.SymbolFlags.Function | ts.SymbolFlags.Variable)
@@ -621,6 +638,8 @@ export const generateDocs = Effect.try({
 						.map((s) => `function ${name}${checker.signatureToString(s, d, FORMAT)}`)
 						.join('\n');
 					params = paramsOf(sigs[0], d);
+					if (CARDED.has(name))
+						returned.set(name, checker.typeToString(sigs[0].getReturnType(), d, FORMAT));
 				} else {
 					kind = 'const';
 					signature = `const ${name}: ${clip(checker.typeToString(type, d, FORMAT), 600)}`;
@@ -948,10 +967,7 @@ export const generateDocs = Effect.try({
 		namespaces.sort((a, b) => byCode(a.namespace, b.namespace));
 		for (const ns of namespaces) {
 			for (const s of ns.symbols) contractSymbols.set(`${ns.namespace}#${s.name}`, s);
-			writeFileSync(
-				join(out, `${ns.namespace.replaceAll('/', '.')}.json`),
-				`${JSON.stringify(ns, null, '\t')}\n`
-			);
+			writeFileSync(join(out, doc_file(ns.namespace)), `${JSON.stringify(ns, null, '\t')}\n`);
 			index.namespaces.push({
 				namespace: ns.namespace,
 				module: ns.module,
@@ -969,37 +985,93 @@ export const generateDocs = Effect.try({
 			clip(/^.*?(?<!e\.g|i\.e)\.(?=\s|$)/s.exec(text)?.[0] ?? text, 200);
 		const line = (m: DocMember) =>
 			`- ${m.name}${m.optional === true ? '?' : ''}: ${clip(m.type, 240)}${m.summary === undefined ? '' : ` — ${sentence(m.summary)}`}`;
-		const card = (s: DocSymbol) => {
-			const shape = [
-				...(s.params ?? []).flatMap((p) => p.fields ?? []),
-				...(s.props ?? []),
-				...(s.members ?? [])
-			];
+		const exported = new Set(namespaces.flatMap((ns) => ns.symbols.map((s) => s.name)));
+		/** The types of ours that `text`, written where `from` stands, names and no entry exports. */
+		const unexported = (from: ts.Declaration, text: string) => {
+			const scope = new Map(
+				checker
+					.getSymbolsInScope(from, ts.SymbolFlags.Type | ts.SymbolFlags.Alias)
+					.map((symbol) => [symbol.name, symbol])
+			);
+			return [...text.matchAll(/(?<![.\w'"`])[A-Z]\w+/g)].flatMap(([name]) => {
+				const named = exported.has(name) ? undefined : scope.get(name);
+				if (named === undefined) return [];
+				const symbol = named.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(named) : named;
+				// (a browser's or the language's own type is everyone's)
+				const own = symbol.declarations?.every(
+					(d) => ours(d) && !/\/lib\.[\w.]+\.d\.ts$/.test(d.getSourceFile().fileName)
+				);
+				return own === true ? [[name, symbol] as const] : [];
+			});
+		};
+		/**
+		 * The plain types that `text`, written where `from` stands, names and no entry exports, each with what it is:
+		 * `workspace_lang` answers only for an exported one, so a card that named it alone would name what nobody can look up.
+		 */
+		const internals = (from: ts.Declaration, text: string, told = new Set<string>()): string[] =>
+			unexported(from, text).flatMap(([name, symbol]) => {
+				if (told.has(name)) return [];
+				told.add(name);
+				const same = SAME_AS[name];
+				if (same !== undefined) return [`- ${name}: as \`${same}\``];
+				const d = symbol.declarations?.find(
+					(one) => ts.isTypeAliasDeclaration(one) || ts.isInterfaceDeclaration(one)
+				);
+				// (one that takes arguments is the compiler's own working, unless each has a default)
+				if (d === undefined || d.typeParameters?.some((p) => p.default === undefined)) return [];
+				const written = declarationText(d, name).replace(
+						/^(type|interface)\s+\w+(<.*?>)?\s*=?/s,
+						''
+					),
+					shape = written.includes('typeof ')
+						? checker.typeToString(
+								checker.getDeclaredTypeOfSymbol(symbol),
+								d,
+								FORMAT | ts.TypeFormatFlags.InTypeAlias
+							)
+						: written,
+					said = clip(shape.replace(/\s+/g, ' ').replace(/;$/, '').trim(), 900);
+				return said === 'any' ? [] : [`- ${name}: ${said}`, ...internals(d, said, told)];
+			});
+		/** A function's signature; where its checks name internal types and its options stand below (`from`), its parameters' names. */
+		const called = (s: DocSymbol, from: ts.Declaration | undefined): string =>
+			from === undefined || unexported(from, s.signature).length === 0
+				? clip(s.signature, 300)
+				: `function ${s.name}(${(s.params ?? []).map((p) => p.name).join(', ')}): ${clip(returned.get(s.name) ?? 'void', 200)}`;
+		/** `above`: the shapes the role's cards already spelled out, by whose they are. */
+		const card = (s: DocSymbol, above: Map<string, string>) => {
+			const options = (s.params ?? []).flatMap((p) => p.fields ?? []),
+				own = [...options, ...(s.props ?? []), ...(s.members ?? [])].map(line),
+				key = own.join('\n'),
+				spelled = own.length > LISTED_AGAIN ? above.get(key) : undefined,
+				shape = spelled === undefined ? own : [`- what \`${spelled}\` takes`],
+				from = declaredAt.get(s.name);
+			if (spelled === undefined) above.set(key, s.name);
 			return [
 				`## ${s.name}`,
 				sentence(s.summary),
-				...(s.kind === 'function' ? [clip(s.signature, 300)] : []),
+				...(s.kind === 'function' ? [called(s, options.length > 0 ? from : undefined)] : []),
 				...(shape.length > 0
-					? shape.map(line)
-					: s.kind === 'function'
+					? shape
+					: s.kind === 'function' || s.kind === 'class'
 						? []
-						: [s.signature.replace(/\s+/g, ' ')])
+						: [s.signature.replace(/\s+/g, ' ')]),
+				...(options.length > 0 && from !== undefined ? internals(from, shape.join('\n')) : [])
 			]
 				.filter((part) => part !== '')
 				.join('\n');
 		};
-		const roles = Object.entries(CONTRACT).map(([role, named]) => ({
-			path: `${role}.md`,
-			text: `# ${role}\n\n${Object.entries(named)
-				.flatMap(([namespace, names]) =>
-					names.map((name) => {
-						const found = contractSymbols.get(`${namespace}#${name}`);
-						if (found === undefined) throw new Error(`[docs] no ${namespace}#${name} for a card`);
-						return card(found);
-					})
-				)
-				.join('\n\n')}\n`
-		}));
+		const roles = Object.entries(CONTRACT).map(([role, named]) => {
+			const above = new Map<string, string>();
+			const cards = Object.entries(named).flatMap(([namespace, names]) =>
+				names.map((name) => {
+					const found = contractSymbols.get(`${namespace}#${name}`);
+					if (found === undefined) throw new Error(`[docs] no ${namespace}#${name} for a card`);
+					return card(found, above);
+				})
+			);
+			return { path: `${role}.md`, text: `# ${role}\n${NOT_SPELLED}\n\n${cards.join('\n\n')}\n` };
+		});
 		const starters = join(root, 'fuselage', 'scripts', 'starters');
 		const examples = readdirSync(starters)
 			.filter((file) => file.endsWith('.md'))
@@ -1016,7 +1088,7 @@ export const generateDocs = Effect.try({
 			files: [
 				{
 					path: 'SKILL.md',
-					text: `---\ndescription: ${description}\n---\n\n# Fuselage contract\n\nOne card per role, read with \`file\`: ${[...roles, ...examples].map((r) => r.path).join(', ')}.\n`
+					text: `---\nagent: true\nauthoring: true\ndescription: ${description}\n---\n\n# Fuselage contract\n\nOne card per role, read with \`file\`: ${[...roles, ...examples].map((r) => r.path).join(', ')}.\n`
 				},
 				...roles,
 				...examples

@@ -62,11 +62,19 @@ export const PATHS = {
 	/** `POST`: streams `filter.describe` progress steps and final filter/sort over SSE. */
 	filter_describe: `${FUSELAGE}/filter/describe`
 } as const;
-/** A safe workspace-relative path (`/` without protocol-relative `//` or control characters). */
+const hasControlChar = (value: string): boolean => {
+	for (let i = 0; i < value.length; i++) {
+		const code = value.charCodeAt(i);
+		if (code <= 0x1f || code === 0x7f) return true;
+	}
+	return false;
+};
+/** A safe workspace-relative path (`/` without protocol-relative `//` or `/\` or ASCII control characters). */
 export const is_safe_notice_path = (path: string): boolean =>
-	path.startsWith('/') && !path.startsWith('//') && !/[\r\n\0]/.test(path);
-/** A safe external URL (`http://` or `https://`). */
+	/^\/(?![/\\])/.test(path) && !hasControlChar(path);
+/** A safe external URL (`http://` or `https://` without ASCII control characters). */
 export const is_safe_notice_url = (url: string): boolean => {
+	if (hasControlChar(url)) return false;
 	try {
 		const parsed = new URL(url);
 		return parsed.protocol === 'http:' || parsed.protocol === 'https:';
@@ -122,20 +130,13 @@ export const HEADERS = {
 } as const;
 
 export type {
-	ActBody,
-	ActReply,
 	AgentConversation,
 	AgentRow,
 	Frame,
-	LiveAdd,
 	LiveBody,
 	LiveErrorCode,
-	LiveReply,
 	PatchOp,
 	PushBody,
-	QBody,
-	QReply,
-	WireError,
 	WireRead
 } from './schema.ts';
 

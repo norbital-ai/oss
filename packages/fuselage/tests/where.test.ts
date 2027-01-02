@@ -2,7 +2,6 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import type { Reader } from '../src/engine/contracts.ts';
-import { WHERE_MAX_LIST } from '../src/decl/where.ts';
 import { catalog } from '../src/protocol/catalog.ts';
 import { viewCatalog } from '../../ui/src/filter/catalog.ts';
 import { evaluate, judging, midnight, startOfDate } from '../src/engine/query/eval.ts';
@@ -16,6 +15,7 @@ import {
 	where,
 	type Pred
 } from '@norbital-ai/store';
+import { STORE_LIMITS } from '../../store/src/limits.ts';
 import { toPred } from '../src/engine/access/pred.ts';
 import { bindingsAt, readOptions } from '../src/engine/query/reader.ts';
 import { exposure } from '../src/engine/access/exposure.ts';
@@ -98,8 +98,8 @@ describe('one invalid row per shape', () => {
 		['orders', 'in not a list', { status: { in: 'open' } }],
 		[
 			'orders',
-			'list past WHERE_MAX_LIST',
-			{ qty: { in: Array.from({ length: WHERE_MAX_LIST + 1 }, (_, i) => i) } }
+			'list past the longest',
+			{ qty: { in: Array.from({ length: STORE_LIMITS.where.list + 1 }, (_, i) => i) } }
 		],
 		['accounts', 'count not an integer', { orders: { count: { eq: 1.5 } } }],
 		['accounts', 'count negative', { orders: { count: { gte: -1 } } }],
@@ -147,7 +147,7 @@ describe('one invalid row per shape', () => {
 			{ lines: { max: { of: 'amount', gt: 'x' } } }
 		],
 		['orders', 'json contains on a text field', { note: { contains: 'x' } }],
-		['orders', 'nested past WHERE_MAX_DEPTH', nest(17)]
+		['orders', 'nested past the deepest', nest(STORE_LIMITS.where.depth + 1)]
 	];
 	it.effect.each(rows)('%s: %s', ([m, _, w]) =>
 		Effect.gen(function* () {

@@ -3,7 +3,7 @@ import { TenantDb } from '../db/tenant-db.ts';
 import { LIMITS } from '../contracts.ts';
 import { Transport } from '../ports.ts';
 import { Activation, Manifest, type RunHandler } from '../services.ts';
-import { type FacilityFailure, Port } from '@norbital-ai/host-api';
+import { type FacilityFailure, Port, escapeHtml } from '@norbital-ai/host-api';
 import { FuselageError } from '../../protocol/errors.ts';
 import { NoticeI18n, NoticeLink } from '../../protocol/schema.ts';
 import {
@@ -42,14 +42,6 @@ export const isDeliverableEmail = (email: string): boolean => {
 	if (at <= 0 || at === email.length - 1) return false;
 	return !PLACEHOLDER_DOMAIN.test(email.slice(at + 1).trim());
 };
-
-const escapeHtml = (value: string) =>
-	value
-		.replaceAll('&', '&amp;')
-		.replaceAll('<', '&lt;')
-		.replaceAll('>', '&gt;')
-		.replaceAll('"', '&quot;')
-		.replaceAll("'", '&#39;');
 
 const cleanLine = (value: string) => value.replaceAll('\r', ' ').replaceAll('\n', ' ').trim();
 

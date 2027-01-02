@@ -652,7 +652,7 @@ the signed-in staff member's personal connections strictly split into 3 tabs:
 			<Field {ctx} name="name" label={t('Name')} />
 			<Field {ctx} name="configuration" label="">
 				{#snippet editor(field)}
-					<McpSettings client={null} scope="personal" show_tools={false} {field} {t} />
+					<McpSettings scope="personal" {field} {t} />
 				{/snippet}
 			</Field>
 		</Form>

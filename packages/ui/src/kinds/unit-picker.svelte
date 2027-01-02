@@ -31,6 +31,7 @@
 		invalid = false,
 		min,
 		max,
+		required = false,
 		mode = { kind: 'popover' }
 	}: {
 		ctx: UiContext;
@@ -42,6 +43,8 @@
 		invalid?: boolean;
 		/** Bounds as dates: a unit wholly outside them is disabled. */ min?: string;
 		max?: string;
+		/** When true, hides the Clear button in the picker popover. */
+		required?: boolean;
 		/** Standalone popover trigger, or inline range grid inside an existing popover. */
 		mode?: UnitPickerMode;
 	} = $props();
@@ -157,7 +160,7 @@
 				disabled={disabled || off(d)}
 				{@attach gridFocus.cell(pos)}
 				class={cn(
-					'h-8 min-w-14 rounded-md px-2 text-xs hover:bg-accent disabled:pointer-events-none disabled:opacity-40',
+					'h-8 min-w-0 rounded-md px-2 text-xs hover:bg-accent disabled:pointer-events-none disabled:opacity-40 pointer-coarse:h-10',
 					unit === 'week' && 'text-left tabular-nums',
 					included(d) && 'rounded-none bg-accent',
 					included(d) && d === range?.from && 'rounded-l-md',
@@ -206,9 +209,22 @@
 			custom_anchor={frame}
 			align={alignment.current}
 			min_width="anchor"
-			class="p-3"
+			class="max-w-[calc(100vw-1rem)] p-3"
 		>
 			{@render grid()}
+			{#if !required && !disabled && value !== null}
+				<div class="mt-2 flex justify-end border-t border-border pt-2">
+					<button
+						type="button"
+						class="rounded-sm px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+						data-unit-clear
+						onclick={() => {
+							on_change(null);
+							open = false;
+						}}>{t('clear')}</button
+					>
+				</div>
+			{/if}
 		</Popover.Content>
 	</Popover.Root>
 {/if}

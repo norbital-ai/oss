@@ -27,7 +27,7 @@ A text shown in the reader's language, with a mark that shows the original when 
 	<span class={['min-w-0', klass]}>{@render children()}</span>
 	<Popover.Root>
 		<Popover.Trigger
-			class="text-muted-foreground hover:text-foreground focus-visible:ring-ring relative grid size-4 shrink-0 place-items-center rounded-sm outline-none after:absolute after:-inset-2.5 focus-visible:ring-2"
+			class="text-muted-foreground hover:text-foreground active:bg-accent focus-visible:ring-ring relative grid size-4 shrink-0 place-items-center rounded-sm [--hit-target:0px] outline-none after:absolute after:-inset-2.5 focus-visible:ring-2"
 			aria-label={t('showOriginal')}
 			title={t('showOriginal')}
 			onclick={(e: MouseEvent) => e.stopPropagation()}
@@ -36,7 +36,7 @@ A text shown in the reader's language, with a mark that shows the original when 
 		</Popover.Trigger>
 		<Popover.Content
 			align="start"
-			class="flex max-h-72 w-72 flex-col gap-1 overflow-auto p-3 text-sm"
+			class="flex max-h-72 w-[min(18rem,calc(100vw-1rem))] flex-col gap-1 overflow-auto p-3 text-sm"
 		>
 			<span class="text-meta">{t('original')}</span>
 			<p class="wrap-anywhere whitespace-pre-wrap" data-original>{original}</p>

@@ -84,7 +84,7 @@
 			</dl>
 		{/if}
 		{#if run.error !== undefined}<pre
-				class="my-3 whitespace-pre-wrap break-words rounded-md border border-destructive/30 bg-destructive/5 p-3 text-destructive">{run.error}</pre>{/if}
+				class="my-3 overflow-x-auto whitespace-pre-wrap break-words rounded-md border border-destructive/30 bg-destructive/5 p-3 text-destructive">{run.error}</pre>{/if}
 		{#if run.state === 'empty'}<p class="mt-3 text-muted-foreground">
 				{t(
 					'Add formal verification specs under src/service/**/+verify.tla.ts before relying on this.'
@@ -92,7 +92,7 @@
 			</p>{/if}
 		{#each files as file}
 			<details open={file.state === 'failed'} class="mt-2 rounded-md border border-border">
-				<summary class="cursor-pointer break-words p-3 font-medium"
+				<summary class="cursor-pointer break-words p-3 font-medium pointer-coarse:min-h-11"
 					><span class={file.state === 'failed' ? 'text-destructive' : 'text-muted-foreground'}
 						>{t(
 							file.state === 'failed' ? 'Failed' : file.state === 'passed' ? 'Passed' : 'Skipped'
@@ -102,7 +102,7 @@
 				>
 				<div class="space-y-2 border-t border-border p-3">
 					{#if file.error !== undefined}<pre
-							class="whitespace-pre-wrap break-words text-destructive">{file.error}</pre>{/if}
+							class="overflow-x-auto whitespace-pre-wrap break-words text-destructive">{file.error}</pre>{/if}
 					{#each file.tests as test}
 						<div class="break-words">
 							<span class={test.state === 'failed' ? 'text-destructive' : 'text-muted-foreground'}
@@ -116,7 +116,7 @@
 							>
 							· {test.name}
 							{#if test.error !== undefined}<pre
-									class="mt-1 whitespace-pre-wrap break-words text-destructive">{test.error}</pre>{/if}
+									class="mt-1 overflow-x-auto whitespace-pre-wrap break-words text-destructive">{test.error}</pre>{/if}
 						</div>
 					{/each}
 				</div>

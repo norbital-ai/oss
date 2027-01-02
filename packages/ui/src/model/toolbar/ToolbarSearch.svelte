@@ -40,7 +40,7 @@ A toolbar search trigger and popover with a bound text value or a custom indexed
 	import Button from '../../primitives/button/button.svelte';
 	import Glyph from '../../primitives/icon/Glyph.svelte';
 	import * as Popover from '../../primitives/popover/index.js';
-	import { cn } from '../../primitives/utils.js';
+	import { cn, ui_text } from '../../primitives/utils.js';
 
 	let {
 		open = $bindable(false),
@@ -53,6 +53,7 @@ A toolbar search trigger and popover with a bound text value or a custom indexed
 		trigger_attach,
 		children
 	}: ToolbarSearchProps = $props();
+	const t = ui_text();
 	let box = $state<HTMLInputElement>();
 	// Return to the toolbar on keyboard dismissal, but leave an outside tap in control of focus.
 	let dismissedOutside = false;
@@ -112,6 +113,9 @@ A toolbar search trigger and popover with a bound text value or a custom indexed
 					bind:value
 					class="placeholder:text-muted-foreground h-9 min-w-0 flex-1 bg-transparent text-xs outline-none"
 					type="search"
+					inputmode="search"
+					enterkeyhint="search"
+					autocomplete="off"
 					placeholder={label}
 					aria-label={label}
 					onkeydown={(event) => {
@@ -125,6 +129,19 @@ A toolbar search trigger and popover with a bound text value or a custom indexed
 					}}
 					data-search
 				/>
+				{#if value !== ''}
+					<button
+						type="button"
+						class="hit-expand text-muted-foreground hover:bg-surface-hover hover:text-foreground active:bg-accent grid size-5 shrink-0 place-items-center rounded-sm transition-colors"
+						aria-label={t('clear')}
+						onclick={() => {
+							value = '';
+							box?.focus();
+						}}
+					>
+						<Glyph name="x" class="size-3" />
+					</button>
+				{/if}
 			</div>
 		{/if}
 	</Popover.Content>

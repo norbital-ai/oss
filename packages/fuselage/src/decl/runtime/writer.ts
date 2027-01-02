@@ -1,5 +1,5 @@
-// `ctx.create`, `ctx.update`, `ctx.delete`, `ctx.import`, `ctx.erase` and `ctx.transaction` where they run: a guest, a page and the test
-// kit alike. All of them cross as one map of writes by callable (`{ 'orders.update': rows }`), a lone write as a map of one.
+// `ctx.create`, `ctx.update`, `ctx.delete`, `ctx.import`, `ctx.erase` and `ctx.transaction` where they run: a guest and a page alike.
+// All of them cross as one map of writes by callable (`{ 'orders.update': rows }`), a lone write as a map of one.
 import * as Effect from 'effect/Effect';
 import * as Predicate from 'effect/Predicate';
 import type { Write, WriteOptions, Writer } from '../ctx.ts';

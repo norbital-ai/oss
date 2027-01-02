@@ -104,4 +104,4 @@
 			>{t('Working on it… you can keep using the app.')}</span
 		>{/if}
 </Cluster>
-{#if problem !== null}<p class="mt-2 text-sm text-destructive" role="alert">{problem}</p>{/if}
+{#if problem !== null}<p class="mt-2 text-sm text-destructive" role="alert">{t(problem)}</p>{/if}

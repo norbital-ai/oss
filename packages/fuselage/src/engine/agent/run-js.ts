@@ -5,6 +5,7 @@
 // (`Bundler`), and the isolate runs that bundle over a virtual Node (`run-js-node.ts`) whose crossings are its mounts,
 // its outputs and `fetch`, which is sent (`script-http.ts`) only for a run granted it; every other call is refused.
 // The files a run returns are classified by their bytes, and an executable or an unrecognized binary is never kept.
+import { isJsonList, isJsonObject } from '@norbital-ai/store';
 import { originalPositionFor, TraceMap } from '@jridgewell/trace-mapping';
 import {
 	CONVERT_MIME,
@@ -14,7 +15,8 @@ import {
 	media_type,
 	Port,
 	type PortFailure,
-	type ScriptDiagnostic
+	type ScriptDiagnostic,
+	json_of_text
 } from '@norbital-ai/host-api';
 import { Clock, Effect, Option, Predicate, Result, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
@@ -33,10 +35,10 @@ import {
 	formatCodeModeSuccess,
 	resultWarnings
 } from './code-mode-result.ts';
-import { CLIENT_CALLS, clientHead, type ClientFacts, scriptCall } from './client-calls.ts';
+import { CLIENT_CALLS, clientHead, type ClientFacts, leftBy, scriptCalls } from './client-calls.ts';
 import { crossing, errorIn, runsIn, summarizeCrossing } from './code-mode-trace.ts';
 import { isValidUtf8 } from './ingest.ts';
-import { given, isList, isObj } from './json.ts';
+import { given } from './json.ts';
 import { permissionScopeOf } from './permission-scope.ts';
 import { BUFFER_SHIM, NODE_SHIM } from './run-js-node.ts';
 import { fetchOne, ScriptRequest } from './script-http.ts';
@@ -120,7 +122,6 @@ const OutCall = Schema.fromJsonString(
 const decodeClientCall = Schema.decodeUnknownOption(ClientCall);
 const decodeFetchCall = Schema.decodeUnknownOption(FetchCall);
 const decodeOutCall = Schema.decodeUnknownOption(OutCall);
-const decodeJsonString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 const utf8 = new TextEncoder();
 /** One crossing's answer, as the prelude's `give` parses it: a JSON text and its bytes. */
 type Answer = { readonly text: string; readonly bins: readonly Uint8Array[] };
@@ -159,7 +160,7 @@ type Tool = (name: string, input: unknown) => Effect.Effect<ToolAnswer>;
 /** What an inline run's calls leave: their trace, what its writes and starts tell the agent, and the call that paused it for the person. */
 type Crossings = {
 	readonly trace: ScriptTraceEntry[];
-	readonly more: string[];
+	readonly more: Json[];
 	/** The refusals its calls got, in the tools' own words. */
 	readonly failed: string[];
 	paused: PendingInnerConfirm | undefined;
@@ -185,7 +186,7 @@ const callTool = Effect.fnUntraced(function* (
 		return pause(left, given({ ...inner, scope, revision: answer.revision }));
 	}
 	const { result, more } = answer,
-		called = scriptCall(name, input) ?? name,
+		[called = name] = scriptCalls(name, input),
 		failed = errorIn(result);
 	const summary = summarizeCrossing(name, input, result);
 	left.trace.push(
@@ -195,7 +196,7 @@ const callTool = Effect.fnUntraced(function* (
 			{ ms, ok: failed === undefined, summary, runs: runsIn(result, more) }
 		)
 	);
-	if (more !== undefined) left.more.push(`${called} also left ${JSON.stringify(more)}`);
+	left.more.push(...leftBy(name, input, more));
 	if (failed !== undefined) left.failed.push(`${called}: ${failed}`);
 	// a failed call throws at its line with the tool's own words, never a value the script reads on past
 	return failed === undefined ? answered(result, bytes.answered) : refuse(`${called}: ${failed}`);
@@ -266,7 +267,7 @@ const ended = (final: GuestFinal, failures: Failures): Outcome => {
 	if (final[0] !== 'ok') return { ok: false, error: final[1] };
 	if (utf8.encode(final[1]).byteLength > RUN_JS.answerBytes)
 		return { ok: false, error: `the answer is over ${RUN_JS.answerBytes / MiB} MiB` };
-	const answer = decodeJsonString(final[1]);
+	const answer = json_of_text(final[1]);
 	return Option.isSome(answer)
 		? { ok: true, answer: answer.value }
 		: { ok: false, error: 'the answer is not JSON' };
@@ -565,26 +566,28 @@ export const runJs = Effect.fn('Agents.runJs')(function* (
 	return {
 		kind: 'done',
 		trace,
-		value: yield* scriptResult(result, run.keep, printed(log), trace, [
-			...left.more.map((message) => ({ code: 'result', message })),
-			...[...new Set(taken)].map((said) => ({
+		value: yield* scriptResult(result, run.keep, printed(log), {
+			trace,
+			more: left.more,
+			warnings: [...new Set(taken)].map((said) => ({
 				code: 'call',
 				message: `The script went on past a call that failed: ${said}`
 			}))
-		])
+		})
 	};
 });
 
 const NO_FILES: Kept = { kept: [], refused: [] };
 const FILES_SHAPE = 'files must be [{ name, text } | { name, base64 }]';
 const looksReturned = (files: Json | undefined) =>
-	isList(files) && files.some((file) => isObj(file) && ('text' in file || 'base64' in file));
+	isJsonList(files) &&
+	files.some((file) => isJsonObject(file) && ('text' in file || 'base64' in file));
 /** The files an answer returns, kept: an array named `files` of anything else is ordinary data. */
 const keepReturned = Effect.fnUntraced(function* (
 	answer: Json,
 	keep: Keep
 ): Effect.fn.Return<Kept | undefined> {
-	if (!isObj(answer) || !('files' in answer)) return undefined;
+	if (!isJsonObject(answer) || !('files' in answer)) return undefined;
 	const returned = decodeReturned(answer);
 	if (Option.isNone(returned))
 		return looksReturned(answer['files']) ? { ...NO_FILES, failed: FILES_SHAPE } : undefined;
@@ -599,8 +602,16 @@ const scriptResult = Effect.fn('Agents.scriptResult')(function* (
 	outcome: Outcome,
 	keep: Keep,
 	{ console, dropped }: Printed,
-	trace: readonly ScriptTraceEntry[] = [],
-	warnings: readonly { readonly code: string; readonly message: string }[] = []
+	/** What its calls left: none of a module's, which has no `ctx`. */
+	{
+		trace,
+		more,
+		warnings
+	}: {
+		readonly trace: readonly ScriptTraceEntry[];
+		readonly more: readonly Json[];
+		readonly warnings: readonly { readonly code: string; readonly message: string }[];
+	} = { trace: [], more: [], warnings: [] }
 ): Effect.fn.Return<Json> {
 	const logs = given({ logs: console, dropped });
 	const failure = (error: string) => ({ error: formatCodeModeFailure({ error, trace, ...logs }) });
@@ -610,9 +621,11 @@ const scriptResult = Effect.fn('Agents.scriptResult')(function* (
 	const files = yield* keepReturned(answer, keep);
 	if (files?.failed !== undefined)
 		return { ...failure(files.failed), ...(files.kept.length === 0 ? {} : { files: files.kept }) };
-	const value = files !== undefined && isObj(answer) ? { ...answer, files: files.kept } : answer;
+	const value =
+		files !== undefined && isJsonObject(answer) ? { ...answer, files: files.kept } : answer;
 	return formatCodeModeSuccess({
-		value,
+		// (the shape of the one write a person confirmed: `confirm.ts`)
+		value: more.length === 0 ? value : { answer: value, more },
 		warnings: [
 			...warnings,
 			...(answer === null && console === undefined && trace.length === 0

@@ -1,8 +1,7 @@
-// The kit's databases. Verified SQL migrations build each schema once per machine into a checkpoint (`images/<hash>.zst` and its shape); a
+// Databases for suites, the seed rehearsal and the benchmark. Verified SQL migrations build each schema once per machine into a checkpoint (`images/<hash>.zst` and its shape); a
 // worker loads a checkpoint into one in-memory PGlite and pools it, and every later acquisition restores that database
 // to its checkpoint in place: the tables a test changed emptied and refilled, sequences rewound, session state reset.
 // A database whose catalogs changed (a test ran DDL or kept a temp table) is closed and loaded afresh instead.
-import { APPLIED, AppliedRow } from '@norbital-ai/store';
 import type { PGlite } from '@electric-sql/pglite';
 import { pg_surgery } from '@electric-sql/pglite/contrib/pg_surgery';
 import * as BunFileSystem from '@effect/platform-bun/BunFileSystem';
@@ -12,18 +11,13 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { zstdCompressSync, zstdDecompressSync } from 'node:zlib';
-import { TenantDb, apply_migrations, type MigrationBundle } from '@norbital-ai/fuselage/engine';
+import { TenantDb, apply_migrations, read_migrations } from '@norbital-ai/fuselage/engine';
 import { schema_slice, type SchemaSlice } from '@norbital-ai/fuselage/tooling';
-import { PgliteDb, Pristine } from '@norbital-ai/host-api/node';
+import { PgliteDb, Pristine, write_whole } from '@norbital-ai/host-api/node';
 import { db_error, type DbError } from '@norbital-ai/host-api';
-import type { EngineManifest, FuselageError, TenantDbShape } from '@norbital-ai/fuselage/engine';
-import { CHECKPOINTS, WORKER_MEMORY, inputs, keep, prune } from './checkpoint.ts';
-import {
-	migrate,
-	prepareTestMigrations,
-	rememberMigrations,
-	type MigrationOptions
-} from './migrations.ts';
+import type { EngineManifest, FuselageError } from '@norbital-ai/fuselage/engine';
+import { CHECKPOINTS, WORKER_MEMORY, inputs, prune } from './checkpoint.ts';
+import { derive_definitions, prepare_migrations } from '../compiler/migrations.ts';
 import * as BunPath from '@effect/platform-bun/BunPath';
 
 export type TestDbFailure = FuselageError | DbError | PlatformError;
@@ -68,22 +62,30 @@ const shapeOf = async (pg: PGlite): Promise<Shape> => {
 	return { tables, counts: tables.map((_, i) => row[String(i)] ?? 0), sequences };
 };
 /** A database to load: its dump, uncompressed (PGlite only untars it), and for a schema image its shape. */
-type Checkpoint = { readonly blob: Blob; readonly shape?: Shape };
+type Checkpoint = { readonly blob: Blob; readonly shape: Shape };
 
-/** A migrated schema, from the pristine dump, built once per schema and machine. */
-const freshImage = (slice: SchemaSlice, migrations?: MigrationBundle) =>
+/**
+ * A migrated schema, from the pristine dump, built once per schema and machine: the SQL `fuselage build` would write for
+ * it, run by the host's own migration executor.
+ */
+const freshImage = (slice: SchemaSlice) =>
 	Effect.scoped(
 		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem;
+			const root = yield* fs.makeTempDirectoryScoped({ prefix: 'fuselage-test-migrations-' });
+			yield* prepare_migrations(root, slice, { kind: 'generate', accept: true });
+			const bundle = yield* read_migrations(
+				join(root, 'migrations'),
+				yield* derive_definitions(root)
+			);
 			const pg = yield* PgliteDb.open().pipe(Effect.provide(Pristine.layer));
-			const db = TenantDb.typed(PgliteDb.make(pg));
-			if (migrations === undefined) yield* migrate(db, slice, { accept: true });
-			else yield* apply_migrations(db, slice, migrations);
+			yield* apply_migrations(TenantDb.typed(PgliteDb.make(pg)), slice, bundle);
 			const shape = yield* Effect.tryPromise({ try: () => shapeOf(pg), catch: db_error });
 			return { blob: yield* PgliteDb.dump(pg), shape };
 		})
 	);
 /** The schema's checkpoint (`<hash>.zst`, its shape `<hash>.json`), else built once and kept (newest few hundred). */
-const image = (slice: SchemaSlice, key: string, migrations?: MigrationBundle) =>
+const image = (slice: SchemaSlice, key: string) =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
 		const dir = join(CHECKPOINTS, 'images');
@@ -105,10 +107,10 @@ const image = (slice: SchemaSlice, key: string, migrations?: MigrationBundle) =>
 				shape: kept.value.shape
 			} satisfies Checkpoint;
 		return yield* Effect.gen(function* () {
-			const made = yield* freshImage(slice, migrations);
+			const made = yield* freshImage(slice);
 			// the shape first, so an image on disk has its shape beside it
-			yield* keep(shapeFile, JSON.stringify(made.shape));
-			yield* keep(
+			yield* write_whole(shapeFile, JSON.stringify(made.shape));
+			yield* write_whole(
 				file,
 				zstdCompressSync(new Uint8Array(yield* Effect.promise(() => made.blob.arrayBuffer())))
 			);
@@ -234,15 +236,10 @@ const capture = async (pg: PGlite, { tables, counts, sequences }: Shape) => {
 	};
 	return { restore, fingerprint: await fingerprintOf(pg) };
 };
-/** Closing frees a WASM heap only when it is collected: the kit runs with `--expose-gc` and asks once per close. */
+/** Closing frees a WASM heap only when it is collected: with `--expose-gc` each close asks for it. */
 const close = (entry: Pooled) =>
 	Scope.close(entry.scope, Exit.void).pipe(Effect.tap(() => Effect.sync(() => globalThis.gc?.())));
-type Prepare<E> = (pg: PGlite) => Effect.Effect<void, E>;
-const load = <E>(
-	key: string,
-	source: Effect.Effect<Checkpoint, TestDbFailure>,
-	prepare?: Prepare<E>
-) =>
+const load = (key: string, source: Effect.Effect<Checkpoint, TestDbFailure>) =>
 	Effect.gen(function* () {
 		const checkpoint = yield* source;
 		const scope = yield* Scope.make();
@@ -251,15 +248,14 @@ const load = <E>(
 				Scope.provide(scope),
 				Effect.provide(Pristine.layer)
 			);
-			if (prepare !== undefined) yield* prepare(pg);
 			const state = yield* Effect.tryPromise({
-				try: async () => capture(pg, checkpoint.shape ?? (await shapeOf(pg))),
+				try: async () => capture(pg, checkpoint.shape),
 				catch: db_error
 			});
 			return { key, checkpoint, pg, scope, ...state } satisfies Pooled;
 		}).pipe(Effect.onError(() => Scope.close(scope, Exit.void)));
 	});
-/** A pooled database at its checkpoint again, or `false` when a test changed its catalogs. A failed restore is the kit's bug: it dies. */
+/** A pooled database at its checkpoint again, or `false` when a test changed its catalogs. A failed restore is a bug here: it dies. */
 const restored = (entry: Pooled) =>
 	Effect.tryPromise({
 		try: async () => {
@@ -269,20 +265,16 @@ const restored = (entry: Pooled) =>
 		},
 		catch: db_error
 	}).pipe(Effect.orDie);
-const acquire = <E>(
-	key: string,
-	source: Effect.Effect<Checkpoint, TestDbFailure>,
-	prepare?: Prepare<E>
-) =>
+const acquire = (key: string, source: Effect.Effect<Checkpoint, TestDbFailure>) =>
 	Effect.gen(function* () {
 		const at = idle.findIndex((e) => e.key === key);
 		const [entry] = at < 0 ? [] : idle.splice(at, 1);
 		if (entry !== undefined) {
 			if (yield* restored(entry)) return entry;
 			yield* close(entry);
-			return yield* load(key, Effect.succeed(entry.checkpoint), prepare);
+			return yield* load(key, Effect.succeed(entry.checkpoint));
 		}
-		return yield* load(key, source, prepare);
+		return yield* load(key, source);
 	});
 const release = (entry: Pooled) =>
 	Effect.suspend(() => {
@@ -298,72 +290,20 @@ const release = (entry: Pooled) =>
 		});
 	});
 
-// built on the machine's first run (initdb), else read once per process
-const pristine = Pristine.pipe(
-	Effect.flatten,
-	Effect.map((blob): Checkpoint => ({ blob })),
-	Effect.provide(Pristine.layer)
-);
-/** A test's database: in-memory PGlite at `schema`'s checkpoint (empty without one), exclusive to the scope. */
-const open = (
-	schema?: EngineManifest | SchemaSlice,
-	migrations?: MigrationBundle
-): Effect.Effect<PGlite, TestDbFailure, Scope.Scope> => {
-	const slice =
-		schema === undefined ? undefined : 'workspace' in schema ? schema_slice(schema) : schema;
-	const key = slice === undefined ? 'pristine' : JSON.stringify([slice, migrations?.lock]);
-	return Effect.acquireRelease(
-		acquire<never>(key, slice === undefined ? pristine : image(slice, key, migrations)),
-		release
-	).pipe(
-		Effect.tap(({ pg }) =>
-			migrations === undefined
-				? Effect.void
-				: TenantDb.typed(PgliteDb.make(pg))
-						.rows(AppliedRow, { text: APPLIED, params: [] })
-						.pipe(Effect.flatMap((ledger) => rememberMigrations(migrations, ledger)))
-		),
+/** A test's database: in-memory PGlite at `manifest`'s schema, empty and exclusive to the scope. */
+const open = (manifest: EngineManifest): Effect.Effect<PGlite, TestDbFailure, Scope.Scope> => {
+	const slice = schema_slice(manifest),
+		key = JSON.stringify(slice);
+	return Effect.acquireRelease(acquire(key, image(slice, key)), release).pipe(
 		Effect.map((e) => e.pg)
 	);
 };
 export const TestDb = {
 	open,
-	prepare_migrations: (
-		db: TenantDbShape,
-		next: EngineManifest | SchemaSlice,
-		options: MigrationOptions = {}
-	) =>
-		prepareTestMigrations(db, next, options).pipe(
-			Effect.provide(BunFileSystem.layer),
-			Effect.provide(BunPath.layer)
-		),
-	migrate: (
-		db: TenantDbShape,
-		next: EngineManifest | SchemaSlice,
-		options: MigrationOptions = {}
-	) =>
-		migrate(db, next, options).pipe(
-			Effect.provide(BunFileSystem.layer),
-			Effect.provide(BunPath.layer)
-		),
-	/**
-	 * An empty database `prepare` fills (DDL, rows) once per worker, then restored to that state on every acquisition.
-	 * `key` names the preparation: one key, one `prepare`, across every file a worker runs.
-	 */
-	prepared: <E>(
-		key: string,
-		prepare: Prepare<E>
-	): Effect.Effect<PGlite, TestDbFailure | E, Scope.Scope> =>
-		Effect.acquireRelease(acquire(`prepared:${key}`, pristine, prepare), release).pipe(
-			Effect.map((e) => e.pg)
-		),
-	layer: (
-		schema?: EngineManifest | SchemaSlice,
-		migrations?: MigrationBundle
-	): Layer.Layer<TenantDb, TestDbFailure> =>
+	layer: (manifest: EngineManifest): Layer.Layer<TenantDb, TestDbFailure> =>
 		Layer.effect(
 			TenantDb,
-			Effect.map(open(schema, migrations), (pg) => TenantDb.typed(PgliteDb.make(pg)))
+			Effect.map(open(manifest), (pg) => TenantDb.typed(PgliteDb.make(pg)))
 		),
 	/** Closes every pooled database: a one-shot command ends with none open, or PGlite's timers keep its process alive. */
 	close_idle: Effect.suspend(() => Effect.forEach(idle.splice(0), close, { discard: true }))

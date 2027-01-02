@@ -41,8 +41,7 @@ export {
 	grant,
 	signInPage,
 	STATE_MS,
-	type OAuthApp,
-	type SignInReturnPath
+	type OAuthApp
 } from './oauth.ts';
 export { same, field, hostCall, withFetch } from './util.ts';
 // what a host serves of our MCP client

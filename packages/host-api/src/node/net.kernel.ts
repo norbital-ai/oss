@@ -180,8 +180,11 @@ export const isPublicWebAddress = (address: string, refused: readonly ParsedIp[]
 	if (parsed.mappedIpv4 !== undefined) return false;
 	if ((parsed.groups[0] & 0xe000) !== 0x2000) return false;
 	if (parsed.groups[0] === 0x2001 && parsed.groups[1] === 0x0000) return false;
+	if (parsed.groups[0] === 0x2001 && parsed.groups[1] === 0x0002 && parsed.groups[2] === 0x0000)
+		return false;
 	if (parsed.groups[0] === 0x2001 && parsed.groups[1] === 0x0db8) return false;
 	if (parsed.groups[0] === 0x2002) return false;
+	if (parsed.groups[0] === 0x3fff && (parsed.groups[1] & 0xf000) === 0x0000) return false;
 	return true;
 };
 
@@ -202,11 +205,19 @@ export const isLoopbackIp = (address: string): boolean => {
 	);
 };
 
+/** Whether `status` is a redirect of the Fetch standard; any other 3xx (a 304, a 300) is the answer itself. */
+export const isRedirectStatus = (status: number): boolean =>
+	status === 301 || status === 302 || status === 303 || status === 307 || status === 308;
+
 /** Evaluates one HTTP response hop against the redirect budget, cross-origin credential stripping, and method rewrite rules. */
 export const stepRedirectHop = (input: RedirectStepInput): RedirectStepOutcome => {
-	if (input.status >= 300 && input.status < 400 && input.hasLocation) {
+	if (isRedirectStatus(input.status) && input.hasLocation) {
 		if (input.hop >= input.maxRedirects) return { kind: 'exceeded' };
-		const downgrade = input.status !== 307 && input.status !== 308 && input.method !== 'GET';
+		// a 303 changes every method but GET and HEAD, a 301 or 302 a POST alone
+		const downgrade =
+			input.status === 303
+				? input.method !== 'GET' && input.method !== 'HEAD'
+				: (input.status === 301 || input.status === 302) && input.method === 'POST';
 		return {
 			kind: 'redirect',
 			nextHop: input.hop + 1,

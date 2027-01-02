@@ -15,7 +15,9 @@ const api = () =>
 		(c) => (c.url.endsWith(`/Accounts/${SID}.json`) ? json({ friendly_name: 'Acme' }) : undefined),
 		(c) => (c.url.endsWith('/Messages.json') ? json({ sid: 'SM1' }, 201) : undefined),
 		(c) =>
-			c.url.startsWith('https://media.example/') ? new Response(new Uint8Array([9, 9])) : undefined
+			c.url.startsWith('https://media.twiliocdn.com/')
+				? new Response(new Uint8Array([9, 9]))
+				: undefined
 	]);
 const form = (params: { [k: string]: string }, token = TOKEN) =>
 	new Request('http://10.0.0.1/hooks/integration/desk', {
@@ -101,7 +103,7 @@ describe('WhatsApp via Twilio', () => {
 						ProfileName: 'Ben',
 						Body: 'photo',
 						NumMedia: '1',
-						MediaUrl0: 'https://media.example/m0',
+						MediaUrl0: 'https://media.twiliocdn.com/m0',
 						MediaContentType0: 'image/jpeg'
 					})
 				);
@@ -154,9 +156,9 @@ describe('WhatsApp via Twilio', () => {
 						From: 'whatsapp:+6591111111',
 						Body: '',
 						NumMedia: '2',
-						MediaUrl0: 'https://media.example/gone',
+						MediaUrl0: 'https://media.twiliocdn.com/gone',
 						MediaContentType0: 'audio/ogg; codecs=opus',
-						MediaUrl1: 'https://media.example/ok',
+						MediaUrl1: 'https://media.twiliocdn.com/ok',
 						MediaContentType1: 'image/png'
 					})
 				);

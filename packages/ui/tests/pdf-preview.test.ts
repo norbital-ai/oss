@@ -4,6 +4,8 @@ import { Deferred, Effect, Layer, ManagedRuntime } from 'effect';
 import { SvelteMap } from 'svelte/reactivity';
 import { afterEach, it, vi } from 'vitest';
 import { mount_edge } from '../src/effect/index.ts';
+import { UI_ZH } from '../src/i18n-zh.ts';
+import { UI_TEXT } from '../src/i18n.ts';
 
 const { flushSync, mount, unmount } = await import('svelte');
 const { default: PdfPreview } = await import('../src/media/PdfPreview.svelte');
@@ -93,6 +95,55 @@ it('renders loading, error, empty, and direct url states cleanly', async () => {
 			target.remove();
 		}
 	}
+	// Verify safe same-origin relative path using mobile fallback card (avoids happy-dom iframe network navigation).
+	const prevDescriptor = Object.getOwnPropertyDescriptor(navigator, 'pdfViewerEnabled');
+	Object.defineProperty(navigator, 'pdfViewerEnabled', { value: false, configurable: true });
+	const target = document.body.appendChild(document.createElement('div'));
+	const app = mount(PdfPreview, {
+		target,
+		props: { url: '/files/report.pdf', title: 'Safe relative' }
+	});
+	try {
+		flushSync();
+		const link = target.querySelector<HTMLAnchorElement>('[data-pdf-fallback-open]');
+		assert.ok(link);
+		assert.equal(link.getAttribute('href'), '/files/report.pdf');
+	} finally {
+		await unmount(app);
+		target.remove();
+		if (prevDescriptor === undefined) Reflect.deleteProperty(navigator, 'pdfViewerEnabled');
+		else Object.defineProperty(navigator, 'pdfViewerEnabled', prevDescriptor);
+	}
+});
+
+it('says why it shows no address but one of its own origin', () => {
+	for (const url of [
+		'https://evil.example/doc.pdf',
+		'//evil.example/doc.pdf',
+		'/\\evil.example/doc.pdf',
+		// a browser reads past these, so each is the line above it
+		'/\t/evil.example/doc.pdf',
+		'/\r/evil.example/doc.pdf',
+		'/\n/evil.example/doc.pdf',
+		'javascript:alert(1)',
+		'data:application/pdf,x'
+	])
+		for (const [messages, reason] of [
+			[UI_TEXT, 'Only a document of this workspace can be shown here.'],
+			[UI_ZH, '此处只能显示本工作区的文档。']
+		] as const) {
+			const target = document.body.appendChild(document.createElement('div'));
+			const app = mount(PdfPreview, {
+				target,
+				props: { url },
+				context: new Map([[Symbol.for('norbital.ui.text'), messages]])
+			});
+			flushSync();
+			assert.equal(target.querySelector('iframe'), null, url);
+			assert.ok(target.querySelector('[data-read="error"]')?.textContent?.includes(reason), url);
+			void unmount(app);
+			target.remove();
+		}
 });
 
 it('renders its source: a wait, then the pages; a new source drops the render before it, and a failure says why', async () => {

@@ -227,7 +227,9 @@
 						? t(
 								r.mine
 									? 'Changes requested · Your changes are needed'
-									: 'Changes requested · Awaiting the requester'
+									: r.canDecide || r.canSupersede
+										? 'Changes requested · The requester can no longer make them'
+										: 'Changes requested · Awaiting the requester'
 							)
 						: r.status === 'Pending'
 							? t('Pending · {name} (step {step} of {total})')

@@ -199,16 +199,7 @@
 {/snippet}
 {#snippet configurationEditor(field: FieldEditor)}
 	{#if isMcp}
-		<McpSettings
-			{client}
-			connected={source.status?.state === 'connected'}
-			{scope}
-			show_tools={false}
-			{policies}
-			{on_inspect_policy}
-			{field}
-			{t}
-		/>
+		<McpSettings {scope} {policies} {on_inspect_policy} {field} {t} />
 	{:else}
 		<ConfigurationFields
 			{ctx}

@@ -1,5 +1,6 @@
 // Composable single/multi/range selection model over ordered string keys.
 // Supports Shift+click contiguous range selection from an anchor, Cmd/Ctrl toggling and select-all.
+import { pointer_kind_of } from './platform.svelte.js';
 
 /** Single or multiple item selection mode. */
 export type SelectionMode = 'single' | 'multiple';
@@ -18,6 +19,8 @@ export type SelectionOptions = {
 	on_change?: (keys: readonly string[]) => void;
 	/** Whether a key may be selected (default every key). */
 	selectable?: (key: string) => boolean;
+	/** Tap/click toggles item membership in `'multiple'` mode without modifier keys (defaults to `true` on coarse/no-hover touch pointers). */
+	tap_toggles_multiple?: boolean | (() => boolean);
 };
 
 /** Return value of `create_selection`. */
@@ -58,6 +61,7 @@ function rangeBetween(
 export function create_selection(options: SelectionOptions) {
 	let internal = $state.raw<readonly string[]>(options.default_selected ?? []);
 	let anchor: Anchor | null = null;
+	let lastPointerType = '';
 
 	const mode = $derived(
 		typeof options.mode === 'function' ? options.mode() : (options.mode ?? 'single')
@@ -130,13 +134,30 @@ export function create_selection(options: SelectionOptions) {
 		commit([]);
 	}
 
+	function shouldTapToggle(isTouchTap: boolean): boolean {
+		if (options.tap_toggles_multiple !== undefined) {
+			return typeof options.tap_toggles_multiple === 'function'
+				? options.tap_toggles_multiple()
+				: options.tap_toggles_multiple;
+		}
+		if (isTouchTap) return true;
+		const pk = pointer_kind_of();
+		return pk.precision === 'coarse' || !pk.hover;
+	}
+
 	function handle_click(key: string, event: MouseEvent): void {
+		const isTouchTap = lastPointerType === 'touch';
+		lastPointerType = '';
 		if (!selectable(key)) return;
 		if (mode === 'multiple' && event.shiftKey) {
 			extend(key, { additive: event.metaKey || event.ctrlKey });
 			return;
 		}
 		if (mode === 'multiple' && (event.metaKey || event.ctrlKey)) {
+			toggle(key);
+			return;
+		}
+		if (mode === 'multiple' && shouldTapToggle(isTouchTap)) {
 			toggle(key);
 			return;
 		}
@@ -172,6 +193,9 @@ export function create_selection(options: SelectionOptions) {
 				'aria-selected': isSelected,
 				'data-selected': isSelected ? '' : undefined,
 				'aria-disabled': isDisabled ? (true as const) : undefined,
+				onpointerdown: (event: PointerEvent) => {
+					lastPointerType = event.pointerType;
+				},
 				onclick: (event: MouseEvent) => handle_click(key, event)
 			};
 		}

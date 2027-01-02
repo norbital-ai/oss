@@ -7,17 +7,14 @@ import type { Json } from '../values.ts';
 export type { Json };
 export {
 	FILTER_CMP_OPS,
-	FILTER_DATE_OP_LABELS,
 	FILTER_EQUALITY_OPS,
 	FILTER_MANY_OPS,
 	FILTER_NULL_OPS,
-	FILTER_OPS,
 	FILTER_OPS_BY_KIND,
 	FILTER_OP_LABELS,
 	filter_op_label,
 	filter_ops_for_kind,
-	type FilterOp,
-	type FilterOpsOptions
+	type FilterOp
 } from './operators.ts';
 
 /** JSON Schema data shared by kind projections and renderers; references are never executable code. */
@@ -458,6 +455,7 @@ const DECIMAL = /^-?\d+(\.\d+)?$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?$/;
 const EMAIL = /^[^@\s]+@[^@\s]+$/;
+const HTTP_URL = /^https?:\/\/\S+$/;
 const UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 /** The id kind's spelling: any UUID version, the nil id included, either hex case; SQL readers interpolate its source. */
@@ -607,7 +605,9 @@ export const KIND: { readonly [K in FieldKind]: Entry<K> } = {
 						? `is over ${k.max} characters`
 						: k.format === 'email' && !EMAIL.test(s)
 							? 'expected an email address'
-							: undefined
+							: k.format === 'url' && !HTTP_URL.test(s)
+								? 'expected an http:// or https:// URL'
+								: undefined
 				)
 			),
 		json: (k) => ({ type: 'string', ...(k.max === undefined ? {} : { maxLength: Number(k.max) }) }),

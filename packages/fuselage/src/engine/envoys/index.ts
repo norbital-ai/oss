@@ -1,20 +1,23 @@
 // Envoys: runtime `sys_envoy` admission, turn execution, and live reply shipping.
-// Channel buffering, Envoy binding resolution, and System 1 filtering belong to `ChannelTriage`
+// Channel buffering, Envoy binding resolution, and System 1 filtering belong to `channelTriage`
 // (`conversations/triage.ts`), which calls `admitMessages` with settled live inbound rows.
 // Admission enforces audience (`private` vs `public` via registered handles in `senders.ts`; an unknown
 // sender is refused silently), the fixed rate-limited notice, rate limits (`envoys.receive`
 // per sender/subject and `agent` desk-wide), and promotes admitted rows into the agent transcript.
-import { Clock, Context, Effect, FiberSet, Layer, Schema } from 'effect';
+import { Clock, Effect, FiberSet, Layer, Schema } from 'effect';
 import { RateLimits } from '../access/limits.ts';
 import { charges_for, type Charge } from '../access/rate.ts';
-import { AgentDrains, type As } from '../agent/index.ts';
+import type { As } from '../agent/index.ts';
 import {
+	Agents,
 	Conversations as ConversationsTag,
 	Envoys as EnvoysTag,
 	Live,
 	Manifest,
 	Outbound,
+	Turns,
 	Wake,
+	type AgentsShape,
 	type ConversationsShape,
 	type EnvoyBatch,
 	type EnvoyBatchRow,
@@ -25,7 +28,6 @@ import type { AgentEngine } from '../agent/index.ts';
 import { TenantDb } from '../db/tenant-db.ts';
 import { CapturedResult, nativeCommit } from '../db/captured.ts';
 import type { EngineError } from '../errors.ts';
-import { TurnHandlers } from '../agent/turns.ts';
 import { Authorities } from '../identity/actor.ts';
 import { conversationOf, definitionOf } from '../integrations/instances.ts';
 import { canonicalHandle } from '../integrations/scope.ts';
@@ -37,10 +39,8 @@ export type EnvoysConfig = {
 	conversations: Pick<ConversationsShape, 'send'>;
 	/** The outbound area's delivery (`integrations.deliver`): shipped replies leave at once. */
 	deliver: Effect.Effect<unknown, EngineError>;
-	agents: AgentDrains['Service'];
+	agents: Pick<AgentsShape, 'drain'>;
 	limits: Pick<RateLimits['Service'], 'charge'>;
-	authorities?: Authorities;
-	clock?: Effect.Effect<string>;
 	announce: (at: string) => Effect.Effect<void>;
 };
 
@@ -64,9 +64,8 @@ const ShippingRow = Schema.Struct({
 
 export const envoys = Effect.fn('Envoys.make')(function* (cfg: EnvoysConfig) {
 	const { manifest: m, db } = cfg.engine;
-	const clock =
-		cfg.clock ?? Clock.currentTimeMillis.pipe(Effect.map((now) => new Date(now).toISOString()));
-	const authorities = cfg.authorities ?? new Authorities(m, 'envoys');
+	const clock = Effect.map(Clock.currentTimeMillis, (now) => new Date(now).toISOString());
+	const authorities = new Authorities(m, 'envoys');
 	/** One limited-message notice per sender per window, so a flood is never answered by a flood. */
 	const warned = new Set<string>();
 	const inflight = yield* FiberSet.make<unknown, EngineError>();
@@ -283,8 +282,7 @@ export const envoys = Effect.fn('Envoys.make')(function* (cfg: EnvoysConfig) {
 	return {
 		admitMessages,
 		drain,
-		kick,
-		settled: FiberSet.awaitEmpty(inflight)
+		kick
 	};
 });
 
@@ -303,13 +301,11 @@ export const EnvoysLive = Layer.effect(
 			publisher = yield* Live,
 			conversations = yield* ConversationsTag,
 			outbound = yield* Outbound,
-			agents = yield* AgentDrains,
+			agents = yield* Agents,
 			limits = yield* RateLimits,
-			registry = yield* TurnHandlers,
+			turns = yield* Turns,
 			wake = yield* Wake;
-		const config = yield* EnvoyConfig;
 		const api = yield* envoys({
-			...config,
 			engine: { manifest, db, live: publisher },
 			conversations,
 			deliver: outbound.deliver,
@@ -317,12 +313,7 @@ export const EnvoysLive = Layer.effect(
 			limits,
 			announce: wake.at
 		});
-		yield* registry.register('Envoy', api.drain);
+		yield* turns.register('Envoy', api.drain);
 		return api;
 	})
-);
-
-export const EnvoyConfig = Context.Reference<Pick<EnvoysConfig, 'clock' | 'authorities'>>(
-	'fuselage/EnvoyConfig',
-	{ defaultValue: () => ({}) }
 );

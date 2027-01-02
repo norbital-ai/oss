@@ -1,14 +1,14 @@
 // `run_js`: inline TypeScript over the workspace SDK (`ctx`), a private module of the person's, or a file of a skill or reference.
-import { Effect } from 'effect';
+import { isJsonList, isJsonObject } from '@norbital-ai/store';
+import { Effect, Struct } from 'effect';
 import { FacilityFailure, Port, tree_digest } from '@norbital-ai/host-api';
 import type { ClientFacts } from '../client-calls.ts';
 import { SCRIPT_GLOBALS } from '../code-mode-scope.ts';
-import { isObj } from '../json.ts';
 import { RUN_JS, runFile, runJs } from '../run-js.ts';
 import { MODULE_NAMES, MODULE_SOURCES } from '../skills.generated.ts';
 import { type Consent, internal } from './consent.ts';
 import { runJsTool } from './definitions.ts';
-import { conversationFiles, fileId, storeFile } from './files.ts';
+import { conversationFiles, fileId, namedFiles, storeFile } from './files.ts';
 import { err, ok, readsOnly, scriptHttp } from './helpers.ts';
 import { referenceHandle, referenceTree } from './references.ts';
 import type { ToolTable } from './table.ts';
@@ -35,19 +35,21 @@ type Program =
 type Runs = 'off' | 'tree' | 'module';
 
 const programOf = (
-	{ file, code }: { readonly file?: string | undefined; readonly code?: string | undefined },
+	{
+		stored_script: file,
+		code
+	}: { readonly stored_script?: string | undefined; readonly code?: string | undefined },
 	runs: Runs
 ): Program | string => {
-	// (a bare name beside code is what the script calls itself, and names nothing stored)
-	if (file === undefined || (code !== undefined && !fileId(file) && !file.includes('/'))) {
+	if (file === undefined) {
 		if (code === undefined)
-			return runs === 'off' ? 'Give inline TypeScript in code.' : 'Give code, or a file to run.';
+			return runs === 'off' ? 'Give inline TypeScript in code.' : 'Give code, or a stored_script.';
 		return code.length > RUN_JS.sourceBytes ||
 			new TextEncoder().encode(code).length > RUN_JS.sourceBytes
 			? `Use at most ${RUN_JS.sourceBytes / 1024} KiB of source. Pass data as separate input files.`
 			: { _tag: 'Inline', code };
 	}
-	if (code !== undefined) return 'Omit code to run a file. Omit file to run inline code.';
+	if (code !== undefined) return 'Give code or stored_script, not both.';
 	if (runs === 'off') return 'This workspace runs no files: give code.';
 	if (fileId(file))
 		return runs === 'module'
@@ -63,10 +65,12 @@ const treeOf = Effect.fnUntraced(function* (x: ToolContext, name: string, entry:
 	const skill = Object.hasOwn(x.skills, name) ? x.skills[name] : undefined;
 	if (skill === undefined)
 		return yield* FacilityFailure.invalid(
-			`No skill '${name}' is available: file is '<skill>/<path>'.`
+			`No skill '${name}': stored_script is '<skill>/<path>'. Skills: ${Object.keys(x.skills).join(', ') || 'none'}.`
 		);
 	if (!skill.files.includes(entry))
-		return yield* FacilityFailure.invalid(`The skill ${name} has no file '${entry}'.`);
+		return yield* FacilityFailure.invalid(
+			`The skill ${name} has no file '${entry}'. Its files: ${skill.files.slice(0, 40).join(', ')}.`
+		);
 	const tree = yield* Effect.forEach(
 		skill.files,
 		(path) => Effect.map(skill.read(path), (bytes) => [path, bytes] as const),
@@ -108,8 +112,8 @@ export function bindScript(
 		runs = bundler === undefined ? 'off' : modules ? 'module' : 'tree';
 	const definition = runJsTool({
 		bundler: runs,
-		http: http === undefined ? 'off' : agent && !x.child ? 'send' : 'read',
-		files: agent && store !== undefined
+		http: http === undefined ? 'off' : x.child ? 'read' : 'send',
+		files: store !== undefined
 	});
 	const keep =
 		!agent || store === undefined
@@ -131,16 +135,18 @@ export function bindScript(
 	add(definition, function* (i, invocation) {
 		const program = programOf(i, runs);
 		if (typeof program === 'string') return err(program);
-		if (i.http) {
-			if (program._tag === 'Inline')
-				return err(
-					'http is for a file that calls fetch: code reads pages with ctx.web.read and sends through a connection with ctx.request.'
-				);
-			if (program._tag === 'Module') return err('Private scripts run without HTTP.');
+		if (i.files !== undefined)
+			return err('files goes inside input: run_js { code, input: { files: [{ id }] } }.');
+		const asks = i.http;
+		if (program._tag === 'Inline' && (asks !== undefined || i.args !== undefined))
+			return err('args and http go with stored_script: inline code reads input, and has no fetch.');
+		if (asks) {
+			if (program._tag === 'Module')
+				return err('A private script has no fetch: run it without http.');
 			if (http === undefined)
 				return err('Your policies do not grant scripts HTTP: run it without http.');
 		}
-		if (i.http === 'send') {
+		if (asks === 'send') {
 			if (!agent) return err('Plan mode is read-only: run without http: "send".');
 			if (x.child)
 				return err(
@@ -150,11 +156,17 @@ export function bindScript(
 			if (held !== undefined) return held;
 		}
 		const granted =
-			http === undefined || !i.http ? undefined : i.http === 'send' ? http : readsOnly(http);
+			http === undefined || !asks ? undefined : asks === 'send' ? http : readsOnly(http);
 
+		const given = i.input ?? null,
+			refs = namedFiles(given),
+			listed = isJsonObject(given) ? given['files'] : undefined;
+		if (refs.length === 0 && listed !== undefined && !(isJsonList(listed) && listed.length === 0))
+			return err('input.files names stored files: [{ id }]. Give other data another key.');
+		const input = refs.length > 0 && isJsonObject(given) ? Struct.omit(given, ['files']) : given;
 		const named = yield* conversationFiles(
 			x,
-			i.files ?? [],
+			refs,
 			program._tag === 'Inline'
 				? 'inline'
 				: program._tag === 'Module'
@@ -164,10 +176,6 @@ export function bindScript(
 		const { inputs = [], sources = [] } = Object.groupBy(named, ({ name }) =>
 			program._tag === 'Module' && name.endsWith('.ts') ? 'sources' : 'inputs'
 		);
-		const given = i.input ?? null;
-		if (inputs.length > 0 && given !== null && !isObj(given))
-			return err('With files, input is an object: the files join it as input.files.');
-		const input = inputs.length > 0 ? (given ?? {}) : given;
 
 		if (program._tag === 'Inline') {
 			const outcome = yield* runJs({
@@ -196,7 +204,7 @@ export function bindScript(
 		const common = { guest, bundler, inputs, args: i.args ?? [], invocation, keep };
 		if (program._tag === 'Module') {
 			const [entry] = sources;
-			if (entry === undefined) return err('Give a TypeScript file id.');
+			if (entry === undefined) return err('Give the id of a TypeScript (.ts) file.');
 			yield* checkModule(x, sources);
 			const tree = [...sources.map(({ name, bytes }) => [name, bytes] as const), ...MODULES];
 			return ok(

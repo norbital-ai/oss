@@ -1,8 +1,9 @@
 // The tools a host contributes to a step.
+import { isJsonObject } from '@norbital-ai/store';
 import { Effect, Predicate, Schema } from 'effect';
 import { type Downloaded, type HostTool, type HostToolContext, Port } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
-import { given, isList, isObj } from '../json.ts';
+import { given } from '../json.ts';
 import { viaConnection } from './connection.ts';
 import { type Consent, internal } from './consent.ts';
 import { FIXED_NAMES } from './definitions.ts';
@@ -10,6 +11,26 @@ import { conversationFiles, namedFiles, recordFile, storeFile } from './files.ts
 import { attach, err, type Handling, ok, validatorFor } from './helpers.ts';
 import { jobId, JOBS } from './jobs.ts';
 import { type AddTool, CallOrigin, type ToolContext } from './types.ts';
+
+/** What plan mode answers a call that would change something. */
+export const PLANNING = 'Plan mode changes nothing: put it in the plan.';
+/** Binds a tool whose every call answers `reason`, where the conversation is offered it and this turn may not use it. */
+export const refusing =
+	(add: AddTool, reason: string): AddTool =>
+	(definition, _handler, meta) =>
+		add(
+			definition,
+			function* () {
+				return err(reason);
+			},
+			meta
+		);
+/**
+ * How what changes something is bound. Plan mode offers the same tools and refuses their calls: a conversation's `tools[]`
+ * and reference, which its cached prefix opens with, never follow its mode.
+ */
+export const changing = ({ mode }: ToolContext, add: AddTool): AddTool =>
+	mode === 'agent' ? add : refusing(add, PLANNING);
 
 const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 /** Why a contributed tool is not offered under its name. */
@@ -68,7 +89,7 @@ export const withFiles = Effect.fnUntraced(function* (
 	result: Json
 ) {
 	const store = x.engine.files;
-	if (!isObj(result)) return result;
+	if (!isJsonObject(result)) return result;
 	const pictures =
 		store === undefined
 			? []
@@ -133,7 +154,7 @@ function* callHost(
 		...given({ studio, reported: host.reports_end }),
 		alert: (id, result) => `[job ${id} finished] ${name}: ${JSON.stringify(result)}`
 	});
-	const inline = yield* x.jobs.wait([job], x.inlineMs ?? JOBS.inlineMs);
+	const inline = yield* x.jobs.wait([job], JOBS.inlineMs);
 	return ok(
 		inline?.result ?? {
 			job,
@@ -145,9 +166,9 @@ function* callHost(
 function bindHostTool(x: ToolContext, add: AddTool, consent: Consent, host: HostTool): void {
 	const { name, description, input: schema, behavior, studio } = host;
 	if (!Predicate.isObject(schema) || !mayUse(x, host)) return;
-	if (x.mode !== 'agent' && host.read_only !== true) return;
-	const view = host.view === undefined ? undefined : (input: Json) => host.view?.(input);
-	add(
+	const view = host.view === undefined ? undefined : (input: Json) => host.view?.(input),
+		bind = host.read_only === true ? add : changing(x, add);
+	bind(
 		{
 			name,
 			description,

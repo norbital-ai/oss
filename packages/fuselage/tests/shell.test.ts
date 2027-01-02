@@ -35,6 +35,7 @@ import {
 	nav_apps,
 	navigation_paths,
 	preview_route,
+	record_sheet_key,
 	startable_automations,
 	route,
 	surfaces
@@ -1185,6 +1186,21 @@ describe('routes and hrefs', () => {
 			page: 'quotes',
 			record: { model: 'quotes', id: 'q/1' }
 		});
+		// Sheet memory keys to the root page/route component — never the active record's collection —
+		// so tunneling across collections keeps one steady width/full state and direct URLs restore it.
+		expect(record_sheet_key(at('/app/sales/quotes?record=quotes/q1'))).toBe('page:sales/quotes');
+		expect(
+			record_sheet_key(
+				at('/app/sales/quotes?record=quotes/q1&record=orders/o2&record=shipments/s3')
+			)
+		).toBe('page:sales/quotes');
+		expect(record_sheet_key(at('/app/sales/deals?record=quotes/q1'))).toBe('page:sales/deals');
+		expect(record_sheet_key(at('/workspace/command-center/queue/runs?record=orders/o1'))).toBe(
+			'workspace:command_center'
+		);
+		expect(record_sheet_key(at('/personal/approvals/ongoing?record=orders/o1'))).toBe(
+			'personal:approvals'
+		);
 		expect(at('/app/sales/nope')).toEqual({ kind: 'not_found' });
 		expect(at('/app/hr')).toEqual({ kind: 'not_found' });
 	});

@@ -22,7 +22,7 @@
 		/**
 		 * Trailing controls for the running app — a scope picker, an export button.
 		 *
-		 * This exists so an app does not have to repeat its own title in a second `PageHeader` just
+		 * This exists so an app does not have to repeat its own title in a second header just
 		 * to hang a control off it. Identity is rendered once, here, and the app contributes only
 		 * the part the shell cannot know.
 		 */
@@ -140,7 +140,7 @@
 		<Frame
 			ratio="square"
 			class={cn(
-				compact ? 'size-7 rounded-md' : 'size-11 rounded-md',
+				compact ? 'size-7 rounded-md max-[380px]:hidden' : 'size-11 rounded-md',
 				scrim
 					? 'bg-background text-foreground ring-1 ring-border'
 					: 'border border-border/80 bg-muted/60 text-foreground'
@@ -159,7 +159,7 @@
 			<Popover.Root>
 				<Popover.Trigger
 					aria-label={description}
-					class="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-surface-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+					class="hit-expand flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-[background-color,transform] duration-100 ease-out hover:bg-surface-hover hover:text-foreground active:scale-[0.97] active:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50"
 				>
 					<Icon name="lucide:info" class="size-4" />
 				</Popover.Trigger>
@@ -199,7 +199,7 @@
 	-->
 	<header
 		class={cn(
-			'@container relative shrink-0 overflow-clip border-b border-border/70 bg-background text-foreground pt-[env(safe-area-inset-top)] pr-[max(0.5rem,env(safe-area-inset-right))] pl-[max(0.5rem,env(safe-area-inset-left))]',
+			'@container relative shrink-0 overflow-clip border-b border-border/70 bg-background text-foreground pt-[env(safe-area-inset-top,0px)] pr-[max(0.5rem,env(safe-area-inset-right,0px))] pl-[max(0.5rem,env(safe-area-inset-left,0px))]',
 			className
 		)}
 		data-layout="app-media-header"
@@ -218,7 +218,7 @@
 					<Popover.Trigger
 						id={scopeButton}
 						aria-label={actions_label ?? t('pageScope')}
-						class="flex size-11 shrink-0 items-center justify-center rounded-md text-foreground outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring/50"
+						class="flex size-11 shrink-0 items-center justify-center rounded-md text-foreground outline-none transition-[background-color,transform] duration-100 ease-out hover:bg-surface-hover active:scale-[0.97] active:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50"
 						data-app-actions-trigger
 					>
 						<Icon name="lucide:sliders-horizontal" class="size-4" />

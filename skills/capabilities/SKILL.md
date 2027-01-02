@@ -1,18 +1,15 @@
 ---
 name: capabilities
 agent: true
-authoring: true
+authoring: false
 description: Connect a channel, mailbox, envoy, integration, MCP server or secret, install a published skill or plugin for everyone, and set who may use it.
 ---
 
-1. Start setup with describe_workspace({names:['system']}). Use one listed form as connect arguments. The person enters credentials privately. Use the matching account state, checking only missing facts.
-2. For a build, identify the actor, input, decision, effect and evidence. Inspect existing operations and grants first.
-3. Models: transforms validate and derive on every write; effects react after commit; constraints and locks guard state.
-4. Automations: jobs run queued, on a cron or from an effect; calls answer at once and serve pages and agents as tools. Each runs with its own policies.
-5. Use structured inference for uncertain inputs. Validate its output before a deterministic rule acts on it. Keep tunable choices in records and invariant checks in source.
-6. For conversations, inspect the provider and delivery policy. Compose listening scope, classification, an envoy or a message-triggered automation. Preserve the original message reference and verify delivery.
-7. For structured external data, use integration-sync to choose a local projection or a live read. Check the definition's scope. Members own personal connections. Administrators manage shared ones.
-8. Policies and approvals: grants decide who may do what; a verdict can route a write for approval.
-9. Use the permitted TypeScript tools for bounded computation. Reuse existing policies and operations. A visible procedure grants no access.
-10. For a published skill or plugin, an administrator's workspace_skills reviews its address or zip, then installs exactly that. Say what it brings, which files run and what is left out before asking. Add the MCP servers it names with connect. Without that tool, name Settings → Connections → Skills.
-11. For repeated work, use skill-authoring for a procedure or a private typed module. Use a workspace automation for shared effects, schedules or durable work. Verify the chosen boundary and failure recovery.
+1. As an administrator start with `describe_workspace({ names: ['system'] })` and pass one listed form to `connect` as it stands, with what the person already said. Anyone else goes to step 3. Never ask for a credential in chat or put one in a form: the person enters it privately.
+2. Read the state of the matching account in the result. A return to the chat proves nothing. Check only what is still missing.
+3. A shared connection is an administrator's. For a member's own, create its row with `ctx.create.sys_integration`, `owner: ctx.actor.id`, and pair it with `connect({ request: { instance } })`.
+4. For an envoy, settle who may write to it, its policies, its listening scope and its task. Create it with at least one policy (`ctx.create.sys_envoy`), pair its channel, and bind the two only once the channel is connected (`ctx.create.sys_envoy_channel`). Verify a delivered reply.
+5. Structured data from outside is an author's work and follows `integration-sync`.
+6. For a published skill or plugin, an administrator's `workspace_skills` reviews its address or zip, then installs exactly that. Say what it brings, which files run and what is left out before asking. Add each MCP server it names with `ctx.create.sys_integration`, then pair it with `connect({ request: { instance } })`. Without that tool, name Settings → Connections → Skills.
+7. For repeated work, use `skill-authoring` for a procedure and an automation for shared effects, schedules or durable work.
+8. A procedure grants no access. Name the screen or the person when this account may not do it.

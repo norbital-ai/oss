@@ -2,17 +2,30 @@ import { Context, Effect, Option, Schema, Stream } from 'effect';
 import * as HttpServerRequest from 'effect/http/HttpServerRequest';
 import * as HttpServerResponse from 'effect/http/HttpServerResponse';
 import { FuselageError } from './errors.ts';
-import { HOOKS, type LinkManager } from '../engine/integrations/links.ts';
+import type { LinkManager } from '../engine/integrations/links.ts';
 import { requestBody, requestUrl, response_error, SessionAuthority } from './http.ts';
 import { sseResponse } from './sse.ts';
 import { INTEGRATION_LIST, INTEGRATIONS } from './wire.ts';
-import { ImportStartInput, McpLinkTools, OAUTH_CALLBACK } from '@norbital-ai/host-api';
+import { ImportStartInput, McpLinkTools } from '@norbital-ai/host-api';
 
-/** No manager is needed by hosts that offer no integration providers (the test kit). */
-export const IntegrationManager = Context.Reference<Option.Option<LinkManager>>(
-	'fuselage/IntegrationManager',
-	{ defaultValue: () => Option.none() }
-);
+/** The workspace's link manager, in the graph that opens its links (`HostApi.links`). */
+export class IntegrationManager extends Context.Service<IntegrationManager, LinkManager>()(
+	'fuselage/IntegrationManager'
+) {}
+const requireJsonContentType = (request: HttpServerRequest.HttpServerRequest) => {
+	const type = (request.headers['content-type'] ?? '').split(';', 1)[0]?.trim().toLowerCase();
+	return type === 'application/json'
+		? Effect.void
+		: Effect.fail(
+				FuselageError.make(
+					'invalid',
+					'decode',
+					'Requests to this route must send Content-Type: application/json.'
+				)
+			);
+};
+
+/** `/__fuselage/integrations`, answered where the links are (`WorkspaceLinks.admin`): the workspace's own routes hold none. */
 export const integration_routes = (request: HttpServerRequest.HttpServerRequest) =>
 	Effect.gen(function* () {
 		const url = requestUrl(request),
@@ -20,7 +33,6 @@ export const integration_routes = (request: HttpServerRequest.HttpServerRequest)
 		if (path !== INTEGRATION_LIST && !path.startsWith(INTEGRATIONS))
 			return Option.none<HttpServerResponse.HttpServerResponse>();
 		const manager = yield* IntegrationManager;
-		if (Option.isNone(manager)) return Option.none<HttpServerResponse.HttpServerResponse>();
 		const session = yield* (yield* SessionAuthority).of(request);
 		if (Option.isNone(session))
 			return Option.some(
@@ -45,11 +57,11 @@ export const integration_routes = (request: HttpServerRequest.HttpServerRequest)
 		)
 			return Option.some(
 				sseResponse(
-					manager.value
+					manager
 						.watch()
 						.pipe(
 							Stream.filterEffect((status) =>
-								manager.value
+								manager
 									.may(authority, status.instance)
 									.pipe(Effect.map((allowed) => allowed === true))
 							)
@@ -57,7 +69,7 @@ export const integration_routes = (request: HttpServerRequest.HttpServerRequest)
 				)
 			);
 		if (request.method === 'GET' && path === INTEGRATION_LIST)
-			return Option.some(HttpServerResponse.jsonUnsafe({ value: yield* manager.value.offers }));
+			return Option.some(HttpServerResponse.jsonUnsafe({ value: yield* manager.offers }));
 		const [raw = '', verb = '', ...rest] = path.slice(INTEGRATIONS.length).split('/');
 		const instance = yield* Effect.try({
 			try: () => decodeURIComponent(raw),
@@ -67,7 +79,7 @@ export const integration_routes = (request: HttpServerRequest.HttpServerRequest)
 			return yield* Effect.fail(
 				FuselageError.make('not_found', 'decode', 'No such integration route.')
 			);
-		const may = yield* manager.value.may(authority, instance);
+		const may = yield* manager.may(authority, instance);
 		if (may === null)
 			return yield* Effect.fail(
 				FuselageError.make('not_found', 'admission', `No integration instance '${instance}'.`)
@@ -81,32 +93,30 @@ export const integration_routes = (request: HttpServerRequest.HttpServerRequest)
 				)
 			);
 		if (request.method === 'GET' && verb === 'stream')
-			return Option.some(sseResponse(manager.value.watch(instance)));
+			return Option.some(sseResponse(manager.watch(instance)));
 		if (request.method === 'GET' && verb === 'discover')
 			return Option.some(
-				HttpServerResponse.jsonUnsafe({ value: yield* manager.value.discover(instance) })
+				HttpServerResponse.jsonUnsafe({ value: yield* manager.discover(instance) })
 			);
 		if (request.method === 'GET' && verb === 'threads')
 			return Option.some(
-				HttpServerResponse.jsonUnsafe({ value: yield* manager.value.threads(instance) })
+				HttpServerResponse.jsonUnsafe({ value: yield* manager.threads(instance) })
 			);
 		if (request.method === 'GET' && verb === 'messages')
 			return Option.some(
 				HttpServerResponse.jsonUnsafe({
-					value: yield* manager.value.messages(
-						instance,
-						url.searchParams.get('before') ?? undefined
-					)
+					value: yield* manager.messages(instance, url.searchParams.get('before') ?? undefined)
 				})
 			);
 		// an MCP server's tools as its owner or administrator sees them, and the acts on them: approving changed/new
 		// tools and refreshing the list from the server
 		if (verb === 'tools') {
-			const status = yield* manager.value.state(instance);
+			const status = yield* manager.state(instance);
 			if (status?.driver !== 'mcp')
 				return yield* Effect.fail(
 					FuselageError.make('not_found', 'decode', 'No such integration route.')
 				);
+			if (request.method === 'POST') yield* requireJsonContentType(request);
 			const body =
 				request.method === 'POST'
 					? yield* requestBody(
@@ -123,7 +133,7 @@ export const integration_routes = (request: HttpServerRequest.HttpServerRequest)
 				);
 			return Option.some(
 				HttpServerResponse.jsonUnsafe({
-					value: yield* manager.value.port
+					value: yield* manager.port
 						.request(
 							instance,
 							body === undefined
@@ -137,9 +147,11 @@ export const integration_routes = (request: HttpServerRequest.HttpServerRequest)
 			);
 		}
 		if (request.method === 'POST' && verb === 'import-start') {
+			yield* requireJsonContentType(request);
 			const body = yield* requestBody(request, ImportStartInput);
-			yield* manager.value.import_start(instance, body, authority);
+			yield* manager.import_start(instance, body, authority);
 		} else if (request.method === 'POST' && ['pair', 'unpair', 'test'].includes(verb)) {
+			yield* requireJsonContentType(request);
 			const raw = yield* request.text.pipe(
 				Effect.mapError(() =>
 					FuselageError.make('invalid', 'decode', 'Could not read the request body.')
@@ -154,54 +166,32 @@ export const integration_routes = (request: HttpServerRequest.HttpServerRequest)
 							)
 						);
 			yield* verb === 'pair'
-				? manager.value.pair(instance, body, authority)
+				? manager.pair(instance, body, authority)
 				: verb === 'unpair'
-					? manager.value.unpair(instance)
-					: manager.value.test(instance, body);
+					? manager.unpair(instance)
+					: manager.test(instance, body);
 		} else if (request.method !== 'GET' || verb !== '')
 			return yield* Effect.fail(
 				FuselageError.make('not_found', 'decode', 'No such integration route.')
 			);
-		const state = yield* manager.value.state(instance);
+		const state = yield* manager.state(instance);
 		if (state === undefined)
 			return yield* Effect.fail(
 				FuselageError.make('not_found', 'admission', `No integration instance '${instance}'.`)
 			);
-		return Option.some(HttpServerResponse.jsonUnsafe({ value: state }));
+		const setCookie =
+			request.method === 'POST' && verb === 'pair'
+				? manager.oauth_cookie?.(state.pairing ?? null)
+				: null;
+		return Option.some(
+			HttpServerResponse.jsonUnsafe(
+				{ value: state },
+				setCookie == null ? undefined : { headers: { 'set-cookie': setCookie } }
+			)
+		);
 	}).pipe(
 		Effect.catch((error) =>
 			// a failure that is not an engine answer reaches the client as an unnamed 500: keep its cause in the log
-			(error instanceof FuselageError ? Effect.void : Effect.logWarning(error)).pipe(
-				Effect.as(Option.some(response_error(error)))
-			)
-		),
-		Effect.catchCause((cause) =>
-			Effect.logWarning(cause).pipe(Effect.as(Option.some(response_error(cause))))
-		)
-	);
-
-export const hook_routes = (request: HttpServerRequest.HttpServerRequest) =>
-	Effect.gen(function* () {
-		const url = requestUrl(request),
-			manager = yield* IntegrationManager;
-		if (url.pathname.startsWith(HOOKS) || url.pathname === OAUTH_CALLBACK) {
-			if (Option.isNone(manager)) return Option.none<HttpServerResponse.HttpServerResponse>();
-			const web = yield* HttpServerRequest.toWeb(request);
-			const response =
-				url.pathname === OAUTH_CALLBACK
-					? yield* manager.value.callback(web)
-					: yield* manager.value.webhook(
-							yield* Effect.try({
-								try: () => decodeURIComponent(url.pathname.slice(HOOKS.length).split('/')[0] ?? ''),
-								catch: () => FuselageError.make('invalid', 'decode', 'Malformed integration path.')
-							}),
-							web
-						);
-			return Option.some(HttpServerResponse.fromWeb(response));
-		}
-		return Option.none<HttpServerResponse.HttpServerResponse>();
-	}).pipe(
-		Effect.catch((error) =>
 			(error instanceof FuselageError ? Effect.void : Effect.logWarning(error)).pipe(
 				Effect.as(Option.some(response_error(error)))
 			)

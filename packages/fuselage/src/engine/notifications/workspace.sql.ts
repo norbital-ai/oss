@@ -11,7 +11,8 @@ import type { LocalizedWorkspaceNote } from './workspace.ts';
 /** SQL: staff member `u` hears note `n`. */
 const HEARS = `u.active AND u.kind = 'staff' AND CASE n."to"
 	WHEN '"everyone"' THEN true WHEN '"admins"' THEN u.admin ELSE n."to"->>'member' = u.id END`;
-const ALERTS_KEY = 'alerts';
+/** The `sys_config` key of the workspace's alert settings. */
+export const ALERTS_KEY = 'alerts';
 
 /** The workspace's alert settings, if any were saved. */
 export const alertsSql = (): Sql => ({

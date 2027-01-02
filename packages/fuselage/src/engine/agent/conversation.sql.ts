@@ -6,8 +6,10 @@ import { capturePiece } from '../db/captured.ts';
 import { sql } from '../db/sql.ts';
 import { runPiece } from '../runs/rows.ts';
 import type { AgentsShape } from '../services.ts';
-import { Chain } from '../write/sql.ts';
+import { caseSql, Chain } from '../write/sql.ts';
+import { MOVES, runGoes, type Move } from './conversation.kernel.ts';
 import { DEFAULT_MODEL } from './models.ts';
+import { CLOSED } from './replies.ts';
 import { enqueueTurn, TURN_RUN } from './turns.ts';
 
 export const CONVERSATION_COLUMNS =
@@ -26,8 +28,21 @@ const update = (chain: Chain, name: string, set: string, where: string): string 
 		`UPDATE sys_conversation SET ${set} WHERE ${where}`
 	);
 
-const held = (chain: Chain, id: string, turn: string) =>
-	`id = ${chain.p(id)} AND lease_turn = ${chain.p(turn)} AND status = 'running'`;
+/** SQL: what a move of `turn`'s (`MOVES`) sets on the conversation's row. */
+const leaves = (chain: Chain, { to, leaves: who }: Move, turn: string | null): string =>
+	[
+		...(to === undefined ? [] : [`status = '${to}'`]),
+		`lease_turn = ${who === 'held' ? chain.p(turn) : 'NULL'}`
+	].join(', ');
+/** SQL: whether a move of `turn`'s takes the conversation's row, by who holds it and its status. */
+const takes = (chain: Chain, { from, by }: Move, id: string, turn: string | null): string =>
+	[
+		`id = ${chain.p(id)}`,
+		...(by === undefined ? [] : [`lease_turn = ${chain.p(turn)}`]),
+		...(from === undefined
+			? []
+			: ['is' in from ? `status = '${from.is}'` : `status <> '${from.but}'`])
+	].join(' AND ');
 
 /** A plain statement over `sys_conversation` rows, as one captured piece. */
 export const conversationChange = (statement: Sql): Chain => {
@@ -80,8 +95,8 @@ export const claimChain = (id: string, turn: string, at: string): Chain => {
 	const claimed = update(
 		chain,
 		'claimed',
-		`status = 'running', lease_turn = ${chain.p(turn)}, updated_at = ${chain.p(at)}::timestamptz`,
-		`id = ${chain.p(id)} AND status <> 'stopped'`
+		`${leaves(chain, MOVES.claim, turn)}, updated_at = ${chain.p(at)}::timestamptz`,
+		takes(chain, MOVES.claim, id, turn)
 	);
 	enqueueTurn(chain, id, at, `EXISTS (SELECT 1 FROM ${claimed})`);
 	return chain;
@@ -98,7 +113,12 @@ export const activeSql = (id: string, turn: string): Sql =>
 /** The turn lets go of its conversation, and the queued run that goes on from it is due `at`. */
 export const releaseChain = (id: string, turn: string, at: string): Chain => {
 	const chain = new Chain();
-	const released = update(chain, 'released', 'lease_turn = NULL', held(chain, id, turn));
+	const released = update(
+		chain,
+		'released',
+		leaves(chain, MOVES.release, turn),
+		takes(chain, MOVES.release, id, turn)
+	);
 	runPiece(
 		chain,
 		'moved',
@@ -107,23 +127,35 @@ export const releaseChain = (id: string, turn: string, at: string): Chain => {
 	return chain;
 };
 
-/** The turn settles its conversation, whose queued run goes: `onlyEmpty`, only while no input waits. */
+/**
+ * The turn settles its conversation: `onlyEmpty`, only while no input waits. The queued run that stands behind it goes
+ * too, unless input landed that the turn did not take (`runGoes`).
+ */
 export const idleChain = (id: string, turn: string, onlyEmpty: boolean): Chain => {
-	const chain = new Chain();
-	const waiting = onlyEmpty
-		? `AND NOT EXISTS (SELECT 1 FROM sys_message WHERE conversation = ${chain.p(id)} AND state = 'queued')`
-		: '';
+	const chain = new Chain(),
+		move: Move = onlyEmpty ? MOVES.answer : MOVES.cut;
+	const some = (which: string) =>
+		`EXISTS (SELECT 1 FROM sys_message WHERE conversation = ${chain.p(id)} AND ${which})`;
+	const waits = some(`state = 'queued'`),
+		unless = move.unless === undefined ? '' : ` AND NOT ${waits}`;
 	const settled = update(
 		chain,
 		'settled',
-		`status = 'idle', lease_turn = NULL`,
-		`${held(chain, id, turn)} ${waiting}`
+		leaves(chain, move, turn),
+		`${takes(chain, move, id, turn)}${unless}`
 	);
-	runPiece(
-		chain,
-		'unqueued',
-		`DELETE FROM sys_run WHERE ${queuedTurn(chain, id)} AND EXISTS (SELECT 1 FROM ${settled})`
-	);
+	const gone = `${queuedTurn(chain, id)} AND EXISTS (SELECT 1 FROM ${settled})`;
+	// (one that answered left nothing waiting)
+	const goes = onlyEmpty
+		? ''
+		: ` AND ${caseSql(
+				[
+					['waits', waits],
+					['took', some(`delivered_turn = ${chain.p(turn)}`)]
+				],
+				(input) => String(runGoes(input.has('waits'), input.has('took')))
+			)}`;
+	runPiece(chain, 'unqueued', `DELETE FROM sys_run WHERE ${gone}${goes}`);
 	return chain;
 };
 
@@ -133,8 +165,8 @@ export const stopChain = (id: string): Chain => {
 	update(
 		chain,
 		'stopped',
-		`status = 'stopped', lease_turn = NULL, revision = revision + 1, updated_at = now()`,
-		`id = ${chain.p(id)}`
+		`${leaves(chain, MOVES.stop, null)}, revision = revision + 1, updated_at = now()`,
+		takes(chain, MOVES.stop, id, null)
 	);
 	chain.cte(
 		'unsubscribed',
@@ -142,7 +174,7 @@ export const stopChain = (id: string): Chain => {
 	);
 	runPiece(chain, 'unqueued', `DELETE FROM sys_run WHERE ${queuedTurn(chain, id)}`);
 	cancelMessage(chain, id, null);
-	decline(chain, id, 'Stopped before approval.');
+	decline(chain, id, CLOSED.stopped);
 	return chain;
 };
 

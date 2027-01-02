@@ -59,7 +59,7 @@ const owned = (statement: Sql, token: ClaimToken, settled = false): Sql => {
 	};
 };
 
-/** The stored files a message's attachments name. */
+/** The stored files `ids`, as a message's attachments and an ingest's view name them. */
 export const attachmentsSql = (ids: readonly string[]): Sql => ({
 	text: `SELECT id, name, mime, size, key FROM sys_file WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb))`,
 	params: [JSON.stringify(ids)]
@@ -113,13 +113,17 @@ export const sentCommit = (
 		{ m, event: { kind: 'sent', at: now, provider: 'fuselage' } }
 	);
 
-/** A message whose link is down, queued again until `next`; the attempt does not count. */
+/**
+ * A message whose link is down, queued again until `next`, or at once where the link came back after the attempt asked
+ * (`resumeCommit`); the attempt does not count.
+ */
 export const parkedCommit = (token: ClaimToken, id: Json, next: string, reason: string): Commit =>
 	messageCommit(
 		owned(
 			sql(
 				`UPDATE sys_message SET status = 'queued', attempts = attempts - 1, claimed_at = NULL,
-					error = coalesce(error, $3), next_attempt_at = $2::timestamptz WHERE id = $1`,
+					error = coalesce(error, $3),
+					next_attempt_at = CASE WHEN next_attempt_at >= claimed_at THEN next_attempt_at ELSE $2::timestamptz END WHERE id = $1`,
 				id,
 				next,
 				reason
@@ -215,11 +219,15 @@ export const quietSql = (now: string): Sql =>
 		now
 	);
 
-/** When delivery next has work: a retry, a claim's lease running out, or a quiet window's end. */
+/**
+ * When delivery next has work after `now`: a retry, a claim's lease running out, or a quiet window's end. One already past
+ * is work this pass could not do (an old attempt of a paused connection), and hides none of the others.
+ */
 export const nextSql = (now: string): Sql =>
 	sql(
-		`SELECT least(min(next_attempt_at) FILTER (WHERE status = 'queued' AND next_attempt_at > $1::timestamptz), min(${leaseExpiry('outbound', '')}) FILTER (WHERE status = 'sending'),
-				min(presume_at) FILTER (WHERE status IN ('sent', 'deferred')))::text AS due
+		`SELECT least(min(next_attempt_at) FILTER (WHERE status = 'queued' AND next_attempt_at > $1::timestamptz),
+				min(${leaseExpiry('outbound', '')}) FILTER (WHERE status = 'sending' AND ${leaseExpiry('outbound', '')} > $1::timestamptz),
+				min(presume_at) FILTER (WHERE status IN ('sent', 'deferred') AND presume_at > $1::timestamptz))::text AS due
 			FROM sys_message s WHERE direction = 'outbound' AND (status IN ('queued', 'sending') OR presume_at IS NOT NULL) AND ${RELEASED('s')}`,
 		now
 	);
@@ -266,13 +274,16 @@ export const referenceCommit = (instance: string, message: string, provider_id: 
 		)
 	);
 
-/** An instance's queued messages, due now, and their delivery run. */
+/**
+ * An instance's waiting messages, due now, and their delivery run. Those being sent too: an attempt that asked before the
+ * link was back parks its message behind this (`parkedCommit`), and one that died left its message to be settled.
+ */
 export const resumeCommit = (instance: string, now: string): Commit => {
 	const c = new Chain();
 	const due = msg(
 		c,
 		`UPDATE sys_message SET next_attempt_at = ${c.p(now)}::timestamptz WHERE integration = ${c.p(instance)}
-				AND direction = 'outbound' AND status = 'queued'`,
+				AND direction = 'outbound' AND status IN ('queued', 'sending')`,
 		'id'
 	);
 	deliverRun(c, due, now);

@@ -1,6 +1,6 @@
 // The person's answer to a confirmation card: who may give it, the one saved call it runs, and the receipt the card keeps.
 import type { PortFailure } from '@norbital-ai/host-api';
-import { canonical, sha256_hex } from '@norbital-ai/store';
+import { canonical, sha256_hex, isJsonObject } from '@norbital-ai/store';
 import { Clock, Effect, type Scope } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import { sessionScoped, type ActEdits, type ScriptTraceEntry } from '../../protocol/schema.ts';
@@ -8,11 +8,12 @@ import { setupRequest, type SystemUiRequest } from '../../protocol/system-ui.ts'
 import type { Authority } from '../contracts.ts';
 import type { EngineError } from '../errors.ts';
 import { failedResult } from './calls.ts';
+import { changesOf, leftBy } from './client-calls.ts';
 import { crossing, errorIn, runsIn, summarizeCrossing } from './code-mode-trace.ts';
 import { cardSql, claimCardSql, receiptSql } from './confirm.sql.ts';
-import { bound, wholeResult } from './context.ts';
+import { bound, broughtIntoView, wholeResult } from './context.ts';
 import { changedActs, checkEdits, editedCall } from './edits.ts';
-import { given, isObj, j } from './json.ts';
+import { given, j } from './json.ts';
 import { ANSWERED, FIXED } from './replies.ts';
 import {
 	AgentRefusal,
@@ -37,16 +38,26 @@ import {
 } from './turn-context.ts';
 import { TurnState, type AgentRuntime } from './turn-state.ts';
 
-/** A paused script's approved call answers alone: what the script would have done after it never ran. */
-const REST_NOT_RUN =
-	'The script stopped at this call to ask the person: only this call ran, and nothing after it in the script did.';
+/** What a script's approved change came to, by its tool: a receipt alone reads as a proposal that still waits. */
+const DONE: { readonly [tool: string]: string } = {
+	act: 'and it is saved',
+	settings: 'and it is saved',
+	run: 'and it started'
+};
+const cameTo = (tool: string, result: Json): string => {
+	const kind = isJsonObject(result) ? result['kind'] : undefined;
+	if (errorIn(result) !== undefined) return 'but it ended in an error';
+	if (kind === 'refused') return 'but it was refused';
+	if (kind === 'pending_approval') return 'and it now waits for an approver';
+	return DONE[tool] ?? 'and it is done';
+};
 const EDITED =
 	'The person approved this write in the record’s form with values that differ from yours. These rows ran in place of yours.';
 const STALE = { error: FIXED.stale };
 const DECLINED = {
 	declined: true,
 	reason:
-		'The person pressed Decline, so nothing ran. Do not propose it again. Say nothing was saved and ask what they want instead.'
+		'The person pressed Decline: nothing in the card, or after it in its script, was saved or sent. Do not propose it again. Say so and ask what they want instead.'
 };
 const SETUP_CANCELLED = {
 	declined: true,
@@ -76,8 +87,8 @@ const asWritten = <C extends { readonly input: Json }>(
 	order: readonly string[] = []
 ): C => {
 	const { input } = call,
-		acts = isObj(input) ? input['acts'] : undefined;
-	if (!isObj(input) || !isObj(acts)) return call;
+		acts = isJsonObject(input) ? input['acts'] : undefined;
+	if (!isJsonObject(input) || !isJsonObject(acts)) return call;
 	const ordered = order.flatMap((name) => {
 		const rows = acts[name];
 		return rows === undefined ? [] : [[name, rows] as const];
@@ -136,7 +147,7 @@ const connected = Effect.fnUntraced(function* (
 ): Effect.fn.Return<Json, EngineError | PortFailure> {
 	const { engine } = config;
 	const authority = yield* resolve(as);
-	if (authority === null || !isObj(input)) return STALE;
+	if (authority === null || !isJsonObject(input)) return STALE;
 	const { setup, record, instance, integration, name, configuration } = input,
 		{ actor, admin } = authority;
 	if (typeof setup !== 'string') {
@@ -170,6 +181,19 @@ const editedReceipt = ({ card, target }: Answering) => {
 		: { meta: { inner: { name, input } }, content: {} };
 };
 
+/** What the model reads beside the answer of a script's approved call: that it ran, what it was, and what never did. */
+const approvedSays = ({ card: { meta }, target }: Answering, result: Json): string => {
+	const { not_done = [], done_before = [] } = meta.undone ?? {},
+		made = changesOf(target),
+		left = not_done.filter((call) => !made.includes(call));
+	return [
+		`The person approved this card, ${cameTo(target.name, result)}: ${made.join(', ')}.`,
+		`The script ended there${left.length === 0 ? '' : `, so these did not run: ${left.join(', ')}`}.`,
+		...(done_before.length === 0
+			? []
+			: [`Before it the script had done: ${done_before.join('; ')}.`])
+	].join(' ');
+};
 /** Preparation is read-only. Stop or another answer can win until this dispatch claim. */
 const claim = Effect.fnUntraced(function* (answering: Answering) {
 	const edited = editedReceipt(answering);
@@ -249,14 +273,18 @@ const runSaved = Effect.fnUntraced(function* (
 		edited = acts === undefined ? {} : { edited: { note: EDITED, acts } };
 	if (inner === undefined) {
 		const whole =
-			acts === undefined ? result : { ...edited, ...(isObj(result) ? result : { result }) };
+			acts === undefined ? result : { ...edited, ...(isJsonObject(result) ? result : { result }) };
 		return given({ whole, trace, made, sessionAuthority });
 	}
 	const failed = errorIn(result),
-		said = isObj(result) && failed !== undefined ? result : given({ answer: result, more }),
+		left = leftBy(target.name, target.input, more),
+		said =
+			isJsonObject(result) && failed !== undefined
+				? result
+				: { answer: result, ...(left.length === 0 ? {} : { more: left }) },
 		summary = summarizeCrossing(target.name, target.input, result);
 	return given({
-		whole: { ...edited, ...said, rest: REST_NOT_RUN },
+		whole: { ...edited, ...said, approved: approvedSays(answering, result) },
 		trace: yield* traceTo(answering, from, {
 			ok: failed === undefined,
 			summary,
@@ -272,7 +300,10 @@ const outcomeOf = (
 ): Effect.Effect<Outcome, EngineError | PortFailure | AgentRefusal> => {
 	const { agent, card } = answering,
 		connect = card.call.name === 'connect';
-	if (!approve) return Effect.succeed({ whole: connect ? SETUP_CANCELLED : DECLINED });
+	if (!approve)
+		return Effect.succeed({
+			whole: connect ? SETUP_CANCELLED : { ...DECLINED, ...card.meta.undone }
+		});
 	return connect
 		? Effect.map(connected(agent, card.as, card.call.input), (whole) => ({ whole }))
 		: Effect.scoped(runSaved(answering));
@@ -285,7 +316,7 @@ const settle = Effect.fnUntraced(function* (
 	{ whole, trace = [], made = [], sessionAuthority }: Outcome,
 	approved: boolean
 ) {
-	const { agent, card, held } = answering,
+	const { agent, card, held, state } = answering,
 		edited = editedReceipt(answering),
 		shown = bound(whole, wholeResult(card.call.id));
 	const receipt = storable({
@@ -294,6 +325,7 @@ const settle = Effect.fnUntraced(function* (
 		ms: (yield* Clock.currentTimeMillis) - startedAt,
 		...(trace.length === 0 ? {} : { trace }),
 		...(made.length === 0 ? {} : { made }),
+		...broughtIntoView(state.files, card.call),
 		result: shown
 	});
 	return yield* agent.store.changed(

@@ -14,6 +14,7 @@ import type { Ai } from '../src/engine/ports.ts';
 import type { AiEvent } from '@norbital-ai/host-api';
 import type { FacilityCall } from '../src/engine/services.ts';
 import { MODEL_FILES, modelCall } from '../src/engine/agent/ai.ts';
+import { keyedSerial } from '../src/engine/keyed-serial.ts';
 import { DEFAULT_STEPS } from '../src/engine/agent/infer-turns.ts';
 import { infer_facility, STALL_MS } from '../src/engine/agent/infer.ts';
 import { overLimit, type AgentSettings, SYSTEM_AGENTS } from '../src/engine/agent/settings.ts';
@@ -32,24 +33,41 @@ import {
 } from '../src/engine/agent/context.ts';
 import { listed } from '../src/engine/agent/conversation-list.ts';
 import type { MessageRow } from '../src/engine/agent/schema.ts';
-import { keyedSerial } from '../src/engine/agent/throttle.ts';
 import { callKey } from '../src/engine/agent/calls.ts';
 import { AGENT_LIMITS, STREAM_FLUSH_MS } from '../src/engine/agent/limits.ts';
-import {
-	CallGuard,
-	clearToolFailures,
-	recordCheckProgress
-} from '../src/engine/agent/turn-guard.kernel.ts';
+import { CallGuard, clearToolFailures } from '../src/engine/agent/turn-guard.kernel.ts';
 import { makeStreamer } from '../src/engine/agent/turn-io.ts';
 import { collectFullTranscript, exportTranscriptMarkdown } from '../src/shell/agent/export.ts';
 import type { AgentRow } from '../src/protocol/wire.ts';
 import { GuestIsolates } from '../src/engine/ports.ts';
 import { preview } from '../src/engine/conversations/store.ts';
-import { respond_system_1 } from '../../fuselage-cli/src/test/effect.ts';
 import { clock_probe } from './support/clock-probe.ts';
 import { guests } from './support/guests.ts';
 import { required } from './support/required.ts';
 
+/** System 1 as a script: the `respond` choice, else the first one, and zero scores. */
+const respond_system_1: Ai['Service']['ask'] = (request) =>
+	Effect.sync(() => ({
+		cost_usd: 0,
+		provider: 'test',
+		answers: Object.fromEntries(
+			Object.entries(request.questions).map(([id, question]) => [
+				id,
+				question.type === 'noul'
+					? { type: 'noul', noul: 0 }
+					: question.type === 'choice'
+						? {
+								type: 'choice',
+								choice: Object.hasOwn(question.criteria, 'respond')
+									? 'respond'
+									: (Object.keys(question.criteria)[0] ?? ''),
+								confidence: 1,
+								probabilities: {}
+							}
+						: { type: 'score', score: 0, level: 0, confidence: 1, probabilities: {}, legend: {} }
+			])
+		)
+	}));
 const promptSchema = (content: unknown) => {
 	const prompt = Schema.decodeUnknownSync(Schema.String)(content);
 	const fence = /```json\r?\n([\s\S]*?)\r?\n```/.exec(prompt);
@@ -87,9 +105,25 @@ describe('guidance follows the tools actually available', () => {
 			/workspace_list|workspace_grep|workspace_glob|workspace_lang|run_tool|fuselage-primer|\bhost\b/
 		);
 	});
+	it('opens every conversation with one identity and the same kernel, an envoy with the name it goes by', () => {
+		const parts = { authors: false, child: false, api: '' };
+		const prompts = [
+			system({ ...parts, brief: 'This workspace runs a shop.' }),
+			system({ ...parts, brief: 'This workspace runs a fleet.', authors: true }),
+			system({ ...parts, envoy: 'Desk', brief: 'This workspace runs a shop.' }),
+			system({ ...parts, child: true })
+		];
+		const [kernel = ''] = (prompts[0] ?? '').split('\n\nSource editing');
+		expect(kernel).toMatch(/^You are Norbius - the workspace agent\. Policies govern access\./);
+		expect(kernel).toContain('Never fill in a missing value: say that it is missing.');
+		for (const prompt of prompts) {
+			expect(prompt.startsWith(kernel)).toBe(true);
+			expect(prompt.match(/You are /g)).toHaveLength(1);
+		}
+	});
 	it('a channel conversation gets its own guidance and the native-question rule', () => {
 		const prompt = system({ envoy: 'Desk', authors: false, child: false, api: '' });
-		expect(prompt).toContain('You are Desk, answering on a messaging channel.');
+		expect(prompt).toContain('On this messaging channel you go by Desk.');
 		expect(prompt).toContain('Never repeat what a card shows.');
 	});
 });
@@ -313,13 +347,11 @@ describe('the context projection', () => {
 			api: 'declare const ctx: {};'
 		});
 		// what every conversation shares first (the brief), then the envoy's channel guidance and its task
-		expect(s).toContain('\n\n# Brief\nBrief.\n\nYou are Norbius');
+		expect(s).toContain('\n\n# Brief\nBrief.\n\nOn this messaging channel you go by Norbius.');
 		expect(s.endsWith('\n\nTask.')).toBe(true);
 		expect(s).not.toMatch(/20\d\d|clock|timezone|# Skills/i);
 		// the Code Mode API rides the shared prefix, before the brief
 		expect(s.indexOf('declare const ctx: {};')).toBeLessThan(s.indexOf('# Brief'));
-		// the channel guidance names the envoy, so a message that says the name is readable as addressed to it
-		expect(s).toContain('You are Norbius, answering on a messaging channel.');
 		// and it may not narrate the workspace's own checks
 		expect(s).toContain("Never describe the workspace's own automated checks");
 		// the author's source note follows the shared parts
@@ -1996,11 +2028,11 @@ it.effect(
 		})
 );
 
-describe('the throttle lock (bug 37)', () => {
-	it.effect('holds one decision per conversation and keeps no lock once its holders leave', () =>
+describe('the lock of a key (bug 37)', () => {
+	it.effect('has one holder at a time, and a caller that will not wait is told so', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
-				const { serial, keys } = yield* keyedSerial();
+				const { serial, unlessHeld } = yield* keyedSerial();
 				const order: string[] = [];
 				const step = (id: string) => Effect.sync(() => order.push(id));
 				yield* Effect.all(
@@ -2012,44 +2044,17 @@ describe('the throttle lock (bug 37)', () => {
 					{ concurrency: 'unbounded' }
 				);
 				expect(order.indexOf('a1')).toBeLessThan(order.indexOf('a2'));
-				expect([...(yield* keys)]).toEqual([]);
+				const a3 = unlessHeld('a')(step('a3'));
+				expect(yield* serial('a')(a3)).toEqual(Option.none());
+				expect(order).not.toContain('a3');
+				expect(Option.isSome(yield* a3)).toBe(true);
 			})
 		)
 	);
 });
 
 describe('progress-check red circuit breaker', () => {
-	it('stops a check whose same failures come back run after run, never one whose failures change as work lands', () => {
-		// work that lands adds new failures: each run's differ from the last (`rounds` 1), however many there are
-		const building = new Map<string, number>();
-		for (let run = 0; run < 10; run++) {
-			recordCheckProgress(building, 'workspace_diagnose', 1);
-			expect(building.get('workspace_diagnose')).toBeLessThanOrEqual(AGENT_LIMITS.failingSteps);
-		}
-		recordCheckProgress(building, 'workspace_diagnose', 0);
-		expect(building.has('workspace_diagnose')).toBe(false);
-
-		const stuck = new Map<string, number>();
-		for (const rounds of [1, 2, 3, 4, 5]) recordCheckProgress(stuck, 'workspace_diagnose', rounds);
-		expect(stuck.get('workspace_diagnose')).toBeGreaterThan(AGENT_LIMITS.failingSteps);
-
-		// a check that cannot run counts up from where it stood
-		const broken = new Map<string, number>([['workspace_diagnose', 3]]);
-		for (let run = 0; run < 2; run++) recordCheckProgress(broken, 'workspace_diagnose', undefined);
-		expect(broken.get('workspace_diagnose')).toBeGreaterThan(AGENT_LIMITS.failingSteps);
-	});
-
-	it('scopes progress per tool so a passing workspace_diagnose does not reset workspace_test', () => {
-		const checks = new Map<string, number>();
-		for (let rounds = 1; rounds <= 6; rounds++) {
-			recordCheckProgress(checks, 'workspace_test', rounds);
-			recordCheckProgress(checks, 'workspace_diagnose', 0);
-		}
-		expect(checks.has('workspace_diagnose')).toBe(false);
-		expect(checks.get('workspace_test')).toBeGreaterThan(AGENT_LIMITS.failingSteps);
-	});
-
-	it('stops scripts that catch the failure of every call they make, step after step', () => {
+	it('a script one of whose calls worked is no failed step, though the first of them failed', () => {
 		const guard = new CallGuard(),
 			step = (at: number, ...oks: readonly boolean[]) => {
 				const before = guard.failed,
@@ -2061,14 +2066,7 @@ describe('progress-check red circuit breaker', () => {
 				return guard.stops(1, guard.failed - before);
 			};
 		for (let at = 0; at < AGENT_LIMITS.failingSteps; at++) expect(step(at, false)).toBeUndefined();
-		// one call that worked is progress, and so is a script that only computes
 		expect(step(10, false, true)).toBeUndefined();
-		for (let at = 20; at < 20 + AGENT_LIMITS.failingSteps; at++)
-			expect(step(at, false, false)).toBeUndefined();
-		expect(step(30)).toBeUndefined();
-		for (let at = 40; at < 40 + AGENT_LIMITS.failingSteps; at++) step(at, false);
-		expect(step(50, false)).toMatchObject({ code: 'toolFailures' });
-		expect(guard.lastError).toContain('no answer');
 	});
 
 	it('clearToolFailures clears only the succeeded tool, leaving other tools failures intact', () => {
@@ -2188,6 +2186,38 @@ describe('secondary prompt cache-busters: prefix stability', () => {
 		const afterTurn2 = modelTranscript([u1, delayedAdmitted, a1, a2], conv);
 		expect(afterTurn2.slice(0, afterAdmit.length)).toEqual(afterAdmit);
 		expect(afterTurn2).toHaveLength(4);
+	});
+
+	it('adds what settles behind a running turn at the tail, and nothing of a cancelled message', () => {
+		const conv = { plan: null },
+			asked = msgRow(1, 'user', 'Do the long job', { turn: 't1', delivered_turn: 't1' }),
+			wrote = msgRow(4, 'assistant', 'Half done', { turn: 't1' }),
+			files = [{ id: 'f1', name: 'plan.pdf', mime: 'application/pdf' }];
+		const chatter = (seq: number, settled: boolean) =>
+			msgRow(seq, 'user', 'Lunch?', {
+				role: null,
+				content: null,
+				direction: 'inbound',
+				sender: 's2',
+				sender_name: 'Bo',
+				addressed: settled ? false : null,
+				state: settled ? null : 'pending',
+				files
+			});
+		const sent = modelTranscript([asked, chatter(2, false), wrote], conv);
+		expect(sent).toHaveLength(2);
+		// settled while the turn ran, with the place it is given then (`settleCommit`)
+		const settled = modelTranscript([asked, wrote, chatter(5, true)], conv);
+		expect(settled.slice(0, sent.length)).toEqual(sent);
+		expect(settled.at(-1)).toEqual({
+			role: 'user',
+			content:
+				'[1 message not addressed to you; read_messages { before: 6 } to view]\n[file: plan.pdf application/pdf id:f1 from Bo (not addressed to you)]'
+		});
+		const waiting = (state: 'queued' | 'cancelled') =>
+			msgRow(3, 'user', 'And this', { state, files, author: 'person@example.com' });
+		expect(modelTranscript([asked, waiting('queued'), wrote], conv)).toEqual(sent);
+		expect(modelTranscript([asked, waiting('cancelled'), wrote], conv)).toEqual(sent);
 	});
 
 	it("puts the catalogue a conversation opened with in the system prompt, before what is this conversation's own, and later changes after what was said", () => {

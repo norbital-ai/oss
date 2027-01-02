@@ -153,6 +153,16 @@ const MetaSchema = Schema.Union([
 		inner: Schema.optionalKey(Schema.Struct({ name: Schema.String, input: Schema.Json })),
 		/** The held write map's callables in the order written, which `jsonb` does not keep: a row may link to one before it. */
 		acts: Schema.optionalKey(Schema.Array(Schema.String)),
+		/**
+		 * What the model reads if the card closes unapproved: the changes that were then never made, its own and those its
+		 * script had after it, and what the script had already done before it.
+		 */
+		undone: Schema.optionalKey(
+			Schema.Struct({
+				not_done: Schema.Array(Schema.String),
+				done_before: Schema.optionalKey(Schema.Array(Schema.String))
+			})
+		),
 		revision: Schema.optionalKey(Schema.String),
 		scope: Schema.optionalKey(Schema.String),
 		full: Schema.optionalKey(Schema.Json),
@@ -222,6 +232,8 @@ const ToolResultFields = {
 	trace: Schema.optionalKey(Schema.Array(ScriptTraceEntry)),
 	/** The files it stored for the person, whatever a script answered of them; `seen` marks a picture it only looked at. */
 	made: Schema.optionalKey(Schema.Array(FileRef)),
+	/** The pictures it brought into view, by the id the view knows each by: they leave it with the turn (`picturesSeen`). */
+	seen: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String }))),
 	ms: Schema.optionalKey(Schema.Number)
 };
 export const StepContent = Schema.StructWithRest(Schema.Struct(ToolResultFields), Rest);
@@ -230,7 +242,7 @@ const StoredToolContent = Schema.StructWithRest(
 	Rest
 );
 /**
- * Every other row's content: a message's text and the zone it was sent from, a reply's reasoning and tool calls. An
+ * Every other row's content: a message's text, the zone it was sent from and the language its page shows, a reply's reasoning and tool calls. An
  * inference's prompt is a bare string; an inbound row the agent never received has none.
  */
 export const SaidContent = Schema.Union([
@@ -240,6 +252,7 @@ export const SaidContent = Schema.Union([
 		Schema.Struct({
 			...AiAssistantContent.fields,
 			tz: Schema.optionalKey(Schema.String),
+			locale: Schema.optionalKey(Schema.String),
 			segments: Schema.optionalKey(Schema.Array(AssistantSegment).check(Schema.isMinLength(1)))
 		}),
 		Rest

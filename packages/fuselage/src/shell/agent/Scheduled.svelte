@@ -14,9 +14,10 @@
 	const edit = message_edit(chat);
 	const expanded = $derived(list.open || edit.id !== null || rows.length === 1);
 	const sends_at = (at: string) =>
-		new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(
-			new Date(at)
-		);
+		new Intl.DateTimeFormat(chat.props.fuselage.locale, {
+			dateStyle: 'medium',
+			timeStyle: 'short'
+		}).format(new Date(at));
 </script>
 
 <div class="text-xs" data-agent-scheduled>

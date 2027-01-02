@@ -7,7 +7,9 @@ import type { LogEvent, LogLevel, LogMaker } from '@norbital-ai/host-api';
 import type { Json } from '../decl/values.ts';
 import { actor_id } from './access/actor.ts';
 import type { Holder } from './access/authority.ts';
-import type { Authority, EngineActor, RunTrigger } from './contracts.ts';
+import type { EngineActor, RunTrigger } from './contracts.ts';
+import type { Logs } from './ports.ts';
+import type { EventCaller, InvocationEvents } from './services.ts';
 
 /** Who or what the lines written now are made by, and the work they belong to. */
 export type Origin = {
@@ -105,7 +107,7 @@ export const originOfConversation = (conversation: {
 });
 /** A caller's lines: the run, turn or connection already at work keeps its own; a call nothing else made is its actor's. */
 export const madeByCaller =
-	(authority: Pick<Authority, 'actor' | 'agent' | 'preview'>, invocation: string) =>
+	(authority: EventCaller, invocation: string) =>
 	<A, E, R>(work: Effect.Effect<A, E, R>) =>
 		Effect.flatMap(Origin, (outer) =>
 			madeBy(
@@ -121,6 +123,16 @@ export const madeByCaller =
 						}
 			)(work)
 		);
+
+/** One invocation's events, each written to the workspace's log as it happens, as its caller's or the work's it runs in. */
+export const invocationEvents = (
+	logs: Pick<Logs['Service'], 'write'>,
+	invocation: string,
+	caller: EventCaller
+): InvocationEvents => ({
+	emit: (severity, event, attributes) =>
+		logs.write({ severity, event, attributes }).pipe(madeByCaller(caller, invocation))
+});
 
 /** A line as its writer gives it; the rest is the origin's and the clock's. */
 export type WrittenLine = {

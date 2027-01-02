@@ -513,6 +513,7 @@ export const SettingsNowAnswer: Schema.Decoder<SettingsNow> = Schema.Struct({
 	retention: Retention,
 	access: AccessSettings,
 	theme: Schema.NullOr(WorkspaceThemeData),
+	alerts: WorkspaceAlerts,
 	signup: Schema.NullOr(
 		Schema.Struct({ via: Schema.Array(Schema.Literals(['email', 'phone'])), open: Schema.Boolean })
 	),
@@ -698,7 +699,6 @@ export type ShellApi = {
 	settings_op(op: string, input: Json): Call<Json>;
 	/** Which failures administrators hear of, and the month's AI spend (admin only). */
 	alerts(): Call<WorkspaceAlertsState>;
-	save_alerts(settings: WorkspaceAlerts): Call<WorkspaceAlerts>;
 	/** A staff member's notification channels: the caller's own, or `member`'s for an administrator (People). */
 	notification_channels(member?: string): Call<NoticeChoice>;
 	/** The code the caller sends to notifying connection `channel` from their own chat app, to link their account there. */

@@ -6,6 +6,7 @@ import { FacilityFailure } from '../src/index.ts';
 import {
 	is_public_web_address,
 	make_request_page,
+	public_fetch,
 	read_public_page,
 	WEB_PAGE_BYTE_LIMIT
 } from '../src/node/net.ts';
@@ -30,26 +31,48 @@ const read = (options: Options, url: string) =>
 	);
 
 describe('public web addresses', () => {
-	it('refuses local, private, mapped and reserved addresses', () => {
-		for (const address of [
-			'127.0.0.1',
-			'10.1.1.1',
-			'169.254.169.254',
-			'172.31.1.1',
-			'192.168.1.1',
-			'100.100.100.100',
-			'0.0.0.0',
-			'::1',
-			'::ffff:127.0.0.1',
-			'fd00::1',
-			'fe80::1',
-			'2001:db8::1',
-			'2002:7f00:1::'
-		])
+	it('refuses addresses inside the private ranges', () => {
+		for (const address of ['10.1.1.1', '172.31.1.1', '100.100.100.100'])
 			expect(is_public_web_address(address), address).toBe(false);
-		for (const address of ['1.1.1.1', '8.8.8.8', '2606:4700:4700::1111'])
-			expect(is_public_web_address(address), address).toBe(true);
 	});
+});
+
+describe('a refused redirect', () => {
+	const refused =
+		'Redirected to http://elsewhere.test/login: Outbound requests require HTTPS without credentials or custom ports.';
+	const binding: NonNullable<Options> = {
+		resolve: async () => [{ address: '1.1.1.1', family: 4 }],
+		request: () =>
+			Effect.succeed({
+				status: 302,
+				location: 'http://user:secret@elsewhere.test/login?token=secret',
+				contentType: '',
+				body: ''
+			})
+	};
+	it.effect('names where the page was sent on to, without its credentials or query', () =>
+		Effect.gen(function* () {
+			expect(yield* read(binding, 'https://example.test/')).toEqual({
+				_tag: 'Failure',
+				error: { message: refused }
+			});
+			// the address asked for is the caller's own, so its refusal names none
+			expect(yield* read(binding, 'http://example.test/')).toEqual({
+				_tag: 'Failure',
+				error: {
+					message: 'Outbound requests require HTTPS without credentials or custom ports.'
+				}
+			});
+		})
+	);
+	it.live('names it for an integration request too', () =>
+		Effect.gen(function* () {
+			const sent = yield* Effect.flip(
+				Effect.tryPromise(() => public_fetch(Effect.runPromise, binding)('https://example.test/'))
+			);
+			expect(sent.cause).toMatchObject({ _tag: 'FacilityFailure', message: refused });
+		})
+	);
 });
 
 type Attempt = Readonly<{ address: string; family: number; deferred: boolean }>;

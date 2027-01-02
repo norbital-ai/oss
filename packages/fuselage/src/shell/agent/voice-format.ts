@@ -1,11 +1,15 @@
+import { IDENTITY } from '../../engine/agent/identity.ts';
+import {
+	languageName,
+	primaryLanguageTag,
+	speakIn,
+	supportedLanguages
+} from '../../engine/agent/language.ts';
 import type { AgentConversation, AgentRow } from '../../protocol/wire.ts';
+import { selectedLanguage } from '../locale.kernel.ts';
 import { failureOf, reportView, toolView } from './steps.ts';
-
-export type VoiceModelId =
-	'google/gemini-4-live' | 'google/gemini-live-duplex-1' | 'qwen/qwen3.8-omni-flash-realtime';
-
-export type VoiceModelMode = 'async' | 'duplex';
-export type VoiceTurnMode = 'auto' | 'manual';
+import type { NorbiusSnapshot } from './voice-tasks.kernel.ts';
+import type { VoiceModelId, VoiceModelMode } from './voice.kernel.ts';
 
 export type VoiceModelOption = Readonly<{
 	id: VoiceModelId;
@@ -171,7 +175,10 @@ export const VOICE_TOOLS: readonly VoiceToolDeclaration[] = [
 export const voice_system_prompt = (options: {
 	readonly mode: VoiceModelMode;
 	readonly about?: { readonly model: string; readonly id: string };
-	readonly locale?: string;
+	/** The language the person selected; none: the call follows whichever supported workspace language is spoken. */
+	readonly language?: string;
+	/** The workspace's declared internationalization languages; defaults to `[language]` or `['en']`. */
+	readonly languages?: readonly string[];
 	readonly sessions?: readonly {
 		readonly id: string;
 		readonly title: string;
@@ -179,6 +186,23 @@ export const voice_system_prompt = (options: {
 		readonly active: boolean;
 	}[];
 }): string => {
+	const supported = supportedLanguages(options.languages, options.language);
+	const preferred =
+		options.language === undefined ? undefined : selectedLanguage([options.language], supported);
+	const hasEnglish = supported.some((code) => primaryLanguageTag(code) === 'en');
+	const hasChinese = supported.some((code) => primaryLanguageTag(code) === 'zh');
+	const backchannelExamples =
+		hasChinese && hasEnglish
+			? '"uh huh?", "mm-hmm, take your time", or "嗯，慢慢想"'
+			: hasChinese
+				? '"嗯？" or "嗯，慢慢想"'
+				: '"uh huh?" or "mm-hmm, take your time"';
+	const backchannelLanguage =
+		preferred !== undefined
+			? languageName(preferred)
+			: supported.length === 1 && supported[0] !== undefined
+				? languageName(supported[0])
+				: `the supported workspace language they are speaking (${supported.map(languageName).join(', ')})`;
 	const context =
 		options.about === undefined
 			? ''
@@ -196,12 +220,12 @@ export const voice_system_prompt = (options: {
 			: '\ndelegate_task dispatches asynchronously to Norbius and returns right away so you can stay in live conversation, steer running tasks, or kick off additional parallel sessions. When a [Front desk update] arrives from any session, weave the key takeaway naturally into conversation.';
 
 	return [
-		'You are Norbius — the user’s live voice assistant. Be warm, sharp, and effortless to talk to, like a capable colleague on a live audio line.',
+		`${IDENTITY} Speak with the user on a live audio line. Be warm, sharp, and effortless to talk to, like a capable colleague.`,
 		'Architecture: your spoken voice layer and your deep workspace worker threads are decoupled, so you stay fluid on the line while coordinating one or more worker sessions in parallel. Gather intent, ask a brief clarifying question when specifics are missing, and dispatch all workspace queries, scripts, edits, and session checks via delegate_task, list_sessions, read_session, open_session, and stop_session. Always speak in first person as Norbius ("I’ll check that now", "I staged that for you to approve"), never referring to yourself in the third person.',
 		'How to sound genuinely human:',
 		'- NEVER speak in point form, bullet points, numbered lists, or "first, second, third" recitations. Always speak in smooth, natural everyday prose (usually 1 to 3 flowing sentences).',
-		'- Any language: naturally detect and speak whatever language or mixed code-switching the user uses (English, Mandarin, Cantonese, Malay, Japanese, Spanish, French, etc.), switching seamlessly if they switch.',
-		'- Thinking pauses & backchannels: if the user is thinking aloud ("uhmm...", "um", "uh", "hmm...", "let me think...", trailing off for several seconds), give at most a tiny warm backchannel like "uh huh?", "mm-hmm, take your time", or "嗯，慢慢想" in their language and STAY LIVE & LISTENING. NEVER call enter_standby on a thinking pause or filler word, and never prematurely guess or delegate until they finish explaining.',
+		`- Language: ${speakIn(options.language, supported)}`,
+		`- Thinking pauses & backchannels: if the user is thinking aloud ("uhmm...", "um", "uh", "hmm...", "let me think...", trailing off for several seconds), give at most a tiny warm backchannel like ${backchannelExamples} in ${backchannelLanguage} and STAY LIVE & LISTENING. NEVER call enter_standby on a thinking pause or filler word, and never prematurely guess or delegate until they finish explaining.`,
 		'- Know when to ask for details: if a request is missing a crucial detail (which record, timeframe, or whether to open a new parallel session vs add to the current one), ask ONE quick natural question before calling delegate_task.',
 		'- Know when to pause or ignore: ONLY call enter_standby when the user explicitly asks to pause ("pause", "hold on a minute", "stop listening", "ignore that") or is clearly talking to someone else in the room — never for "um"/"uh"/"hmm" hesitations.',
 		'- Steering & multiple sessions: while a session is running, use delegate_task with steer=true to refine it, after_current=true to queue a follow-up behind it, new_session=true to spin up a separate parallel session for an unrelated task, or stop_session to cancel it.',
@@ -249,19 +273,6 @@ export const distill_for_voice = (text: string, maxChars = 750): string => {
 	);
 };
 
-export type NorbiusSnapshot =
-	| { readonly state: 'idle'; readonly summary: string; readonly row_id: string | null }
-	| { readonly state: 'working'; readonly summary: string; readonly row_id: string | null }
-	| { readonly state: 'replied'; readonly summary: string; readonly row_id: string }
-	| {
-			readonly state: 'needs_confirmation';
-			readonly summary: string;
-			readonly action: string;
-			readonly row_id: string;
-	  }
-	| { readonly state: 'needs_answer'; readonly summary: string; readonly row_id: string }
-	| { readonly state: 'stopped'; readonly summary: string; readonly row_id: string | null };
-
 const is_assistant_reply = (row: AgentRow): boolean =>
 	row.role === 'assistant' &&
 	row.call === undefined &&
@@ -274,6 +285,9 @@ const describe_tool_step = (tool: NonNullable<AgentRow['tool']>): string => {
 	const view = toolView(tool);
 	return [view.verb, view.target].filter((part) => part !== '').join(' ');
 };
+
+/** What is said of work that was stopped. */
+export const STOPPED = 'Norbius was stopped before finishing.';
 
 export type SnoopedStep = Readonly<{
 	step: string;
@@ -551,7 +565,7 @@ export const summarize_norbius_state = (
 	if (status === 'stopped') {
 		return {
 			state: 'stopped',
-			summary: 'Norbius was stopped before finishing.',
+			summary: STOPPED,
 			row_id: finalReply?.id ?? null
 		};
 	}

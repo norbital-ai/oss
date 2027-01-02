@@ -11,7 +11,7 @@ import {
 	stepSatisfied,
 	type Request
 } from '../src/engine/approvals/route.ts';
-import { coalesceOps, diffRow } from '../src/engine/live/patch.ts';
+import { coalesceOps } from '../src/engine/live/patch.ts';
 import type { Authority } from '../src/engine/contracts.ts';
 import { id_of } from '../src/decl/id.ts';
 
@@ -41,15 +41,7 @@ const memberAuth = (id: string, teams: readonly string[], previewBy?: string): A
 	...(previewBy === undefined ? {} : { preview: { by: previewBy, team: null, impersonate: true } })
 });
 
-describe('RFC 1 Pillar 2: diffRow & coalesceOps', () => {
-	it('computes minimal field-level set/unset diff', () => {
-		const diff = diffRow(
-			{ id: '1', title: 'Old', note: 'Keep', drop: 'Gone' },
-			{ id: '1', title: 'New', note: 'Keep', added: 42 }
-		);
-		expect(diff).toEqual({ set: { title: 'New', added: 42 }, unset: ['drop'] });
-	});
-
+describe('RFC 1 Pillar 2: coalesceOps', () => {
 	it('coalesces sequential patches, merges patch into upsert, and drops patches before remove', () => {
 		const coalesced = coalesceOps([
 			{ op: 'patch', path: ['orders'], id: 'o1', set: { a: 1, b: 2 } },
@@ -140,6 +132,7 @@ describe('RFC 1 Pillar 3: Commutative Policy Lattice & Generalized Approvals', (
 			step: 0,
 			requester: 'member:alice',
 			user: 'alice',
+			requester_active: true,
 			route: Schema.decodeUnknownSync(ApprovalSnapshot)(verdict.flow)
 		};
 		const dualHat = memberAuth('bob', ['sec', 'fin']);

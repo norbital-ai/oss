@@ -27,6 +27,20 @@ export const newestSenderSql = (conversation: string, role: 'user' | null): Sql 
 		role
 	);
 
+/**
+ * What says which language `member` selected, what counts most first: the choice saved on their record, and the page they
+ * last wrote from in `conversation` (null: none, as on a channel).
+ */
+export const languageChoicesSql = (member: string, conversation: string | null): Sql =>
+	sql(
+		`SELECT jsonb_build_array(
+			(SELECT preferences->>'locale' FROM sys_user WHERE id = $1),
+			(SELECT content->>'locale' FROM sys_message WHERE conversation = $2 AND role = 'user'
+				AND content->>'locale' IS NOT NULL ORDER BY seq DESC LIMIT 1))`,
+		member,
+		conversation
+	);
+
 /** What was said in the conversation, newest first: the last `limit` messages, or those before a sequence number. */
 export const saidSql = (conversation: string, before: number | null, limit: number): Sql =>
 	messagesSql(

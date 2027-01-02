@@ -4,7 +4,7 @@
 // commit, which `Callables.acts` commits in one statement.
 // sql-inline: the act statement is built from what a workspace declares; nothing describes it against a schema yet
 import { Effect, Predicate, Schema } from 'effect';
-import { type Catalog } from '@norbital-ai/store';
+import { type Catalog, isJsonList } from '@norbital-ai/store';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
@@ -31,7 +31,6 @@ import { routeChanges } from './route.ts';
 import { readableBy, readHeldBases, readRows, resolveUpserts } from './rows.ts';
 import {
 	carried,
-	jsonArray,
 	k,
 	missing_record,
 	named,
@@ -52,28 +51,23 @@ import { EMAIL_CHANGE_PREFIX } from '../identity/members.ts';
 import { type Chain, GATED, minter, type Fingerprint } from './sql.ts';
 import { indexChanges, materializeChanges } from './validate.ts';
 
-export type { ActRequest } from '../services.ts';
 export {
 	answerOf,
 	guestFailure,
 	hasCallback,
 	k,
-	refused,
 	stateField,
 	treeSelect,
 	writeTree,
-	type Admitted,
 	type ApprovalHook,
 	type CarriedWrite,
-	type HeldRecord,
 	type Probe,
 	type Staging,
-	type Taker,
 	type Verb,
 	type WriteEngine
 } from './shared.ts';
 export { dry_run, readRows, storedTrees, transformBridge, wireRows } from './rows.ts';
-export { delete_verdict, judge, mayUpdate, opened } from './admit.ts';
+export { delete_verdict, mayUpdate, opened } from './admit.ts';
 export { pureVectors } from './validate.ts';
 
 const Rows = Schema.Array(Schema.Json);
@@ -466,7 +460,7 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 		(auth.actor.kind === 'member' || auth.actor.kind === 'visitor' || auth.actor.kind === 'api_key')
 	) {
 		const fileIds = (v: Json | undefined) =>
-			(jsonArray(v) ? v : [v]).flatMap((x) =>
+			(isJsonList(v) ? v : [v]).flatMap((x) =>
 				Predicate.isObject(x) && typeof x['id'] === 'string' ? [x['id']] : []
 			);
 		// every file the act newly names, judged together

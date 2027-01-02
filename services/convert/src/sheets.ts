@@ -12,6 +12,8 @@ export type Sheet = {
 	formulas?: Formula[];
 	merges?: Merge[];
 	images?: Anchor[];
+	/** Pictures drawn on the sheet that one answer had no room for. */
+	images_left_out?: number;
 };
 export type Sheets = { sheets: Sheet[] };
 
@@ -84,26 +86,27 @@ export function parseCsv(source: string): string[][] {
 	const delim = [',', ';', '\t', '|'].reduce((best, d) => (score(d) > score(best) ? d : best), ',');
 	let row: string[] = [];
 	const rows: string[][] = [row];
+	// a field is cut from the source in runs: a character at a time, a 64 MiB file would not fit in memory
 	let field = '',
+		from = 0,
 		quoted = false;
 	for (let i = 0; i < source.length; i++) {
 		const c = source.charAt(i);
-		if (quoted) {
-			if (c === '"' && source[i + 1] === '"') field += source.charAt(++i);
-			else if (c === '"') quoted = false;
-			else field += c;
-		} else if (c === '"') quoted = true;
-		else if (c === delim) {
-			row.push(field);
-			field = '';
-		} else if (c === '\n' || c === '\r') {
-			if (c === '\r' && source[i + 1] === '\n') i++;
-			row.push(field);
-			field = '';
-			row = [];
-			rows.push(row);
-		} else field += c;
+		if (quoted ? c !== '"' : c !== '"' && c !== delim && c !== '\n' && c !== '\r') continue;
+		field += source.slice(from, i);
+		if (quoted && source[i + 1] === '"') from = ++i;
+		else {
+			if (c === '"') quoted = !quoted;
+			else {
+				if (c === '\r' && source[i + 1] === '\n') i++;
+				row.push(field);
+				field = '';
+				if (c !== delim) rows.push((row = []));
+			}
+			from = i + 1;
+		}
 	}
+	field += source.slice(from);
 	if (field !== '' || row.length > 0) row.push(field);
 	if (row.length === 0) rows.pop();
 	return rows;

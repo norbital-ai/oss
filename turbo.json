@@ -42,10 +42,6 @@
 		"@norbital-ai/ui#lint": {
 			"dependsOn": ["^build", "^lint", "@norbital-ai/fuselage#build"]
 		},
-		// The server's conformance fixture compiles against the built Fuselage package.
-		"@norbital-ai/fuselage-server#lint": {
-			"dependsOn": ["^build", "^lint", "@norbital-ai/fuselage#build"]
-		},
 		"types:compat": {
 			"dependsOn": ["^build"]
 		}

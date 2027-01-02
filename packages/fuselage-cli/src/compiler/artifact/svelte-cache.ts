@@ -4,21 +4,20 @@
 // so a rebuild compiles only what changed. A hit returns the very object the compiler returned (its code, map and the
 // component CSS the virtual style module reads from `meta`), so the output is unchanged.
 import type { Options } from '@sveltejs/vite-plugin-svelte';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {
 	existsSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
-	renameSync,
 	statSync,
 	unlinkSync,
-	utimesSync,
-	writeFileSync
+	utimesSync
 } from 'node:fs';
 import { join } from 'node:path';
-import { Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 import type { Plugin } from 'vite';
+import { write_whole } from '@norbital-ai/host-api/node';
 
 const COMPILE = 'vite-plugin-svelte:compile';
 const Strings = Schema.mutable(Schema.Array(Schema.NullOr(Schema.String)));
@@ -121,10 +120,8 @@ export async function cachedSvelte(options: Partial<Options>, dir: string): Prom
 			}
 			const result = await compile.call(this, code, id, meta);
 			if (result !== undefined && result !== null && typeof result === 'object') {
-				// written whole, then renamed: a concurrent build never reads half an entry
-				const temporary = `${file}.${process.pid}.${randomUUID()}`;
-				writeFileSync(temporary, JSON.stringify(result));
-				renameSync(temporary, file);
+				// a concurrent build never reads half an entry
+				await Effect.runPromise(write_whole(file, JSON.stringify(result)));
 				pruneLru(dir);
 			}
 			return result;

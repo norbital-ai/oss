@@ -8,7 +8,7 @@ when shown; one OpenStreetMap link in a dense line.
 	import Icon from '../../primitives/icon/iconify.svelte';
 	import CopyText from '../../primitives/copy-text/copy-text.svelte';
 	import type { KindView } from '../context.js';
-	import { formatPoint, isPoint } from '../kind.js';
+	import { formatPoint, isPoint, required } from '../kind.js';
 	import PointInput from '../point-input.svelte';
 	import PointMap from '../point-map.svelte';
 
@@ -38,6 +38,7 @@ when shown; one OpenStreetMap link in a dense line.
 		id={view.id}
 		disabled={view.disabled}
 		invalid={view.error !== undefined}
+		required={view.kind !== undefined ? required(view.kind) : false}
 	/>
 {:else if v === null}
 	<span class="text-muted-foreground">—</span>

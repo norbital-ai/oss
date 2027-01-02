@@ -30,13 +30,16 @@ services:
       CONVERT_API_KEYS: ${CONVERT_API_KEYS:-}
       CONVERT_CLIENT_KEYS: ${CONVERT_CLIENT_KEYS:-}
       CONVERT_CONCURRENCY: ${CONVERT_CONCURRENCY:-2}
+    # every engine runs in namespaces of its own, which Docker's default profile refuses (README)
+    security_opt: ['seccomp=./seccomp.json']
     volumes:
       - convert-data:/var/lib/convert
       - packages:/packages:ro
     deploy:
       replicas: 2
       resources:
-        limits: { cpus: '2', memory: 1g }
+        # what the limits are set for, at two conversions at once (README, Limits)
+        limits: { cpus: '2', memory: 2g }
     # A stopping replica finishes what it is converting (up to CONVERT_TIMEOUT_S) before it exits.
     stop_grace_period: 90s
     restart: unless-stopped

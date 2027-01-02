@@ -62,6 +62,11 @@ struct NorbitalOrigins {
 class NorbitalBridgeViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         webView?.allowsBackForwardNavigationGestures = true
+        webView?.backgroundColor = UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 8/255, green: 9/255, blue: 10/255, alpha: 1)
+                : UIColor(red: 253/255, green: 253/255, blue: 252/255, alpha: 1)
+        }
         bridge?.registerPluginInstance(NorbitalShellPlugin())
         guard let native = bridge as? CapacitorBridge,
               let origins = NorbitalOrigins(config: native.config.getPluginConfig("NorbitalShell")) else {
@@ -104,7 +109,8 @@ class NorbitalShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProto
     let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "locationStatus", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openSettings", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "pushRegistration", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "pushRegistration", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setAppearance", returnType: CAPPluginReturnPromise)
     ]
     /// Calls waiting for APNs; touched on the main queue only.
     private var registering: [CAPPluginCall] = []
@@ -147,6 +153,24 @@ class NorbitalShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProto
             UIApplication.shared.open(url) { opened in
                 if opened { call.resolve() } else { call.reject(NSLocalizedString("settings_unavailable", value: "Settings unavailable", comment: "")) }
             }
+        }
+    }
+
+    @objc func setAppearance(_ call: CAPPluginCall) {
+        let dark = call.getBool("dark") ?? false
+        DispatchQueue.main.async {
+            let style: UIUserInterfaceStyle = dark ? .dark : .light
+            if let viewController = self.bridge?.viewController {
+                viewController.overrideUserInterfaceStyle = style
+                viewController.setNeedsStatusBarAppearanceUpdate()
+            }
+            if let webView = self.bridge?.webView {
+                webView.overrideUserInterfaceStyle = style
+                webView.backgroundColor = dark
+                    ? UIColor(red: 8/255, green: 9/255, blue: 10/255, alpha: 1)
+                    : UIColor(red: 253/255, green: 253/255, blue: 252/255, alpha: 1)
+            }
+            call.resolve()
         }
     }
 

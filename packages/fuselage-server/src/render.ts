@@ -1,35 +1,50 @@
 // fuselage-server's `RenderPort` (`ctx.convert.record`): headless Chromium printing the shell's print route. One browser,
 // launched on first use (or the one at a CDP endpoint), and a fresh context per print, so no print keeps cookies or
 // storage. The render grant goes only to the workspace's own origin.
-import { Effect, Exit, FiberSet, Option, Ref, Scope, Semaphore } from 'effect';
+import { Deferred, Effect, Exit, FiberSet, Ref, Scope } from 'effect';
 import { chromium, type Browser } from 'playwright';
 import type { RenderPort } from '@norbital-ai/host-api';
+import { ask, ended, type Slot } from './render.kernel.ts';
 
 export const chromium_render = Effect.fn('server.chromium_render')(function* (
 	public_url: string,
 	cdp: string | null
 ) {
-	const origin = new URL(public_url).origin;
+	const base = new URL(public_url);
+	const basePrefix = base.pathname.replace(/\/+$/, '');
 	// Acquire the browser child scope before FiberSet so LIFO teardown cancels active prints before browser.close().
 	const browserScope = yield* Effect.acquireRelease(Scope.make(), (s) => Scope.close(s, Exit.void));
 	const runtime = yield* FiberSet.makeRuntimePromise();
-	const slot = yield* Ref.make<Option.Option<Browser>>(Option.none());
-	const lock = Semaphore.makeUnsafe(1);
+	const slot = yield* Ref.make<Slot<Browser, Deferred.Deferred<void>>>(ended<Browser>(null));
 
-	const open = lock.withPermit(
+	const launch = Effect.acquireRelease(
+		Effect.tryPromise(() => (cdp === null ? chromium.launch() : chromium.connectOverCDP(cdp))),
+		(browser) =>
+			Effect.tryPromise(() => browser.close()).pipe(
+				Effect.tapCause(Effect.logWarning),
+				Effect.ignore
+			)
+	).pipe(Effect.provideService(Scope.Scope, browserScope));
+	// Uninterruptible but for the wait: a print called off while it starts the browser leaves it in the slot for the next.
+	const open = Effect.uninterruptibleMask((restore) =>
 		Effect.gen(function* () {
-			const existing = yield* Ref.get(slot);
-			if (Option.isSome(existing)) return existing.value;
-			const launched = yield* Effect.acquireRelease(
-				Effect.tryPromise(() => (cdp === null ? chromium.launch() : chromium.connectOverCDP(cdp))),
-				(browser) =>
-					Effect.tryPromise(() => browser.close()).pipe(
-						Effect.tapCause(Effect.logWarning),
-						Effect.ignore
-					)
-			).pipe(Effect.provideService(Scope.Scope, browserScope));
-			yield* Ref.set(slot, Option.some(launched));
-			return launched;
+			const until = yield* Deferred.make<void>();
+			for (;;) {
+				const asked = yield* Ref.modify(slot, (now) => {
+					const next = ask(now, (browser) => browser.isConnected(), until);
+					return [next.asked, next.slot];
+				});
+				if (asked.do === 'print') return asked.browser;
+				if (asked.do === 'start')
+					return yield* launch.pipe(
+						Effect.onExit((exit) =>
+							Ref.set(slot, ended(Exit.isSuccess(exit) ? exit.value : null)).pipe(
+								Effect.andThen(Deferred.succeed(until, undefined))
+							)
+						)
+					);
+				yield* restore(Deferred.await(asked.until));
+			}
 		})
 	);
 
@@ -48,11 +63,31 @@ export const chromium_render = Effect.fn('server.chromium_render')(function* (
 								)
 						);
 						return yield* Effect.tryPromise(async () => {
-							await context.route('**/*', (route) =>
-								new URL(route.request().url()).origin === origin
-									? route.continue({ headers: { ...route.request().headers(), authorization } })
-									: route.continue()
-							);
+							await context.route('**/*', (route) => {
+								const rawUrl = route.request().url();
+								if (
+									rawUrl === 'about:blank' ||
+									rawUrl.startsWith('about:blank#') ||
+									rawUrl.startsWith('data:') ||
+									rawUrl.startsWith('blob:')
+								)
+									return route.continue();
+								let reqUrl: URL;
+								try {
+									reqUrl = new URL(rawUrl);
+								} catch {
+									return route.abort('blockedbyclient');
+								}
+								const withinBase =
+									basePrefix === '' ||
+									reqUrl.pathname === basePrefix ||
+									reqUrl.pathname.startsWith(`${basePrefix}/`);
+								if (reqUrl.origin === base.origin && withinBase)
+									return route.continue({
+										headers: { ...route.request().headers(), authorization }
+									});
+								return route.abort('blockedbyclient');
+							});
 							const page = await context.newPage();
 							await page.emulateMedia({ media: 'print' });
 							await page.goto(`${public_url}${path}`);

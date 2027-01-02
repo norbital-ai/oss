@@ -116,6 +116,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 	import { and } from '../filter/scope.js';
 	import { flat } from '../read/aggregate.js';
 	import { label, lowerLead, msg } from '../text/messages.js';
+	import { frozen } from '../approval/row.js';
 	import { listRequest } from '../relations/select.js';
 	import { page_of, READ_LIMIT, request_json } from '../read/request.js';
 	import { type ReadState } from '../read/state.js';
@@ -714,7 +715,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 			if (seen.has(id)) return [];
 			seen.add(id);
 			const row = allRows.find((r) => r.id === id);
-			if (row === undefined) return [];
+			if (row === undefined || frozen(row)) return [];
 			const curVal = row[by];
 			if (JSON.stringify(curVal) === JSON.stringify(lane)) return [];
 			if (laneDropState(curVal ?? null, lane) === 'forbidden') return [];
@@ -1096,7 +1097,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 										<div class="shrink-0 pt-1">
 											{#if quickAdd.kind !== 'closed' && quickAdd.lane === laneKey}
 												<form
-													class="flex items-center gap-1"
+													class="flex flex-col gap-1.5"
 													onsubmit={(e) => {
 														e.preventDefault();
 														submitQuickAdd(lane.value);
@@ -1104,6 +1105,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 												>
 													<input
 														type="text"
+														enterkeyhint="done"
 														value={quickAdd.text}
 														oninput={(e) => {
 															if (quickAdd.kind === 'editing') {
@@ -1120,7 +1122,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 														data-lane-quick-add={laneKey}
 														data-grant={createGrant === 'conditional' ? 'conditional' : undefined}
 														class={[
-															'border-border-control bg-card text-foreground placeholder:text-muted-foreground focus-visible:ring-ring h-7 min-w-0 flex-1 rounded-control border px-2 text-xs focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50',
+															'border-border-control bg-card text-foreground placeholder:text-muted-foreground focus-visible:ring-ring h-7 min-w-0 w-full rounded-control border px-2 text-xs focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50',
 															createGrant === 'conditional' && 'border-dashed'
 														]}
 														{@attach (node) => {
@@ -1134,6 +1136,28 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 															}
 														}}
 													/>
+													<div class="flex items-center justify-end gap-1">
+														<Button
+															type="button"
+															variant="ghost"
+															class="h-7 px-2 text-xs pointer-coarse:min-h-9"
+															disabled={quickAdd.kind === 'submitting'}
+															data-lane-quick-add-cancel={laneKey}
+															onclick={cancelQuickAdd}
+														>
+															{msg(fuselage, 'record.cancel')}
+														</Button>
+														<Button
+															type="submit"
+															variant="default"
+															class="h-7 px-2.5 text-xs pointer-coarse:min-h-9"
+															disabled={quickAdd.kind === 'submitting' ||
+																quickAdd.text.trim() === ''}
+															data-lane-quick-add-submit={laneKey}
+														>
+															{msg(fuselage, 'view.add')}
+														</Button>
+													</div>
 												</form>
 											{:else}
 												<button
@@ -1192,6 +1216,9 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 						{catalog}
 						config={toolbar}
 						selected={[...selected]}
+						waiting={[...loaded.values()].flatMap(({ rows }) =>
+							rows.filter((row) => recordId(row.id) && selected.has(row.id) && frozen(row))
+						).length}
 						on_settled={clearSelection}
 					/>
 				{/snippet}

@@ -18,7 +18,7 @@ import type { Json } from '@norbital-ai/store';
 const MiB = 1024 * 1024;
 /** The walls a host enforces for a release: a unit's guest CPU and heap, the request bodies it reads and each I/O call's wall. */
 export const HOST_LIMITS = {
-	/** One unit's guest CPU: Colony's meter budget, so the kit and dev refuse what a deployed host refuses. */
+	/** One unit's guest CPU: Colony's meter budget, so dev refuses what a deployed host refuses. */
 	guestCpuMs: 3_000,
 	guestMemoryMiB: 256,
 	/** One call's arguments. */
@@ -333,9 +333,10 @@ export type HttpResponse = {
 /**
  * Outbound HTTP under the public-network policy: HTTPS on 443 without credentials, DNS resolved once and
  * the checked address pinned, private and reserved networks refused, every redirect hop re-checked (a cross-origin hop
- * keeps only `accept`; a 301-303 of a write becomes a GET), transport headers (`host`, `connection`, `content-length`,
- * `transfer-encoding`, `upgrade`, `te`, `trailer`, `accept-encoding`, `proxy-*`) refused, gzip decoded. A refusal
- * rejects as a facility failure `invalid`; the wall is the caller's (`Port.call`).
+ * keeps only `accept`; a 301 or 302 of a POST and a 303 of any write become a GET, any other redirect repeats the
+ * request), transport headers (`host`, `connection`, `content-length`, `transfer-encoding`, `upgrade`, `te`, `trailer`,
+ * `accept-encoding`, `proxy-*`) refused, gzip decoded. A refusal rejects as a facility failure `invalid`; the wall is the
+ * caller's (`Port.call`).
  */
 export interface HttpPort {
 	fetch(

@@ -1,4 +1,5 @@
 // `read_file`: a file of the conversation, of a record or of a repository reference, by its id; and `read_output`.
+import { isJsonObject } from '@norbital-ai/store';
 import { Effect, Option, Predicate, Schema } from 'effect';
 import { Port, REFERENCE } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
@@ -14,7 +15,6 @@ import {
 	TEXT_SNIFF_BYTES,
 	unparsed
 } from '../ingest.ts';
-import { isObj } from '../json.ts';
 import { internal, memberId } from './consent.ts';
 import { readFileTool, readOutputTool } from './definitions.ts';
 import { canRead, fileId, type SourceFile, sourceFile } from './files.ts';
@@ -55,10 +55,10 @@ const versionsOf = Effect.fnUntraced(function* (x: ToolContext, name: string) {
 /** The files people attached to this conversation, as its messages list them. */
 const attachedTo = Effect.fnUntraced(function* (x: ToolContext) {
 	const [r] = yield* x.engine.db.read([attachedSql(x.conv.id)]);
-	return (r?.rows ?? []).flatMap(({ file }) => (isObj(file) ? [file] : []));
+	return (r?.rows ?? []).flatMap(({ file }) => (isJsonObject(file) ? [file] : []));
 });
 
-/** Why `id` reads as no file: what it is instead, a call or a path of the workspace's source. */
+/** Why `id` reads as no file: what it may be instead, a call, a path of the workspace's source or a record. */
 const unreadable = Effect.fnUntraced(function* (
 	x: ToolContext,
 	id: string,
@@ -70,7 +70,7 @@ const unreadable = Effect.fnUntraced(function* (
 	const instead = called
 		? ` It is a call: read_output { call: ${JSON.stringify(id)} } reads its result.`
 		: !/[\\/]|\.[A-Za-z0-9]{1,5}$/.test(id)
-			? ''
+			? ' A record is read by ctx.query.<model> in run_js, and a file it holds by that file’s own id.'
 			: ` read_file reads conversation and record files by id, not workspace source${readsSource ? ': workspace_read { path } reads that' : ''}.`;
 	const files = attached.slice(-20).map((file) => `${String(file['name'])} ${String(file['id'])}`);
 	return err(
@@ -156,7 +156,7 @@ const readFile = Effect.fn('AgentTool.readFile')(function* (
 		return err('This host cannot parse files.');
 
 	const { job, output } = yield* startIngest(x, files, { file, how, password: i.password, path });
-	const settled = yield* x.jobs.wait([job], x.inlineMs ?? JOBS.inlineMs);
+	const settled = yield* x.jobs.wait([job], JOBS.inlineMs);
 	if (settled === null)
 		return ok({
 			reading: file.name,
@@ -174,20 +174,22 @@ const readFile = Effect.fn('AgentTool.readFile')(function* (
 		{ lines } = report.value;
 	if (typeof result === 'string')
 		return ok([...lines.map((line) => line.trim()), result].join('\n'));
-	return isObj(result) ? ok({ ...result, about: lines }) : answer;
+	return isJsonObject(result) ? ok({ ...result, about: lines }) : answer;
 });
 
 export function bindReadFile(x: ToolContext, add: AddTool): void {
 	add(readFileTool, function* (i) {
-		if (i.name === undefined)
-			return i.id ? yield* readFile(x, i.id, i) : err('Give a file id or an exact name.');
-		if (!i.name.trim() || Object.keys(i).length !== 1)
-			return err('Give the exact file name alone.');
-		return yield* versionsOf(x, i.name);
+		if (i.id !== undefined) return yield* readFile(x, i.id, i);
+		return i.name?.trim()
+			? yield* versionsOf(x, i.name)
+			: err('Give id, or name alone to list the versions of a file.');
 	});
 	add(readOutputTool, function* ({ call, offset, limit, find }) {
 		const whole = yield* x.output(call);
-		if (whole === undefined) return err(`No call '${call}' has a result in this conversation.`);
+		if (whole === undefined)
+			return err(
+				`No call '${call}' has a result in this conversation: give the id that the cut result names where it was cut.`
+			);
 		// (a line past what a page shows of one is carried on to the next, so nothing is out of reach)
 		const text = outputText(whole).replace(LINE_WRAP, '$&\n');
 		if (find === undefined) return ok(filePage(call, text, offset, limit));

@@ -73,6 +73,40 @@ describe('std/host-op', () => {
 		})
 	);
 
+	it.effect(
+		'a store that prunes as `NonceStore` says refuses every replay, whatever clock signed',
+		() =>
+			Effect.gen(function* () {
+				const claimed = new Map<string, number>();
+				const pruned: NonceStore = {
+					claim: (nonce, at) =>
+						Effect.sync(() => {
+							for (const [held, since] of claimed)
+								if (since < at - 2 * OP_WINDOW_MS) claimed.delete(held);
+							if (claimed.has(nonce)) return false;
+							claimed.set(nonce, at);
+							return true;
+						})
+				};
+				const send = (headers: { readonly [h: string]: string }, after: number) =>
+					Effect.andThen(TestClock.setTime(NOW + after), outcome(headers, pruned));
+				// the signer's clock runs a whole window ahead, so the signature stays fresh for two
+				const ahead = sign_op(key, 'acme.example', 'host.ping', body, NOW + OP_WINDOW_MS);
+				assert.equal(yield* send(ahead, 0), 'host.ping');
+				assert.equal(yield* send(ahead, OP_WINDOW_MS), 'refused:replayed');
+				assert.equal(yield* send(ahead, OP_WINDOW_MS + 1), 'refused:replayed');
+				assert.equal(yield* send(ahead, 2 * OP_WINDOW_MS), 'refused:replayed');
+				assert.equal(yield* send(ahead, 2 * OP_WINDOW_MS + 1), 'refused:stale');
+				// and the store does not grow for ever
+				const later = NOW + 2 * OP_WINDOW_MS + 1;
+				assert.equal(
+					yield* send(sign_op(key, 'acme.example', 'host.ping', body, later), later - NOW),
+					'host.ping'
+				);
+				assert.equal(claimed.size, 1);
+			})
+	);
+
 	it.effect('refuses a bad MAC: another secret, scope, host, operation or body', () =>
 		Effect.gen(function* () {
 			yield* TestClock.setTime(NOW);

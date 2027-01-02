@@ -175,32 +175,55 @@ export function create_slider(options: SliderOptions = {}) {
 
 	function onpointerdown(event: PointerEvent): void {
 		if (disabled || event.button !== 0) return;
+		if (event.isPrimary === false && event.pointerType !== '') return;
 		event.preventDefault();
 		stopDrag?.();
+		const activePointerId = event.pointerId;
+		const el = trackEl;
 		const initial = valueFromPointer(event);
 		if (initial === null) return;
 		const thumb = nearestThumb(initial);
+		const startVal = values[thumb] ?? min;
 		activeThumb = thumb;
 		dragging = true;
+		try {
+			el?.setPointerCapture?.(activePointerId);
+		} catch {
+			// fuselage-check:allow empty-catch -- setPointerCapture throws on synthetic pointer events without an active pointer
+		}
 		commitThumb(thumb, initial, false);
 
 		const move = (m: PointerEvent) => {
+			if (m.pointerId !== activePointerId) return;
 			const v = valueFromPointer(m);
 			if (v !== null) commitThumb(thumb, v, false);
 		};
-		const teardown = (settle: boolean) => {
+		const teardown = (settle: boolean, rollback: boolean) => {
 			stopDrag = null;
 			window.removeEventListener('pointermove', move);
 			window.removeEventListener('pointerup', up);
-			window.removeEventListener('pointercancel', up);
+			window.removeEventListener('pointercancel', cancel);
+			try {
+				if (el?.hasPointerCapture?.(activePointerId)) el.releasePointerCapture(activePointerId);
+			} catch {
+				// fuselage-check:allow empty-catch -- releasePointerCapture throws on synthetic DOMs or already-released pointer ids
+			}
 			dragging = false;
-			if (settle) commitThumb(thumb, values[thumb] ?? min, true);
+			if (rollback) commitThumb(thumb, startVal, false);
+			else if (settle) commitThumb(thumb, values[thumb] ?? min, true);
 		};
-		const up = () => teardown(true);
-		stopDrag = () => teardown(false);
+		const up = (e: PointerEvent) => {
+			if (e.pointerId !== activePointerId) return;
+			teardown(true, false);
+		};
+		const cancel = (e: PointerEvent) => {
+			if (e.pointerId !== activePointerId) return;
+			teardown(false, true);
+		};
+		stopDrag = () => teardown(false, false);
 		window.addEventListener('pointermove', move);
 		window.addEventListener('pointerup', up);
-		window.addEventListener('pointercancel', up);
+		window.addEventListener('pointercancel', cancel);
 	}
 
 	function handleKeydown(index: number, event: KeyboardEvent): void {
@@ -251,10 +274,13 @@ export function create_slider(options: SliderOptions = {}) {
 
 	const track: Attachment<HTMLElement> = (el) => {
 		trackEl = el;
+		const prevTouchAction = el.style.touchAction;
+		el.style.touchAction = orientation === 'horizontal' ? 'pan-y' : 'pan-x';
 		el.addEventListener('pointerdown', onpointerdown);
 		return () => {
 			stopDrag?.();
 			el.removeEventListener('pointerdown', onpointerdown);
+			el.style.touchAction = prevTouchAction;
 			if (trackEl === el) trackEl = null;
 		};
 	};

@@ -18,24 +18,23 @@ export const delegation = (
 	const own = <A, E>(task: string, work: Effect.Effect<A, E>) =>
 		Effect.gen(function* () {
 			if (yield* store.ownChild(id, task)) return yield* work;
-			return { error: `Task ${task} is not a child of the current session` };
+			return { error: `No subagent '${task}' of yours: task { action: 'read' } lists them.` };
 		});
-	const tell = (task: string, prompt: string) =>
+	const post = (task: string, prompt: string) =>
 		queue.post({ conversation: task, as: sender, text: prompt, author: 'delegating agent' });
 
 	return {
-		// `task` names one of this conversation's to send it `prompt`, which a running turn takes at its next step
-		task: Effect.fn('Agents.task')(function* ({ description, prompt, agent: kind, task }) {
-			if (task !== undefined)
-				return yield* own(
-					task,
-					Effect.gen(function* () {
-						const { status } = yield* store.conversation(task);
-						yield* tell(task, prompt);
-						yield* FiberSet.run(detached, kick(task));
-						return { id: task, running: status === 'running' };
-					})
-				);
+		tell: (task, prompt) =>
+			own(
+				task,
+				Effect.gen(function* () {
+					const { status } = yield* store.conversation(task);
+					yield* post(task, prompt);
+					yield* FiberSet.run(detached, kick(task));
+					return { running: status === 'running' };
+				})
+			),
+		start: Effect.fn('Agents.task')(function* ({ description, prompt, agent: kind }) {
 			// each child is a full agent loop in this host: cap the fan-out, not only the token spend
 			if ((yield* store.runningChildren(id)) >= AGENT_LIMITS.subagents)
 				return {
@@ -49,12 +48,12 @@ export const delegation = (
 				model: conv.model,
 				title: description.slice(0, 80)
 			}); // no instance: nothing it says is sent
-			yield* tell(child, prompt);
+			yield* post(child, prompt);
 			yield* FiberSet.run(
 				detached,
 				drain(child).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
 			);
-			return { id: child, running: false };
+			return { id: child };
 		}),
 		// what it did so far: its status, last messages, tool calls, the records it wrote (with the fields) and its source diffs
 		read: (task) =>

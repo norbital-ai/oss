@@ -2,12 +2,10 @@ import { Effect, Schema, SchemaTransformation } from 'effect';
 import { HttpServerRequest } from 'effect/http';
 import { describe, expect, it } from '@effect/vitest';
 import { FuselageRoutes, requestBody } from '../src/protocol/http.ts';
-import { ORDER } from '../src/protocol/host.ts';
 
 describe('host route contract', () => {
-	it.effect('keeps hooks, shell, integrations, files and Fuselage in the admission order', () =>
+	it.effect('keeps its routes in the admission order', () =>
 		Effect.sync(() => {
-			expect(ORDER).toEqual(['hooks', 'shell', 'integrations', 'files', 'fuselage']);
 			expect(Object.keys(FuselageRoutes)).toEqual([
 				'POST /__fuselage/sync',
 				'POST /__fuselage/q',

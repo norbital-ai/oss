@@ -16,6 +16,8 @@ const FILE_MIME: Readonly<Record<string, string>> = {
 	voice: 'audio/*',
 	video: 'video/*'
 };
+/** Codes that refuse a call for now: a token gone stale, which the next call replaces, and too many calls. */
+const FOR_NOW = new Set([40014, 42001, 45009, 45033]);
 const Answer = Schema.Struct({
 	errcode: Schema.Number,
 	errmsg: Schema.optionalKey(Schema.String)
@@ -60,7 +62,10 @@ export const wecom: ChatPlatform<'webhook'> = {
 			const answer = await Schema.decodeUnknownPromise(Answer)(raw);
 			if (answer.errcode === 0) return Schema.decodeUnknownPromise(schema)(raw);
 			Effect.runSync(tokens.invalidate);
-			throw new PlatformError(`WeCom ${answer.errcode}: ${answer.errmsg ?? 'refused'}`, 502);
+			throw new PlatformError(
+				`WeCom ${answer.errcode}: ${answer.errmsg ?? 'refused'}`,
+				FOR_NOW.has(answer.errcode) ? 429 : 502
+			);
 		};
 		const tokens = await Effect.runPromise(
 			tokenCache(

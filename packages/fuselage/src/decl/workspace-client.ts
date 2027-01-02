@@ -3,7 +3,13 @@
 import type { AuditQuery, AuditRecord, AuditSummary, LogMaker } from '@norbital-ai/host-api';
 import type { RunView } from '../engine/runs/rows.ts';
 import type { PageCall, Query } from '../page/page-fuselage.ts';
-import type { AccessSettings, Retention, RunCause, RunState } from '../protocol/shell-schemas.ts';
+import type {
+	AccessSettings,
+	Retention,
+	RunCause,
+	RunState,
+	WorkspaceAlerts
+} from '../protocol/shell-schemas.ts';
 import type { WorkspaceThemeDataType, WorkspaceThemeUpdate } from './theme.ts';
 import type { Given } from './fields.ts';
 import type { AutomationName } from './names.ts';
@@ -118,6 +124,8 @@ export type SettingsNow = {
 	readonly access: AccessSettings;
 	/** Runtime workspace visual theme (`null` = Fuselage default Warm Paper). */
 	readonly theme: WorkspaceThemeDataType | null;
+	/** Which alerts administrators get; a null `ai_spend_threshold_pct` is no alert of the month's AI spend. */
+	readonly alerts: WorkspaceAlerts;
 	/** Self sign-up: the means the workspace declares and whether it is open; `null` when it declares none. */
 	readonly signup: { readonly via: readonly ('email' | 'phone')[]; readonly open: boolean } | null;
 	/** Job automations currently turned off by an administrator. */
@@ -138,6 +146,8 @@ export type Invitee = {
 	readonly phone?: string;
 	readonly team?: Given<Id<'sys_team'>> | null;
 	readonly external?: boolean;
+	/** The record of the workspace that is this person, by its model and id: what their `actor.party` names once they accept. */
+	readonly party?: { readonly model: string; readonly id: string };
 };
 /**
  * One channel a staff member's notices may go out on beyond their inbox: `'email'`, `'sms'`, or a workspace
@@ -173,6 +183,7 @@ export interface Settings {
 	set_access(change: Partial<AccessSettings>): Call<AccessSettings>;
 	/** Updates or resets (`{ reset: true }`) the workspace's runtime visual theme. */
 	set_theme(change: WorkspaceThemeUpdate): Call<WorkspaceThemeDataType | null>;
+	set_alerts(change: Partial<WorkspaceAlerts>): Call<WorkspaceAlerts>;
 	setSignup(change: { readonly open: boolean }): Call<{ readonly open: boolean }>;
 	/** Turns a declared `mode: 'job'` automation on or off; turning it off stops waiting queued runs and deletes armed timers. */
 	set_automation_enabled(input: {

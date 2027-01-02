@@ -9,23 +9,29 @@
 //   csv tsv → typed sheets · json → itself, parsed
 //   zip tar tgz                  from the disk (readers/archive.ts): the files listed, or one by `entry` streamed out and read as its own type
 //   video, CAD, anything else → 415 (no parser); inside an archive, UTF-8 text is read as text
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Effect, Schema } from 'effect';
 import officeCrypto from 'officecrypto-tool';
-import { escape, Images, write, type Block, type Image } from './blocks.ts';
+import { escape, Images, picture, write, type Block, type Image } from './blocks.ts';
+import { assertRegularFile, readRegularFile } from './confined.ts';
 import { fromDisk, route, type Kind } from './route.ts';
 import { find } from './readers/archive.ts';
 import { html } from './readers/html.ts';
 import { converted, office } from './readers/office.ts';
 import { readPdf } from './readers/pdf.ts';
-import { named, scratch, tool } from './readers/tools.ts';
+import { named, scratch, tool, type NamedFile } from './readers/tools.ts';
 import { workbook } from './readers/workbook.ts';
 import { parseCsv, sheet, typed, type Sheets } from './sheets.ts';
 import type { TranscribeOptions, Transcriber, Usage } from './transcribe.ts';
-import { chargeByteBudget, computeIngestPageCount, ENTRY_TEXT_BYTES } from './budget.kernel.ts';
-
-export { ENTRY_TEXT_BYTES };
+import {
+	chargeByteBudget,
+	computeIngestPageCount,
+	drawnDpi,
+	ENTRY_TEXT_BYTES,
+	LOCKED_BYTES
+} from './budget.kernel.ts';
 
 /** What a file parses to: a document's sanitised HTML, or a dataset's JSON; either with its pictures. */
 export type Parsed =
@@ -83,31 +89,67 @@ const encrypted = (bytes: Buffer) => {
 		return false;
 	}
 };
+const OLE2_MAGIC = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+/**
+ * The size of an OLE2 file, the container a locked Office file is in, or undefined for any other: its first 8 bytes say,
+ * without following symlinks, so no OOXML zip is read into RAM to find it unlocked.
+ */
+const ole2Size = async (path: string): Promise<number | undefined> => {
+	const fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+	try {
+		const info = await fd.stat();
+		if (!info.isFile()) throw new Error(`Refusing non-regular file: ${path}`);
+		const head = Buffer.alloc(OLE2_MAGIC.length);
+		const { bytesRead } = await fd.read(head, 0, head.length, 0);
+		return bytesRead === OLE2_MAGIC.length && head.equals(OLE2_MAGIC) ? info.size : undefined;
+	} finally {
+		await fd.close();
+	}
+};
 /**
  * The file as the readers take it: a locked PDF or Office file opened with `password` into a copy of its own, anything
  * else as it is. An error never quotes the command line, which holds the password.
  */
-const unlocked = (path: string, ext: string, name: string, password: string | undefined) =>
+const unlocked = (file: NamedFile, ext: string, name: string, password: string | undefined) =>
 	Effect.gen(function* () {
 		if (ext === 'pdf') {
-			if (password === undefined) return path;
-			const open = join(yield* scratch, 'input.pdf');
+			if (password === undefined) return file;
+			const dir = yield* scratch,
+				open = join(dir, 'input.pdf');
 			// ponytail: mutool takes the password only on its command line, which only this container's user can see
-			yield* tool('mutool', ['clean', '-D', '-p', password, path, open]).pipe(
+			yield* tool('mutool', ['clean', '-D', '-p', password, file.path, open], {
+				reads: [file.readPath],
+				work: dir
+			}).pipe(
 				Effect.mapError((error) =>
 					/password/i.test(error.message)
 						? refused(name)
 						: new IngestFailed({ message: `${name} could not be opened` })
 				)
 			);
-			return open;
+			yield* Effect.try({
+				try: () => assertRegularFile(open),
+				catch: () => new IngestFailed({ message: `${name} could not be opened` })
+			});
+			return { path: open, readPath: open };
 		}
-		if (!OFFICE.test(ext)) return path;
-		const bytes = yield* Effect.tryPromise({
-			try: () => readFile(path),
+		if (!OFFICE.test(ext)) return file;
+		const size = yield* Effect.tryPromise({
+			try: () => ole2Size(file.readPath),
 			catch: () => new IngestFailed({ message: `${name} could not be read` })
 		});
-		if (!encrypted(bytes)) return path;
+		if (size === undefined) return file;
+		if (size > LOCKED_BYTES)
+			return password === undefined
+				? file
+				: yield* new IngestFailed({
+						message: `${name} is over ${LOCKED_BYTES / 1024 / 1024} MiB, the most a password opens`
+					});
+		const bytes = yield* Effect.tryPromise({
+			try: () => readRegularFile(file.readPath),
+			catch: () => new IngestFailed({ message: `${name} could not be read` })
+		});
+		if (!encrypted(bytes)) return file;
 		if (password === undefined) return yield* locked(name);
 		const open = yield* Effect.tryPromise({
 			try: () => officeCrypto.decrypt(bytes, { password }),
@@ -118,32 +160,32 @@ const unlocked = (path: string, ext: string, name: string, password: string | un
 			try: () => writeFile(copy, open),
 			catch: () => new IngestFailed({ message: `${name} could not be opened` })
 		});
-		return copy;
+		return { path: copy, readPath: copy };
 	});
 
 const PAGE_DPI = 200;
-const pageImage = (path: string, n: number, images: Images) =>
-	tool('pdftoppm', [
-		'-f',
-		`${n}`,
-		'-l',
-		`${n}`,
-		'-r',
-		`${PAGE_DPI}`,
-		'-gray',
-		'-jpeg',
-		'-singlefile',
-		path
-	]).pipe(
-		Effect.map((stdout): Block[] => [
+/** One page as a picture: at 200 dpi, a page too large for that at the most `PICTURE_PIXELS` holds. */
+const pageImage = (path: string, n: number, images: Images, readPath = path) =>
+	Effect.gen(function* () {
+		const range = ['-f', `${n}`, '-l', `${n}`],
+			info = (yield* tool('pdfinfo', ['-box', ...range, path], { reads: [readPath] })).toString(),
+			[, x0, y0, x1, y1] =
+				/MediaBox:\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)/.exec(info)?.map(Number) ?? [],
+			dpi = drawnDpi(Number(x1) - Number(x0), Number(y1) - Number(y0), PAGE_DPI),
+			drawn = yield* tool(
+				'pdftoppm',
+				[...range, '-r', `${dpi}`, '-gray', '-jpeg', '-singlefile', path],
+				{ reads: [readPath] }
+			);
+		return [
 			{
 				t: 'section',
 				kind: 'page',
 				n,
-				blocks: [{ t: 'img', src: images.add(stdout, 'image/jpeg'), alt: '' }]
+				blocks: [picture(images.add(drawn, 'image/jpeg'), '')]
 			}
-		])
-	);
+		] satisfies Block[];
+	});
 
 const isText = (bytes: Uint8Array) => {
 	if (bytes.includes(0)) return false;
@@ -163,7 +205,7 @@ const entryBytes = (path: string, name: string) =>
 				throw new Error(
 					`${name}: ${count(size)} bytes, over ${ENTRY_TEXT_BYTES / 1024 / 1024} MiB to read`
 				);
-			return new Uint8Array(await readFile(path));
+			return new Uint8Array(await readRegularFile(path, { maxBytes: ENTRY_TEXT_BYTES }));
 		},
 		catch: (cause) =>
 			new IngestFailed({ message: cause instanceof Error ? cause.message : String(cause) })
@@ -201,10 +243,13 @@ export function ingester(o: IngestOptions = {}): Ingester {
 		const text = () => Buffer.from(request.bytes).toString('utf8');
 		const sync = <A>(f: () => A) => Effect.try({ try: f, catch: failed });
 		// the engines tell a format by its extension, and a spooled file has none
-		const file = Effect.flatMap(named(request, `input.${r.ext}`), (path) =>
-			unlocked(path, r.ext, request.name, request.options?.password)
+		const file = Effect.flatMap(named(request, `input.${r.ext}`), (namedFile) =>
+			unlocked(namedFile, r.ext, request.name, request.options?.password)
 		);
-		const standard = (to: string) => Effect.flatMap(file, (path) => converted(path, to));
+		const standard = (to: string) =>
+			Effect.flatMap(file, (namedFile) => converted(namedFile.path, to, namedFile.readPath));
+		const regular = (path: string) =>
+			Effect.try({ try: () => assertRegularFile(path), catch: failed });
 		let blocks: Block[] = [];
 		let json: unknown;
 		switch (r.reader) {
@@ -213,18 +258,22 @@ export function ingester(o: IngestOptions = {}): Ingester {
 				break;
 			case 'office':
 				blocks = yield* Effect.scoped(
-					Effect.flatMap(file, (path) => office(path, r.kind === 'slides', images))
+					Effect.flatMap(file, (namedFile) =>
+						office(namedFile.path, r.kind === 'slides', images, namedFile.readPath)
+					)
 				).pipe(Effect.mapError(failed));
 				break;
 			case 'libreoffice':
 				if (r.ext === 'ods')
 					json = yield* Effect.scoped(
-						Effect.flatMap(standard('xlsx'), (path) => workbook(path, images))
+						Effect.flatMap(standard('xlsx'), (path) =>
+							Effect.andThen(regular(path), workbook(path, images))
+						)
 					).pipe(Effect.mapError(failed));
 				else
 					blocks = yield* Effect.scoped(
 						Effect.flatMap(standard(r.kind === 'slides' ? 'pptx' : 'docx'), (path) =>
-							office(path, r.kind === 'slides', images)
+							Effect.andThen(regular(path), office(path, r.kind === 'slides', images))
 						)
 					).pipe(Effect.mapError(failed));
 				break;
@@ -232,14 +281,17 @@ export function ingester(o: IngestOptions = {}): Ingester {
 				blocks = [{ t: 'pre', text: text() }];
 				break;
 			case 'image':
-				blocks = [{ t: 'img', src: images.add(request.bytes, r.mime), alt: request.name }];
+				blocks = [picture(images.add(request.bytes, r.mime), request.name)];
 				break;
 			case 'audio': {
 				if (!o.transcribe)
 					return yield* new IngestFailed({ message: 'this converter has no transcription model' });
-				const heard = yield* o
-					.transcribe(request.bytes, request.options ?? {})
-					.pipe(Effect.mapError(failed));
+				const { transcribe } = o,
+					heard = yield* Effect.scoped(
+						Effect.flatMap(named(request, 'recording'), ({ readPath }) =>
+							transcribe(readPath, request.options ?? {})
+						)
+					).pipe(Effect.mapError(failed));
 				usage = heard.usage;
 				blocks = heard.transcript.segments.map((s) => ({
 					t: 'turn',
@@ -253,10 +305,10 @@ export function ingester(o: IngestOptions = {}): Ingester {
 			case 'pdf': {
 				const { page, pictures } = request.options ?? {};
 				blocks = yield* Effect.scoped(
-					Effect.flatMap(file, (path) =>
+					Effect.flatMap(file, (namedFile) =>
 						page === undefined
-							? readPdf(path, images, pictures !== false)
-							: pageImage(path, page, images)
+							? readPdf(namedFile.path, images, pictures !== false, namedFile.readPath)
+							: pageImage(namedFile.path, page, images, namedFile.readPath)
 					)
 				).pipe(
 					// Poppler names a missing user password; the command line it quotes holds no password
@@ -267,9 +319,9 @@ export function ingester(o: IngestOptions = {}): Ingester {
 				break;
 			}
 			case 'workbook':
-				json = yield* Effect.scoped(Effect.flatMap(file, (path) => workbook(path, images))).pipe(
-					Effect.mapError(failed)
-				);
+				json = yield* Effect.scoped(
+					Effect.flatMap(file, (namedFile) => workbook(namedFile.path, images, namedFile.readPath))
+				).pipe(Effect.mapError(failed));
 				break;
 			case 'csv':
 				json = yield* sync(() => csv(text(), request.name));
@@ -287,7 +339,9 @@ export function ingester(o: IngestOptions = {}): Ingester {
 						let n = 0;
 						const got = yield* Effect.tryPromise({
 							try: () =>
-								find(archive, r.ext, entry ?? '', async (name) => join(dir, `${++n}-${name}`)),
+								find(archive.readPath, r.ext, entry ?? '', async (name) =>
+									join(dir, `${++n}-${name}`)
+								),
 							catch: failed
 						});
 						if ('folder' in got) return got;
@@ -313,7 +367,12 @@ export function ingester(o: IngestOptions = {}): Ingester {
 				break;
 			}
 		}
-		const used = process.cpuUsage(cpu);
+		const used = process.cpuUsage(cpu),
+			{ path } = request,
+			size =
+				path === undefined
+					? request.bytes.byteLength
+					: (yield* Effect.tryPromise({ try: () => stat(path), catch: failed })).size;
 		const sections = blocks.filter((b) => b.t === 'section').length;
 		const sheets =
 			Schema.is(Schema.Struct({ sheets: Schema.Array(Schema.Unknown) }))(json) &&
@@ -330,7 +389,7 @@ export function ingester(o: IngestOptions = {}): Ingester {
 				...(usage ? { usage } : {}),
 				stats: {
 					pages: computeIngestPageCount(sections, sheets),
-					bytes: request.bytes.byteLength,
+					bytes: size,
 					cpuMs: Math.round((used.user + used.system) / 1000),
 					wallMs: Math.round(performance.now() - t0)
 				}

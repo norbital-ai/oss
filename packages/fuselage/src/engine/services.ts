@@ -13,19 +13,14 @@ import type {
 	AiModel,
 	CronEntry,
 	CronFired,
-	DecisionRequest,
-	DecisionResult,
 	DeliveryReport,
 	DriverEvent,
 	FacilityFailure,
-	Fenced,
 	GuestProgram,
 	ImportStart,
 	OutboundReference,
 	PortFailure,
 	ReconcilePage,
-	SendReceipt,
-	SendRefused,
 	TaskStart,
 	Unavailable
 } from '@norbital-ai/host-api';
@@ -48,15 +43,15 @@ import type {
 	GuestOutcome,
 	GuestPart
 } from './contracts.ts';
-import type { EngineError, IdentityRefusal } from './errors.ts';
+import type { EngineError } from './errors.ts';
 import type { FuselageError } from '../protocol/errors.ts';
 import type { EngineManifest } from './manifest.ts';
 import type { Transport } from './ports.ts';
 import type { Holder } from './access/authority.ts';
 import type { Charged } from './access/rate.ts';
 import type { ModelFile } from './agent/ai.ts';
-import type { As, ConversationRow, MessageRow } from './agent/schema.ts';
-import type { AgentHostConfig } from './agent/config.ts';
+import type { As, MessageRow } from './agent/schema.ts';
+import type { AgentHostConfig, DrainOptions } from './agent/config.ts';
 import type { GuideAnswer, GuideRequest } from './agent/guide.ts';
 import type { ApprovalView, DecideInput, Decision } from './approvals/approvals.ts';
 import type { RunView } from './runs/rows.ts';
@@ -392,15 +387,6 @@ export class Approvals extends Context.Service<Approvals, ApprovalsShape>()('fus
 // ── decisions ──
 /** Who initiated a `sys_1` decision call: conversation `triage`, workspace `author` code (`ctx.ai.sys_1.decide`) or the `assistant`'s look-up. */
 export type DecisionUse = 'triage' | 'author' | 'assistant';
-export type DecisionsShape = {
-	/** One `sys_1` call: one `decision.made` event. */
-	readonly decide: (
-		use: DecisionUse,
-		request: DecisionRequest
-	) => Effect.Effect<DecisionResult, FacilityFailure | Unavailable>;
-};
-export class Decisions extends Context.Service<Decisions, DecisionsShape>()('fuselage/Decisions') {}
-
 // ── identity ──
 /** A resolved session. */
 export type Authenticated = {
@@ -412,8 +398,6 @@ export type Authenticated = {
 	readonly expiresAt: number;
 };
 export type IdentityShape = {
-	/** A session token (cached, `Cache.make`); no live session fails `IdentityRefusal`. */
-	readonly authenticate: (token: string) => Effect.Effect<Authenticated, IdentityRefusal>;
 	/** Compiled once per `key` = (actor, affiliation revision, source release). */
 	readonly authority: (
 		holder: Holder,
@@ -464,8 +448,13 @@ export type LiveShape = {
 	readonly v: Effect.Effect<number>;
 	/** The lane sequence of the last commit that wrote `model` (an instance's own status aside); 0 while this generation has seen none. */
 	readonly written: (model: string) => number;
-	/** One connection's frames; its first is `hello` (the connection id). Ending the stream (its scope) disconnects. */
+	/**
+	 * One connection's frames; its first is `hello` (the connection id). Ending the stream (its scope) disconnects. With no
+	 * `room` left it ends at once, with no frame: no connection that is being served is ended for it.
+	 */
 	readonly connect: (authority: Authority) => Stream.Stream<Frame>;
+	/** Whether one more connection would be served now. */
+	readonly room: Effect.Effect<boolean>;
 	/** Registers a view and sends its first answer; a refusal fails and leaves the stream as it was. */
 	readonly register: (
 		conn: string,
@@ -558,11 +547,6 @@ export type RunsShape = {
 		authority: Authority,
 		id: string
 	) => Effect.Effect<Option.Option<RunView>, EngineError>;
-	/**
-	 * When a claim next has work: the earliest queued run or armed timer whose automation has room, or the
-	 * earliest running lease to run out (a crashed run's reclaim). `null`: nothing will be due.
-	 */
-	readonly next: Effect.Effect<string | null, EngineError>;
 	/** Every cron the manifest declares (automations' and remote syncs' periodic reads); the host's clock computes their slots. */
 	readonly crons: Effect.Effect<readonly CronEntry[]>;
 	/** Runs cron `id` for `slot` (an ISO minute), keyed by `(id, slot)`; the run writes its `sys_run` row only with its first effect. */
@@ -570,17 +554,15 @@ export type RunsShape = {
 };
 export class Runs extends Context.Service<Runs, RunsShape>()('fuselage/Runs') {}
 
-/** This activation's deadline scope: one next-due instant held by the host. */
-export type DeadlinesShape = {
-	readonly announce: (notLaterThan: string) => Effect.Effect<void>;
-	readonly settle: (nextDue: string | null) => Effect.Effect<void>;
-};
-export class Deadlines extends Context.Service<Deadlines, DeadlinesShape>()('fuselage/Deadlines') {}
-
-/** The bottom service every area wakes the queue through: the host's deadline and the open tick's nudge. */
+/** The bottom service every area wakes the queue through: this activation's one next-due instant, held by the host. */
 export type WakeShape = {
-	readonly at: (at: string) => Effect.Effect<void>;
-	readonly settle: (at: string | null) => Effect.Effect<void>;
+	/** Something is due no later than this instant. */
+	readonly at: (notLaterThan: string) => Effect.Effect<void>;
+	/**
+	 * What is due next, as the ledger says it now; `null`: nothing. It replaces all the host heard before: outside the
+	 * queue's own wake and a boot, `settleWake` says it.
+	 */
+	readonly settle: (nextDue: string | null) => Effect.Effect<void>;
 };
 export class Wake extends Context.Service<Wake, WakeShape>()('fuselage/Wake') {}
 /**
@@ -617,7 +599,6 @@ export type ConversationsShape = {
 		message: Json,
 		options: { readonly kind?: 'dm' | 'group' | undefined; readonly id?: string | undefined }
 	) => Effect.Effect<string, EngineError>;
-	readonly handlers: { readonly [name: string]: RunHandler };
 };
 export class Conversations extends Context.Service<Conversations, ConversationsShape>()(
 	'fuselage/Conversations'
@@ -658,31 +639,21 @@ export type EnvoysShape = {
 	readonly drain: (
 		conversation: string
 	) => Effect.Effect<{ readonly ran: boolean; readonly sent: number }, EngineError>;
-	/** Starts a background drain for `conversation`, tracked in `settled`. */
+	/** Starts a background drain for `conversation`. */
 	readonly kick: (conversation: string) => Effect.Effect<void>;
-	/** Every envoy turn started via `kick` has finished and shipped its replies (`FiberSet.awaitEmpty`). */
-	readonly settled: Effect.Effect<void>;
 };
 export class Envoys extends Context.Service<Envoys, EnvoysShape>()('fuselage/Envoys') {}
 
-export type ChannelTriageShape = {
-	/** Releases a held channel burst immediately without waiting for its timer. */
-	readonly release: (conversation: string) => Effect.Effect<void, EngineError>;
-	/** Every in-flight channel triage decision has finished. */
-	readonly decided: Effect.Effect<void>;
-	/** Every channel triage decision and the envoy turns it dispatched have finished. */
-	readonly settled: Effect.Effect<void>;
-	readonly handlers: { readonly [name: string]: RunHandler };
-	readonly retries: { readonly [name: string]: RetrySpec };
-};
-export class ChannelTriage extends Context.Service<ChannelTriage, ChannelTriageShape>()(
-	'fuselage/ChannelTriage'
-) {}
-
 /** Who runs a conversation's turn: the in-app agent, or the envoy on its instance. */
 export type TurnVia = 'Agent' | 'Envoy';
-/** The bottom service that breaks triage ↔ envoys ↔ agents. */
+/** The bottom service that breaks triage ↔ envoys ↔ agents: each registers its own here, and reaches the others through it. */
 export type TurnsShape = {
+	readonly register: (
+		via: TurnVia,
+		drain: (conversation: string) => Effect.Effect<{ readonly ran: boolean }, EngineError>
+	) => Effect.Effect<void>;
+	readonly on_release: (release: TurnsShape['release']) => Effect.Effect<void>;
+	readonly on_task: (start: TurnsShape['task']) => Effect.Effect<void>;
 	readonly drain: (
 		conversation: string,
 		via: TurnVia
@@ -706,8 +677,6 @@ export type TurnResult = { readonly ran: boolean; readonly reply: MessageRow | n
 export type AgentsShape = {
 	/** A planned close: every turn holds at its next step; answers once none is inside one. */
 	readonly park: Effect.Effect<void>;
-	/** Answers once every running agent turn fiber in this engine has finished. */
-	readonly settled: Effect.Effect<void>;
 	readonly start: (o: {
 		/** Its id when the caller derives one (a task's, from its run); a fresh one otherwise. */
 		readonly id?: string | undefined;
@@ -730,9 +699,15 @@ export type AgentsShape = {
 		readonly mode?: 'agent' | 'plan' | 'compact' | undefined;
 		readonly supersedes?: string | undefined;
 		readonly tz?: string | undefined;
+		/** The language the page it was written on shows. */
+		readonly locale?: string | undefined;
 		/** The limits this message was counted against, saved with it. */
 		readonly charged?: Charged | undefined;
 	}) => Effect.Effect<MessageRow, EngineError>;
+	/** Holds a message until `at`, or with `at` null until the running work finishes. */
+	readonly schedule: (
+		o: Parameters<AgentsShape['post']>[0] & { readonly at: string | null }
+	) => Effect.Effect<MessageRow, EngineError>;
 	/** Runs the conversation once its running turn (if any) ends, so input that landed as it finished is not left queued. */
 	readonly kick: (id: string) => Effect.Effect<void>;
 	/** Each conversation whose turn no run will finish says so: `Runs.boot` released them. */
@@ -750,8 +725,10 @@ export type AgentsShape = {
 	 * as the system under `policies`. Once per `run`; answers the conversation. Refused at the system spending limit.
 	 */
 	readonly task: (task: SystemTask) => Effect.Effect<string, EngineError>;
-	readonly drain: (conversation: string) => Effect.Effect<TurnResult, EngineError>;
-	readonly conversation: (id: string) => Effect.Effect<ConversationRow, EngineError>;
+	readonly drain: (
+		conversation: string,
+		options?: DrainOptions
+	) => Effect.Effect<TurnResult, EngineError>;
 	readonly transcript: (
 		id: string,
 		page?: { readonly before: number; readonly limit: number } | undefined
@@ -830,7 +807,6 @@ export type AgentsShape = {
 		},
 		EngineError
 	>;
-	readonly handlers: { readonly [name: string]: RunHandler };
 };
 export class Agents extends Context.Service<Agents, AgentsShape>()('fuselage/Agents') {}
 
@@ -842,30 +818,6 @@ export type OutboundFile = {
 	readonly bytes: Uint8Array;
 	readonly url?: ((expiresInS: number) => Effect.Effect<string, PortFailure>) | undefined;
 };
-export type LinksShape = {
-	/** Opens (or joins) the instance's held link (`RcMap`, `acquireRelease(open, close)`). */
-	readonly open: (instance: string) => Effect.Effect<void, EngineError>;
-	readonly close: (instance: string) => Effect.Effect<void>;
-	/** A committed change of what the instance's link opened with (configuration, pause, delete): close, then reopen as the row is now. */
-	readonly changed: (instance: string) => Effect.Effect<void>;
-	readonly typing: (
-		instance: string,
-		to: string,
-		on: boolean
-	) => Effect.Effect<void, FacilityFailure | Unavailable>;
-	/** A provider's refusal of the message is `SendRefused` (permanent or retried). */
-	readonly send: (
-		instance: string,
-		message: Json,
-		attachments: readonly OutboundFile[]
-	) => Effect.Effect<SendReceipt, FacilityFailure | Unavailable | SendRefused | Fenced>;
-	readonly request: (
-		instance: string,
-		operation: Json
-	) => Effect.Effect<Json, FacilityFailure | Unavailable | Fenced>;
-};
-export class Links extends Context.Service<Links, LinksShape>()('fuselage/Links') {}
-
 // ── outbound conversation messages ──
 export type OutboundShape = {
 	/** One delivery pass over the queued outbound rows. */
@@ -884,7 +836,6 @@ export type OutboundShape = {
 	) => Effect.Effect<void, EngineError>;
 	/** Records the environment's epoch. */
 	readonly activate: Effect.Effect<void, EngineError>;
-	readonly handlers: { readonly [name: string]: RunHandler };
 };
 export class Outbound extends Context.Service<Outbound, OutboundShape>()('fuselage/Outbound') {}
 
@@ -990,12 +941,6 @@ export type InvocationEvents = {
 		attributes: { readonly [key: string]: Json }
 	) => Effect.Effect<void>;
 };
-export type TelemetryShape = {
-	/** One invocation's events, each written to the host's runtime log as it happens. */
-	readonly open: (invocation: string, caller: EventCaller) => InvocationEvents;
-};
-export class Telemetry extends Context.Service<Telemetry, TelemetryShape>()('fuselage/Telemetry') {}
-
 // ── facilities (`engine/facilities.ts`, shared by every host) ──
 export type FacilitiesShape = {
 	/**

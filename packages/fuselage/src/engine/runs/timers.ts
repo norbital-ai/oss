@@ -1,7 +1,7 @@
 // Time triggers and dynamic-zone crons over the private `fus_timer` table:
 // - `armTimers`: runs inside each write statement; enforces local `where` at arm time so inactive/closed/deleted
 //   rows hold zero timers (zero spurious wakes), resolves up to 2-hop zone paths with workspace fallback,
-//   handles `every`, `grain`, Postgres `daterange`/`tstzrange` bounds, and tracks disarms for `deadlines.settle`.
+//   handles `every`, `grain`, Postgres `daterange`/`tstzrange` bounds, and tracks disarms for `Wake.settle`.
 // - `dispatchTimers`: one atomic statement at wake time; takes a bounded page of due timers, re-verifies `where`, queues
 //   `sys_run` rows (splitting at `LIMITS.triggerRecords`), and re-arms `every` and dynamic-zone crons.
 // - `reconcileTimers`: idempotent pass on migration/seed; drops removed trigger hashes and arms future instants
@@ -22,10 +22,9 @@ import { cronFields, parse_cron } from './cron.ts';
 import { isDisabledSql } from './disabled.ts';
 import { duration, iso } from './time.ts';
 import {
-	cronAdvanceStepMs,
-	cronDayMatches,
 	isCronSlotReusable,
-	parseCronPart,
+	nextCronMs,
+	parseCronParts,
 	parseGrainSeconds,
 	parseOffset,
 	parsePeriod,
@@ -44,7 +43,6 @@ import {
 } from './timers.sql.ts';
 
 export { parseGrainSeconds, parseOffset, parsePeriod };
-export type { AtKind, CompiledOffset, CompiledPeriod };
 
 export type ZoneHop = {
 	readonly fk: string;
@@ -151,32 +149,41 @@ export function resolveZoneSpec(
 
 const isDateKind = (k: AtKind): boolean => k === 'date' || k === 'date_from' || k === 'date_to';
 
-const DOW_MAP: Readonly<Record<string, number>> = {
-	Sun: 0,
-	Mon: 1,
-	Tue: 2,
-	Wed: 3,
-	Thu: 4,
-	Fri: 5,
-	Sat: 6
-};
-const fmtCache = new Map<string, Intl.DateTimeFormat>();
-function zoneFmt(zone: string): Intl.DateTimeFormat {
-	let f = fmtCache.get(zone);
-	if (f === undefined) {
-		f = new Intl.DateTimeFormat('en-US', {
+const clocks = new Map<string, Intl.DateTimeFormat>();
+const QUARTER_MS = 15 * 60_000;
+/**
+ * How far `zone`'s clock is ahead of UTC at an instant, in ms, as the runtime's zone rules have it. A search asks it of
+ * every minute around midnight, so it is asked of the runtime once a quarter of an hour: no clock changes inside one.
+ */
+function aheadOf(zone: string): (at: number) => number {
+	let clock = clocks.get(zone);
+	if (clock === undefined) {
+		clock = new Intl.DateTimeFormat('en-US', {
 			timeZone: zone,
 			year: 'numeric',
-			month: '2-digit',
-			day: '2-digit',
-			hour: '2-digit',
-			minute: '2-digit',
-			weekday: 'short',
+			month: 'numeric',
+			day: 'numeric',
+			hour: 'numeric',
+			minute: 'numeric',
+			second: 'numeric',
 			hourCycle: 'h23'
 		});
-		fmtCache.set(zone, f);
+		clocks.set(zone, clock);
 	}
-	return f;
+	const shown = clock,
+		known = new Map<number, number>();
+	return (at) => {
+		const quarter = Math.floor(at / QUARTER_MS) * QUARTER_MS;
+		let ahead = known.get(quarter);
+		if (ahead === undefined) {
+			const part: { [type: string]: number } = {};
+			for (const { type, value } of shown.formatToParts(quarter)) part[type] = Number(value);
+			const { year = 0, month = 1, day = 1, hour = 0, minute = 0, second = 0 } = part;
+			ahead = Date.UTC(year, month - 1, day, hour, minute, second) - quarter;
+			known.set(quarter, ahead);
+		}
+		return ahead;
+	};
 }
 /** Each cron's last slot worked out, by its fields and zone, and the time it was worked out from. */
 const slots = new Map<string, { readonly from: number; readonly slot: string }>();
@@ -192,48 +199,9 @@ export function nextCronSlot(fields: string, zone: string, afterMs: number): str
 	return slot;
 }
 function searchCronSlot(fields: string, zone: string, afterMs: number): string | null {
-	const parts = fields.trim().split(/\s+/);
-	if (parts.length !== 5 || !is_zone(zone)) return null;
-	const [pMin, pHr, pDom, pMon, pDow] = parts;
-	if (
-		pMin === undefined ||
-		pHr === undefined ||
-		pDom === undefined ||
-		pMon === undefined ||
-		pDow === undefined
-	)
-		return null;
-	const mins = parseCronPart(pMin, 0, 59, false);
-	const hrs = parseCronPart(pHr, 0, 23, false);
-	const doms = parseCronPart(pDom, 1, 31, false);
-	const mons = parseCronPart(pMon, 1, 12, false);
-	const dows = parseCronPart(pDow, 0, 6, true);
-	if (!mins || !hrs || !doms || !mons || !dows) return null;
-	const domWild = pDom === '*';
-	const dowWild = pDow === '*';
-	const fmt = zoneFmt(zone);
-	let t = Math.floor(afterMs / 60_000) * 60_000 + 60_000;
-	const limit = t + 4 * 366 * 86_400_000;
-	while (t <= limit) {
-		let mo = 0,
-			d = 0,
-			h = 0,
-			mi = 0,
-			dow = 0;
-		for (const p of fmt.formatToParts(t)) {
-			if (p.type === 'month') mo = Number(p.value);
-			else if (p.type === 'day') d = Number(p.value);
-			else if (p.type === 'hour') h = Number(p.value) % 24;
-			else if (p.type === 'minute') mi = Number(p.value);
-			else if (p.type === 'weekday') dow = DOW_MAP[p.value] ?? 0;
-		}
-		const monOk = mons.has(mo);
-		const dayOk = monOk && cronDayMatches(domWild, dowWild, doms, dows, d, dow);
-		const step = cronAdvanceStepMs(monOk, dayOk, hrs.has(h), mins.has(mi), d, h, mi);
-		if (step === 0) return iso(t);
-		t += step;
-	}
-	return null;
+	const cron = is_zone(zone) ? parseCronParts(fields) : undefined;
+	const next = cron === undefined ? undefined : nextCronMs(cron, afterMs, aheadOf(zone));
+	return next === undefined ? null : iso(next);
 }
 
 const booted = new WeakMap<EngineManifest, CompiledTimers>();
@@ -489,7 +457,7 @@ export const timerDroppedCtes = (c: Chain): readonly string[] => chainTimers.get
 /**
  * Post-statement earliest due instant across `sys_run` and `fus_timer`, accounting for PostgreSQL CTE snapshot
  * isolation by excluding rows deleted or updated in this statement and taking `least` with newly upserted rows.
- * Evaluates to `NULL` when no timers were disarmed (so the caller only invokes `deadlines.settle` on disarm).
+ * Evaluates to `NULL` when no timers were disarmed (so the caller only invokes `Wake.settle` on disarm).
  */
 export const TIMER_COLS = 'kind,automation,trigger,row_id,rung';
 export const TIMER_ALL = `${TIMER_COLS},step,instant,due_at`;
@@ -796,6 +764,21 @@ export const dispatchTimers = Effect.fn('Runs.dispatchTimers')(function* (
 
 // ── Reconcile at release cutover / migration / seed ──
 
+/** Each dynamic-zone cron's distinct zones, in the crons' order and in one read. */
+export const cronZones = Effect.fn('Runs.cronZones')(function* (
+	db: Pick<TenantDbShape, 'read'>,
+	crons: readonly CompiledDynamicCron[]
+) {
+	const held = crons.length === 0 ? [] : yield* db.read(crons.map((dc) => cronZonesSql(dc)));
+	return yield* Effect.forEach(held, (answer) =>
+		Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ zone: Schema.String })))(
+			answer.rows
+		).pipe(
+			Effect.mapError((error) => FuselageError.make('corrupt', 'decode', error.message, error))
+		)
+	);
+});
+
 /**
  * Reconciles `fus_timer` to the manifest's current time triggers and dynamic-zone crons, in one transaction:
  * - deletes timers for removed or changed trigger hashes
@@ -808,20 +791,7 @@ export const reconcileTimers = Effect.fn('Runs.reconcileTimers')(function* (
 	nowIso: string
 ) {
 	const compiled = yield* boot_timers(m);
-
-	// every dynamic-zone cron's distinct non-null zones, in one read
-	const held =
-		compiled.dynamicCrons.length === 0
-			? []
-			: yield* db.read(compiled.dynamicCrons.map((dc) => cronZonesSql(dc)));
-	const zones = yield* Effect.forEach(held, (answer) =>
-		Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ zone: Schema.String })))(
-			answer.rows
-		).pipe(
-			Effect.mapError((error) => FuselageError.make('corrupt', 'decode', error.message, error))
-		)
-	);
-
+	const zones = yield* cronZones(db, compiled.dynamicCrons);
 	const { drop, arms } = reconcileSql(m, compiled, zones, nowIso);
 	// the drop and every arm commit together: a failure part-way never leaves a trigger disarmed
 	if (arms.length === 0) yield* db.write(drop);

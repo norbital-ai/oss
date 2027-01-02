@@ -1,28 +1,91 @@
 -- pandoc Lua filter run on every conversion: fixes what pandoc's writers leave to the caller.
 
--- Typst: Noto Sans CJK SC (the image's one CJK family) after the body font, so mixed English and Chinese typesets;
--- a document's own `mainfont` still wins. A table longer than the rest of the page breaks across pages instead of
--- jumping whole to the next one. `landscape` (set by the server) flips the page. All go in with the document's own
--- header-includes rather than over them.
+-- Typst: Noto Sans CJK SC (the image's one CJK family) after the body font, so mixed English and Chinese typesets.
+-- A table longer than the rest of the page breaks across pages instead of jumping whole to the next one. `landscape`
+-- (set by the server) flips the page. Untrusted raw Typst, `typst:*` attributes, and non-allowlisted metadata keys are
+-- blocked before installing the converter's own header.
 local TEXT_WIDTH = { a4 = { 415, 662 }, a3 = { 662, 1010 }, ['us-letter'] = { 432, 612 } } -- pt, upright and landscape
+local SAFE_META = { title = true, subtitle = true, author = true, date = true, abstract = true }
 local width = TEXT_WIDTH.a4[1]
+local function reject_raw_typst(el)
+  if FORMAT == 'typst' and el.format and el.format:lower() == 'typst' then
+    error('Raw typst is not permitted.')
+  end
+end
+local function strip_typst_attrs(el)
+  if FORMAT ~= 'typst' or not el.attributes then return end
+  local drop = {}
+  for k in pairs(el.attributes) do
+    if k:lower():match('^typst[:%-]') then drop[#drop + 1] = k end
+  end
+  if #drop > 0 then
+    for _, k in ipairs(drop) do el.attributes[k] = nil end
+    return el
+  end
+end
+local function sanitize_table(tbl)
+  if FORMAT ~= 'typst' then return end
+  local changed = strip_typst_attrs(tbl) ~= nil
+  local function strip_rows(list)
+    for _, row in ipairs(list) do
+      if strip_typst_attrs(row) then changed = true end
+      for _, cell in ipairs(row.cells) do
+        if strip_typst_attrs(cell) then changed = true end
+      end
+    end
+  end
+  strip_rows(tbl.head.rows)
+  for _, body in ipairs(tbl.bodies) do
+    strip_rows(body.head)
+    strip_rows(body.body)
+  end
+  strip_rows(tbl.foot.rows)
+  if changed then return tbl end
+end
+local function sanitize_code_block(el)
+  if FORMAT ~= 'typst' then return end
+  local changed = strip_typst_attrs(el) ~= nil
+  local safe = pandoc.List{}
+  for _, cls in ipairs(el.classes) do
+    if cls:match('^[A-Za-z0-9_+.%-]+$') then
+      safe:insert(cls)
+    else
+      changed = true
+    end
+  end
+  if changed then
+    el.classes = safe
+    return el
+  end
+end
 local function Meta(meta)
   if FORMAT ~= 'typst' then return end
   local paper = TEXT_WIDTH[tostring(PANDOC_WRITER_OPTIONS.variables.papersize or 'a4')] or TEXT_WIDTH.a4
-  width = paper[meta.landscape and 2 or 1]
-  local header = meta['header-includes']
-  header = header == nil and pandoc.List{} or pandoc.utils.type(header) == 'List' and header or pandoc.List{header}
-  header:insert(1, pandoc.RawBlock('typst', [[#set text(font: ("Libertinus Serif", "Noto Sans CJK SC"))
+  local landscape = meta.landscape
+  width = paper[landscape and 2 or 1]
+  local clean = pandoc.Meta({})
+  for k, v in pairs(meta) do
+    if SAFE_META[k] then
+      clean[k] = v
+    elseif k == 'lang' then
+      local lang = pandoc.utils.stringify(v)
+      if #lang <= 16 and lang:match('^[A-Za-z][A-Za-z0-9_%-]*$') then
+        clean.lang = pandoc.MetaString(lang)
+      end
+    end
+  end
+  local header = pandoc.List{
+    pandoc.RawBlock('typst', [[#set text(font: ("Libertinus Serif", "Noto Sans CJK SC"))
 #show figure.where(kind: table): set block(breakable: true)
 #show table: it => {
   set align(left)
   set par(justify: false)
   it
-}]]))
-  if meta.landscape then header:insert(pandoc.RawBlock('typst', '#set page(flipped: true)')) end
-  meta.landscape = nil
-  meta['header-includes'] = header
-  return meta
+}]])
+  }
+  if landscape then header:insert(pandoc.RawBlock('typst', '#set page(flipped: true)')) end
+  clean['header-includes'] = header
+  return clean
 end
 
 -- Typst: a table cell is written as `[...]` markup without pandoc's line-start escaping, so a cell reading "- x",
@@ -204,5 +267,21 @@ local function Image(img)
   return img
 end
 
--- `Meta` first: how wide the page is decides how a table is laid out.
-return { { Meta = Meta }, { Table = Table, Image = Image } }
+-- Pass 1 rejects untrusted raw Typst, strips `typst:*` attributes, and allowlists metadata before `Table` emits its own Typst markup.
+return {
+  {
+    RawBlock = reject_raw_typst,
+    RawInline = reject_raw_typst,
+    Div = strip_typst_attrs,
+    Span = strip_typst_attrs,
+    Header = strip_typst_attrs,
+    CodeBlock = sanitize_code_block,
+    Code = strip_typst_attrs,
+    Link = strip_typst_attrs,
+    Image = strip_typst_attrs,
+    Table = sanitize_table,
+    Figure = strip_typst_attrs,
+    Meta = Meta
+  },
+  { Table = Table, Image = Image }
+}

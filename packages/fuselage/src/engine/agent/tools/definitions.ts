@@ -1,4 +1,4 @@
-import { Predicate, Schema } from 'effect';
+import { Effect, Predicate, Schema } from 'effect';
 import type { Json } from 'effect/Schema';
 import { ApprovalFilter } from '../../../protocol/reads.ts';
 import { SystemUiRequest } from '../../../protocol/system-ui.ts';
@@ -60,6 +60,9 @@ export const defineTool = <
 	input: form(spec.parameters),
 	decode: Schema.decodeUnknownEffect(spec.parameters, CLOSED)
 });
+
+/** A count or a place in a list, from 1. */
+const ordinal = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 
 /** `read` as an inference is lent it (`ai.sys_2.infer`). */
 export const recordsTool = defineTool('read', {
@@ -148,22 +151,13 @@ const connection = (manage: boolean) =>
 		caller: 'direct',
 		policy: { audiences: ['staff'], child: false },
 		behavior: { data: true },
-		description: manage
-			? 'Open a listed form or pair an account. No secrets.'
-			: 'Pair an account. No secrets.',
+		description: `${manage ? 'Open a listed form, or pair' : 'Pair'} the account of a connection by its id (ctx.create.sys_integration makes one). No secrets.`,
 		parameters: Schema.Struct({
 			request: Schema.Union([
 				...(manage ? SystemUiRequest.members : []),
 				Schema.Struct({
 					instance: Schema.NonEmptyString,
 					integration: Schema.optionalKey(Schema.NonEmptyString)
-				}),
-				Schema.Struct({
-					integration: Schema.NonEmptyString,
-					owner: Schema.optionalKey(Schema.Literals(['me', 'workspace'])),
-					name: Schema.optionalKey(Schema.String),
-					configuration: Schema.optionalKey(ToolJson),
-					envoy: Schema.optionalKey(Schema.NonEmptyString)
 				})
 			])
 		})
@@ -176,7 +170,9 @@ export const walkthroughTool = defineTool('walkthrough', {
 	caller: 'direct',
 	policy: { audiences: ['staff'], child: false },
 	description: "Open 'Show me around' in the app for a goal or a general tour.",
-	parameters: Schema.Struct({ goal: Schema.optionalKey(Schema.NonEmptyString) })
+	parameters: Schema.Struct({
+		goal: Schema.optionalKey(Schema.NonEmptyString.check(Schema.isMaxLength(600)))
+	})
 });
 
 export const notifyMeTool = defineTool('notify_me', {
@@ -280,8 +276,10 @@ export const viewPageTool = defineTool('view_page', {
 				environment: Schema.String.annotate({ description: 'live or a preview name' }),
 				path: Schema.optionalKey(
 					Schema.String.check(
-						Schema.makeFilter((path) => path.startsWith('/') && !path.startsWith('//'))
-					)
+						Schema.makeFilter((path) => path.startsWith('/') && !path.startsWith('//'), {
+							expected: 'a path that starts with one /'
+						})
+					).annotate({ description: 'starts with /' })
 				),
 				device: Schema.optionalKey(Schema.Literals(['desktop', 'tablet', 'phone']))
 			})
@@ -315,12 +313,11 @@ export const skillTool = defineTool('skill', {
 export const historyTool = defineTool('history', {
 	caller: 'direct',
 	policy: { audiences: PEOPLE },
-	description:
-		"Search earlier messages in this conversation, or scope mine for all of this person's.",
+	description: "Search earlier messages of this conversation; scope mine: all of this person's.",
 	parameters: Schema.Struct({
 		query: Schema.String,
 		scope: Schema.optionalKey(Schema.Literals(['this', 'mine'])),
-		limit: Schema.optionalKey(Schema.Number.check(Schema.isInt()))
+		limit: Schema.optionalKey(ordinal)
 	})
 });
 
@@ -336,15 +333,14 @@ export const readMessagesTool = defineTool('read_messages', {
 	caller: 'direct',
 	policy: { audiences: ['staff', 'channel', 'system'] },
 	behavior: { data: true },
-	description:
-		'Newest ≤50 messages in this chat or permitted connection. Includes delivery and files.',
+	description: 'Newest ≤50 messages, files and delivery of this chat or permitted connection.',
 	parameters: Schema.Struct({
 		conversation: Schema.optionalKey(Schema.String),
 		integration: Schema.optionalKey(Schema.String),
 		sender: Schema.optionalKey(Schema.String),
 		query: Schema.optionalKey(Schema.String),
-		before: Schema.optionalKey(Schema.Number.check(Schema.isInt())),
-		limit: Schema.optionalKey(Schema.Number.check(Schema.isInt()))
+		before: Schema.optionalKey(ordinal),
+		limit: Schema.optionalKey(ordinal)
 	})
 });
 
@@ -352,23 +348,21 @@ export const readFileTool = defineTool('read_file', {
 	caller: 'direct',
 	behavior: { data: true },
 	description:
-		"By id or path; a name alone lists its versions. Page or search docs, audio, archives via offset/limit/find. Sheets show columns, counts, sample rows. An image, PDF page, image n or a video's frames stay in view this turn, a large one with its parts enlarged.",
+		"By id; a name alone lists its versions. Page or search docs, audio, archives via offset/limit/find. Sheets show columns, counts, sample rows. An image, PDF page, image n or a video's frames stay in view this turn, a large one with its parts enlarged.",
 	parameters: Schema.Struct({
 		id: Schema.optionalKey(Schema.String),
 		name: Schema.optionalKey(Schema.String),
 		path: Schema.optionalKey(Schema.String).annotate({
-			description: "path inside a reference or archive ('a.zip/b.txt')"
+			description: "as a reference or archive lists it ('a.zip/b.txt' in a nested zip)"
 		}),
-		offset: Schema.optionalKey(Schema.Int).annotate({
-			description: '1-based start line, or hit ordinal with find'
+		offset: Schema.optionalKey(ordinal).annotate({
+			description: 'start line, or hit with find'
 		}),
-		limit: Schema.optionalKey(Schema.Int).annotate({ description: `lines, at most ${READ_LINES}` }),
+		limit: Schema.optionalKey(ordinal).annotate({ description: `lines, at most ${READ_LINES}` }),
 		find: Schema.optionalKey(Schema.String),
-		image: Schema.optionalKey(Schema.Number.check(Schema.isInt())),
-		page: Schema.optionalKey(Schema.Number.check(Schema.isInt())),
-		password: Schema.optionalKey(Schema.String).annotate({
-			description: 'password for an encrypted file'
-		})
+		image: Schema.optionalKey(ordinal),
+		page: Schema.optionalKey(ordinal),
+		password: Schema.optionalKey(Schema.String)
 	})
 });
 
@@ -376,11 +370,11 @@ export const readOutputTool = defineTool('read_output', {
 	caller: 'direct',
 	behavior: { data: true },
 	description:
-		'The lines of a cut result, by call id or the notice or job id shown; find gives the lines holding it.',
+		'The lines of a cut result, by the call, notice or job id shown; find gives the lines holding it.',
 	parameters: Schema.Struct({
 		call: Schema.String,
-		offset: Schema.optionalKey(Schema.Int).annotate({ description: '1-based start line' }),
-		limit: Schema.optionalKey(Schema.Int),
+		offset: Schema.optionalKey(Schema.Int).annotate({ description: 'start line' }),
+		limit: Schema.optionalKey(ordinal),
 		find: Schema.optionalKey(Schema.String)
 	})
 });
@@ -395,7 +389,7 @@ export const readSource = defineTool('workspace_read', {
 		offset: Schema.optionalKey(Schema.Int).annotate({
 			description: '1-based start line or entry'
 		}),
-		limit: Schema.optionalKey(Schema.Int).annotate({
+		limit: Schema.optionalKey(ordinal).annotate({
 			description: 'Max lines or entries (default and cap 2000)'
 		})
 	})
@@ -420,10 +414,8 @@ export const grepSource = defineTool('workspace_grep', {
 		literal: Schema.optionalKey(Schema.Boolean).annotate({
 			description: 'Match pattern literally (default: false)'
 		}),
-		caseSensitive: Schema.optionalKey(Schema.Boolean).annotate({
-			description: 'Case-sensitive match (default: true)'
-		}),
-		limit: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))).annotate({
+		caseSensitive: Schema.optionalKey(Schema.Boolean.annotate({ default: true })),
+		limit: Schema.optionalKey(ordinal).annotate({
 			description: 'Max matching lines (default: 100)'
 		})
 	})
@@ -442,7 +434,7 @@ export const globSource = defineTool('workspace_glob', {
 		hidden: Schema.optionalKey(Schema.Boolean).annotate({
 			description: 'Include hidden files (default: false)'
 		}),
-		limit: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))).annotate({
+		limit: Schema.optionalKey(ordinal).annotate({
 			description: 'Max paths returned (default: 100)'
 		})
 	})
@@ -461,18 +453,23 @@ export const taskTool = defineTool('task', {
 	policy: { child: false, needs: 'delegation' },
 	behavior: { data: true },
 	description:
-		'Up to 4 subagents (general or active envoy): start, message, read (no id: all), stop. Wakes on completion. They read and write as you; you alone commit, merge, test.',
-	parameters: Schema.Struct({
-		action: Schema.optionalKey(Schema.Literals(['start', 'read', 'stop'])),
-		task_id: Schema.optionalKey(Schema.String),
-		description: Schema.optionalKey(Schema.String).annotate({
-			description: "Short (3-5 words) description (for 'start')"
+		'Up to 4 subagents act as you; you alone commit, merge, test. Wakes on completion. read with no id: all.',
+	// a model fills every field it is offered: a start offers no id, which is the engine's to give
+	parameters: Schema.Union([
+		Schema.Struct({
+			action: Schema.Literal('start'),
+			description: Schema.optionalKey(Schema.String).annotate({ description: '3-5 words' }),
+			prompt: Schema.String,
+			subagent_type: Schema.optionalKey(Schema.String).annotate({
+				description: "'general' or an envoy's name"
+			})
 		}),
-		prompt: Schema.optionalKey(Schema.String).annotate({
-			description: "Task instructions for the subagent (required for 'start')"
-		}),
-		subagent_type: Schema.optionalKey(Schema.String)
-	})
+		Schema.Struct({
+			action: Schema.Literals(['tell', 'read', 'stop']),
+			task_id: Schema.optionalKey(Schema.String),
+			prompt: Schema.optionalKey(Schema.String)
+		})
+	])
 });
 
 const inline = {
@@ -480,13 +477,10 @@ const inline = {
 		description:
 			'One expression over ctx alone: return await Promise.all([ctx.query.<model>({ name, where, limit }), …]). Counts, sums and groups by aggregate; no loop, no other tool.'
 	}),
-	input: Schema.optionalKey(ToolJson),
-	files: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String }))).annotate({
-		description: `Ordered ${FILE_SHAPE}.`
-	})
+	input: Schema.optionalKey(ToolJson)
 };
 const bundled = (modules: boolean) => ({
-	file: Schema.optionalKey(Schema.String).annotate({
+	stored_script: Schema.optionalKey(Schema.String).annotate({
 		description:
 			(modules ? `Private .ts id. Imports: .ts files, ${MODULE_NAMES}. No HTTP/tools. Or ` : '') +
 			"'<skill or reference>/<path>' with args, /in and /out."
@@ -494,10 +488,15 @@ const bundled = (modules: boolean) => ({
 	args: Schema.optionalKey(Schema.Array(Schema.String))
 });
 const httpAccess = Schema.Union([Schema.Boolean, Schema.Literal('send')]).annotate({
-	description: 'A file\'s fetch: true for GET/HEAD, or "send" for other methods with confirmation.'
+	description: 'Its fetch: true for GET/HEAD, or "send" for other methods with confirmation.'
 });
 // Keep decoding the full contract for precise refusals on replay. Show only this step's options.
-const Script = Schema.Struct({ ...inline, ...bundled(true), http: Schema.optionalKey(httpAccess) });
+const Script = Schema.Struct({
+	...inline,
+	files: Schema.optionalKey(ToolJson),
+	...bundled(true),
+	http: Schema.optionalKey(httpAccess)
+});
 const decodeScript = Schema.decodeUnknownEffect(Script, CLOSED);
 export const runJsTool = (grant: {
 	bundler: 'off' | 'tree' | 'module';
@@ -508,14 +507,14 @@ export const runJsTool = (grant: {
 	caller: 'direct',
 	behavior: { data: true },
 	description: [
-		...(grant.bundler === 'off' ? [] : ['Choose code or file.']),
+		...(grant.bundler === 'off' ? [] : ['Choose code or stored_script.']),
 		'TypeScript ≤128 KiB over the ctx of # Code Mode. No imports, fences, disk, timers, try or .catch: a failed call ends it and says why. Return a value.',
-		'Read input.files[0].bytes.',
+		`Stored files go in input: { files: [{ id }] }. The script reads each as ${FILE_SHAPE}.`,
 		...(grant.files
 			? ['Attach requested files: return { files: [{ name, text }] } or use base64.']
 			: []),
 		...(grant.bundler === 'module' && grant.files
-			? ['Reusable .ts: save export default input => value. Test via { file: id, input }.']
+			? ['Reusable .ts: save export default input => value. Test via { stored_script: id, input }.']
 			: []),
 		'Literal (unique tag)',
 		"// @input: x <<'END'",
@@ -586,7 +585,9 @@ export const mcpTool = defineTool('mcp', {
 	parameters: Schema.Struct({
 		server: Schema.String,
 		tool: Schema.String,
-		input: Schema.Record(Schema.String, ToolJson)
+		input: Schema.Record(Schema.String, ToolJson).pipe(
+			Schema.withDecodingDefaultKey(Effect.succeed({}))
+		)
 	})
 });
 

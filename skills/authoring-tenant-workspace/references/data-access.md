@@ -1,35 +1,34 @@
 # Data access
 
-Every read is `ctx.query.<model>({ name, … })`, alike on pages, in automations, in callbacks, in tests and in Norbius's scripts. Exact shape: `import('@norbital-ai/fuselage').QueryRead<'<model>', '<query>'>`; a row: `QueryRow<'<model>', '<query>'>`. Decode text IDs once with `id_of(model)` (never cast to `Id<…>`).
+Every read is `ctx.query.<model>({ name, … })`, the same on pages, in automations, in callbacks and in Norbius's scripts. Exact shapes: `import('@norbital-ai/fuselage').QueryRead<'<model>', '<query>'>` and `QueryRow<'<model>', '<query>'>`.
 
-## Read requests
+## Reads
 
-- `name` is required and is one of the queries the model declares (`queries` in `+model.ts`). It alone fixes the row: its fields, `id`, `revision`, and every relation it joins. A joined ref holds its row, one not joined its ID. `omit: ['lines', 'customer.name']` leaves out a field, a relation, or a field of one. Nothing is joined at the call: a shape no query has is a new query, named for its purpose (`board`, `picker`, `statement`), beside the others.
-- Beside `name` and `omit`: `where`, `order_by`, `limit`, `after`, `search`, `aggregate`, `as_of`. `where` may cross the relations the query joins (`is`, `some`, `none`, `every`, `count`). Native views (`Table`, `Board`, `Map`, `RecordShell`, pickers) pick `default` if held else the first other query granted; `RecordShell` opens a row that query misses through the next held one that reads it.
-- Answer: `{ rows, next, total }`; `aggregate` without `by` answers its one row (`total` counts all matches, on the first page only: a later page (`after`) keeps the first page's count; an index search uses `aggregate` instead). Several reads at once: `yield* Effect.all({ orders: ctx.query.orders({ … }), items: ctx.query.items({ … }) }, { concurrency: 'unbounded' })` is one request; on a page, one binding per model.
-- Server code that needs every row leaves `limit` out: a read with no `limit` answers every row or is refused (`too_large` past 10,000), never cut; a written `limit` answers a page and a `next` cursor. A screen sets `limit` to what it shows. Give a heavy list its own narrow query; filter in SQL, never in memory.
-- For large scans in automations and syncs, use the two-argument keyset-batched `ctx.query.<model>(read, onBatch, { initial? })` (`id > lastId`, batch limit default 250 max 1,000, durable checkpointing in `sys_run.progress`, automatic batch-salted write idempotency) — never write manual read or write loops (`fuselage check` rejects `check/read-in-loop` and `check/write-in-loop`).
-- Find rows by a write sync's delivery state with `where`'s `$sync`: `ctx.query.orders({ name: 'default', where: { $sync: { <sync>: { status: { eq: 'failed' } } } } })` (`failed`, `pending`, `ok`; `is_null: true` before its first change) — never by scanning rows for `row.$sync`. Never inside a relation or a policy.
-- Caller read authority: Page = caller; Automation = its `policies`; Effect = its writer; Transform/verdict reads = the workspace's, whole; File sync = caller; Remote sync = trusted workspace.
+- `name` is one of the model's declared queries. It alone fixes the row: its fields, `id`, `revision`, and the relations it joins. A joined ref holds its row, any other its id. `omit` leaves out a field, a relation or a field of one. Nothing is joined at the call: for another shape declare another query, named for its purpose.
+- `where` may cross the relations the query joins (`is`, `some`, `none`, `every`, `count`). Leave an unused key out, never `undefined`.
+- The answer is `{ rows, next, total }`, with `total` on the first page only. An `aggregate` without `by` answers its one row.
+- Native views read the `default` query where the viewer holds it, else the first one they do.
+- On a page set `limit` to what the screen shows. In server code leave `limit` out to get every row; past 10,000 the read is refused, never cut. Filter in the request, not in memory.
+- For a large scan use `ctx.query.<model>(read, onBatch)`, which pages by id, keeps its place across a restart and writes each batch once. Never write a read or a write loop (`check/read-in-loop`, `check/write-in-loop`).
+- Ask for several reads at once with `Effect.all`, which makes them one request. On a page give each its own binding.
+- Find rows by a sync's delivery with `where: { $sync: { <sync>: { status } } }`, never by scanning them.
+- Filter a period by an end (`from` and `to` of days, `start` and `end` of instants, an open end null) or whole (`contains`, `overlaps`, `contained_by`, `starts_within`, `ends_within`).
+- Compare with another column by `{ field }`, and with the caller by `{ var: 'actor.…' }`.
+- Search with `search: { <index>: <input> }`, and group an aggregate with `by`, a field or `{ day | week | month | quarter | year: <field> }`.
+- Read past states with `ctx.history` on a page and `as_of` in server code. Pass `as_of: 'approved'` for every total, report, price or closing run over a model that holds writes for approval: a plain read includes what still waits.
+- A page reads as its viewer, an automation with its policies, an effect as its writer. A transform or verdict reads the whole workspace.
 
-## Reactivity, clocks & operands
+## Live reads on a page
 
-- `ctx.query.<model>(…)` and `ctx.history` return a live `Query` handle that subscribes over SSE on first reactive read (the `current` / `loading` / `error` getters), shares identical subscriptions, and keeps 30s grace + up to 64 inactive client-memory images revalidated by SHA-256 on re-entry (never persisted to browser storage; cleared on release cutover/sign-out).
-- Always bind a read in `<script>` (`const orders = ctx.query.orders({ … })`, or `$derived(id ? ctx.query.orders({ … }) : null)` when inputs are reactive), one binding per model, and read its getters in markup (`orders.current?.rows`). Bindings made together travel as one request. `q.loading` is the first load, `q.current` the last good answer (kept after a failure) and `q.error` the latest answer's failure. Never present stale data as a fresh total. Never read inline inside `{#await …}`, `{…}`, `{@const …}`, or `$derived(await …)` (`fuselage check` rejects `check/inline-query`), and never mirror into `$state`, poll with `setInterval`, or wire `$effect` refetches. Outside reactivity (async click/submit handlers), `await ctx.query.<model>(…)` performs a one-shot read; inside Effect code, `yield*` it. Run mutations via `fork`/`run` from `@norbital-ai/ui/effect`; mounted DOM resources via `attach`.
-- What the viewer may do with each row comes with the read that asks: `const orders = ctx.query.orders({ … }, { permissions: true })`, then `orders.permissions.rows.orders?.[row.id]` (`update`, `delete`, `fields`, `moves`; absent while on its way). It follows the rows and never delays them. `RecordShell`, `Form` and `ChildGrid` already use it; ask only for a control of your own, and let the write decide.
-- Filter a period by an end, `{ slot: { start: { gte: now } } }`, `{ term: { from: { lte: day }, to: { is_null: true } } }` (a period of instants has `start` and `end`, one of days `from` and `to`, its last day; an open end is null), or whole: `contains`, `overlaps`, `contained_by`, `starts_within`, `ends_within`.
-- An `undefined` inside a `where` is refused with its path: leave the key out (`...(owner === undefined ? {} : { owner })`).
-- Pass materialized clock values (`ctx.clock('day').today`, `ctx.clock('minute'|'hour').now`); store refuses relative clock variables in read predicates. Value positions accept `{ field: '<col>' }` or `{ var: 'actor.<name>' }` (`id`, `email`, `phone`, `visitor`, `instance`, `party`; `teams`/`team_tree` under `in` on a ref to `sys_team` only).
-- Past states: `ctx.history` on pages, `as_of` in server code (an instant answers the model's own fields). `as_of: 'approved'`, on a page or in server code, reads rows or an aggregate without what waits for approval: figures everyone shares (stock, budgets) read it, so a request moves only its own form.
+- Bind a read in `<script>`, one binding for each model, in `$derived` when its inputs change. Read `current`, `loading` and `error` in markup. `loading` is the first load, `current` the last good answer, `error` the latest failure. Never show a stale answer as a fresh total.
+- Never read inline in markup (`check/inline-query`), copy an answer into `$state`, poll with a timer, or refetch from `$effect`. In a handler `await` the read once. In Effect code `yield*` it.
+- Run a mutation with `run` or `fork` from `@norbital-ai/ui/effect`, and tie a DOM resource to its element with `attach`.
+- `RecordShell`, `Form` and `ChildGrid` know what the viewer may do. For a control of your own ask with the read, `{ permissions: true }`, and let the write decide.
 
-## No N+1, transforms, writes & aggregates
+## Writes
 
-- Batch lookups with `in` filters or a query that joins them — never mount per-row lookups or N+1 read loops. Compute derived views with one read + a pure `src/lib` helper taking time as an argument.
-- A write is `ctx.create.<model>([…])`, `ctx.update.<model>([{ target, set }])`, `ctx.delete.<model>([{ target }])` or `ctx.import.<model>({ rows, on_conflict })`: a whole list in one commit. Commit parent and children via nested write layers; a non-owned child layer may `link` an existing child the writer reads that has no parent yet (to move one from another parent, the writer must be able to update that child itself). Writes of several models that must save together, or not at all, go in one `ctx.transaction([ctx.create.loans([…]), ctx.create.loan_repayments([…])])`, linked upfront with `new_id(model)`; two writes yielded one after another are two commits.
-- Every read row carries `id` and `revision`: pass it as the `target` (`{ target: row, set }` / `{ target: row }`). A write answers `committed` or `pending_approval`; refusals and conflicts are typed failures.
-- **Aggregates:** `{ by?, count?: true, sum?|avg?|min?|max?: [field], where? }` (`by` supports `{ day|week|month|quarter|year: field }`); page grouped buckets with `limit`/`after`.
-- **Search:** `{ search: { <index>: input }, limit }` or `/semantic <text>` (hybrid vector top-K + FTS RRF).
-
-## From a selection to a single change
-
-Use the installed model types. For a model named `items` that allows edits to `note`, inside a server generator with a nonempty list of permitted IDs read `const items = yield* ctx.query.items({ name: 'default', where: { id: { in: ids } } })`. Check that every distinct requested ID is present and still eligible. Submit `yield* ctx.update.items(items.rows.map((target) => ({ target, set: { note } })))` once. Inspect the outcome. A revision conflict calls for a new comparison. For a retried operation, supply its stable `key`. Use the workspace’s actual names and policy.
+- A write is `ctx.create.<model>([…])`, `ctx.update.<model>([{ target, set }])`, `ctx.delete.<model>([{ target }])` or `ctx.import.<model>({ rows, on_conflict })`: a whole list in one commit, never one row at a time.
+- Commit a parent with its children through nested layers. `link` takes in a child the writer reads that has no parent yet, or that the writer may itself update.
+- Writes of several models that must save together go in one `ctx.transaction([…])`, tied by `new_id(model)`. Two writes one after the other are two commits.
+- Pass the row you read as the `target`: it carries the `id` and `revision`. A write answers `committed` or `pending_approval`. A refusal or a conflict is a typed failure: on a conflict read again and compare. A retried operation keeps its `key`.
+- Type a batch with `CreateInput<'<model>'>` or `UpdateInput<'<model>'>`. Decode a text id once with `id_of(model)`, never by a cast. Set an optional ref to an id or `null`, or leave it out.

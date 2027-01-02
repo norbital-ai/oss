@@ -234,6 +234,7 @@
 	/* Motion: short durations, nothing over 300ms. Floating/centred overlays use `--ease-spring`
 	   (snappy settle); edge-docked sheets and in-flow disclosures use `--ease-spring-snappy`
 	   (critically damped, zero overshoot so docked edges never detach). */
+	--motion-instant: 90ms;
 	--motion-fast: 120ms;
 	--motion-base: 180ms;
 	--motion-slow: 260ms;
@@ -279,6 +280,13 @@
 	/* Touch density: a control on a touch screen is 36px tall and paints the same 32px face it has under a mouse; the
 	   tokens flip under (pointer: coarse) below. */
 	--hit-target: 0px;
+	/* Bottom home-indicator safe area; collapses to 0px while the software keyboard is open
+	   (stamped by `bind_viewport`) so docked bars and sheets never double-pad. */
+	--safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+:root[data-keyboard-open] {
+	--safe-bottom: 0px;
 }
 
 @media (pointer: coarse) {
@@ -705,6 +713,36 @@
 		@apply text-sm;
 		font-weight: 400;
 		color: var(--color-muted-foreground);
+	}
+
+	/* Visually dense inline controls (16–28px) that must not inflate inside fixed-height chrome
+	   yet still offer a 44×44px coarse-pointer hit area via an invisible centered pseudo-element. */
+	.hit-expand {
+		--hit-target: 0px;
+		position: relative;
+	}
+	@media (pointer: coarse) {
+		.hit-expand::before {
+			content: '';
+			position: absolute;
+			top: 50%;
+			left: 50%;
+			inline-size: max(100%, 2.75rem);
+			block-size: max(100%, 2.75rem);
+			translate: -50% -50%;
+		}
+		/* Keep edge-anchored controls flush with their container boundary so the invisible hit target
+		   never protrudes outside scrollports and creates phantom horizontal overflow. */
+		.hit-expand-end::before {
+			left: auto;
+			right: 0;
+			translate: 0 -50%;
+		}
+		.hit-expand-start::before {
+			left: 0;
+			right: auto;
+			translate: 0 -50%;
+		}
 	}
 }
 
@@ -1155,10 +1193,11 @@
 	--overflow-fade-inline-start: 0px;
 	--overflow-fade-inline-end: 0px;
 }
-/* Contain scroll chaining on full-pane scrollports where there is content to scroll into:
-	Chrome stops the chain at every scroll container carrying `contain`, scrollable or not,
-	and bounded inline `content` lists must still chain vertically to an outer scroll container
-	once they hit their top or bottom edge. */
+/* Contain scroll chaining on full-pane scrollports (even when content is short so shell
+	views never trigger rubber-band chaining) and on other non-content regions that overflow.
+	Bounded inline `content` lists still chain vertically to an outer scroll container once
+	they hit their top or bottom edge. */
+[data-layout='scroll'][data-scroll-size='fill']:not([data-scroll-axis='x']),
 [data-overflow~='block-start']:not([data-scroll-size='content']),
 [data-overflow~='block-end']:not([data-scroll-size='content']) {
 	overscroll-behavior-y: contain;
@@ -1238,12 +1277,12 @@
 		max-width: 100% !important;
 		height: var(--sheet-height, min(90dvh, 48rem)) !important;
 		max-height: calc(
-			100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--keyboard-inset, 0px)
+			100dvh - env(safe-area-inset-top, 0px) - var(--keyboard-inset, 0px)
 		) !important;
 		overflow-y: auto;
 		overscroll-behavior: contain;
 		border-radius: 0.75rem 0.75rem 0 0 !important;
-		padding-bottom: calc(var(--dialog-pad, 1.5rem) + env(safe-area-inset-bottom)) !important;
+		padding-bottom: calc(var(--dialog-pad, 1.5rem) + var(--safe-bottom)) !important;
 	}
 }
 
@@ -1274,27 +1313,62 @@
 	scroll-snap-align: start;
 	scroll-snap-stop: always;
 }
+[data-carousel-track] {
+	scrollbar-width: none;
+}
+[data-carousel-track]::-webkit-scrollbar {
+	display: none;
+}
+/* Once the gliding active pill/underline indicator is measured, suppress the trigger's own static
+   active background/ring/underline so only the gliding indicator paints (zero double-border). */
+[data-indicator-ready='true'] > [aria-checked='true'],
+[data-indicator-ready='true'] > [data-state='active'] {
+	background-color: transparent;
+	box-shadow: none;
+	--tw-inset-ring-shadow: 0 0 #0000;
+}
+[data-indicator-ready='true'][data-tabs-variant='underline'] > [data-state='active']::after {
+	background-color: transparent;
+}
 
-/* Keep pinch zoom available, prevent landscape font inflation, and silence the browser tap flash. */
+/* Lock browser viewport double-tap and pinch zoom like a native app (while keeping vertical and
+   horizontal scrolling smooth, and letting dedicated canvases override with `touch-none` or inline
+   `touch-action`), prevent landscape font inflation, and silence the browser tap flash. */
 html {
-	touch-action: manipulation;
+	touch-action: pan-x pan-y;
 	-webkit-text-size-adjust: 100%;
 	-webkit-tap-highlight-color: transparent;
 	background-color: var(--background);
 }
+body {
+	touch-action: pan-x pan-y;
+}
 
-/* Installed standalone PWA: lock document canvas to the active theme surface and suppress rubber-band
-   document overscroll so iOS/Android safe areas never expose a white cutout behind the shell. */
+/* Installed standalone PWA or Capacitor native shell: lock document canvas to the active theme
+   surface and suppress rubber-band document overscroll so iOS/Android safe areas never expose
+   a white cutout behind the shell. A browser tab keeps its pull-to-refresh. */
 @media (display-mode: standalone) {
 	html,
 	body {
 		background-color: var(--background);
-		overscroll-behavior-y: none;
+		overscroll-behavior: none;
 	}
 }
-/* In the base layer, so a drag handle's `touch-none` or a copyable button's `select-text` still wins:
-   unlayered, a <button> handle stayed pannable and long-pressing a control selected its label on touch. */
+:root[data-native-shell],
+:root[data-native-shell] body {
+	background-color: var(--background);
+	overscroll-behavior: none;
+}
+/* In the base layer, so a drag handle's `touch-none`, a swipe surface's `touch-pan-y`, or a copyable
+   button's `select-text` still wins. Because `touch-action` is not inherited, applying `pan-x pan-y`
+   universally stops double-tap and browser pinch zoom on non-interactive text, cards, cells and chrome
+   too, without interfering with normal scrolling. */
 @layer base {
+	*,
+	*::before,
+	*::after {
+		touch-action: pan-x pan-y;
+	}
 	button,
 	a,
 	label,
@@ -1306,7 +1380,6 @@ html {
 	[role='option'],
 	[role='tab'],
 	summary {
-		touch-action: manipulation;
 		-webkit-tap-highlight-color: transparent;
 	}
 	button,
@@ -1361,13 +1434,6 @@ html {
 	-webkit-user-select: none;
 	user-select: none;
 	-webkit-touch-callout: none;
-}
-/* Only an installed app owns the whole screen; a browser tab keeps its pull-to-refresh. */
-@media (display-mode: standalone) {
-	html,
-	body {
-		overscroll-behavior: none;
-	}
 }
 /* Cell geometry belongs to the table. An editor uses the same inset as a displayed
    value, so moving focus never changes the row height or shifts its neighbours. */
@@ -1574,17 +1640,55 @@ table:is([data-matrix], [data-inline-grid])
 		padding-inline-end: calc(var(--hit-target) + 0.25rem);
 	}
 }
+/* Reserve wider trailing inset when a row overlay renders two or more controls
+   (e.g. ChildGrid sheet-edit + delete, or StructuredData reorder + remove). */
+table
+	tr:has([data-row-trailing] button ~ button)
+	> td[data-column-cell]:not(:has(~ td[data-column-cell])) {
+	padding-inline-end: 4.5rem !important;
+}
+@media (pointer: coarse) {
+	table
+		tr:has([data-row-trailing] button ~ button)
+		> td[data-column-cell]:not(:has(~ td[data-column-cell])) {
+		padding-inline-end: calc(var(--hit-target) * 2 + 0.25rem) !important;
+	}
+}
 @media (width < 48rem) {
 	[data-child-grid] table[data-matrix] td[data-column-cell] [data-field] {
 		min-inline-size: 7.25rem;
+	}
+	[data-child-grid]
+		table[data-matrix]
+		tr:has([data-row-trailing] button ~ button)
+		td[data-column-cell]
+		[data-field] {
+		min-inline-size: 6.5rem;
 	}
 	[data-layout='grid'][data-grid-minimum='compact']:has(> [data-field-control]) {
 		grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
 		column-gap: 0.75rem;
 	}
-	/* The calendar trigger must fit beside all the date and time segments. */
+	[data-layout='grid'][data-grid-minimum='compact']:has(
+			> [data-field-control]:not([data-readonly])
+		) {
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+	}
+	/* Composite editable controls need the full row on phones so pickers, currencies,
+	   date segments, tags and file dropzones are never squeezed into a narrow half-column. */
 	:is([data-generated-fields], [data-grid-minimum], [data-section] [data-layout='grid'])
-		> [data-field-control]:has([data-date-input='instant']) {
+		> [data-field-control]:not([data-readonly]):has(
+			[data-date-input],
+			[data-money-input],
+			[data-period-input],
+			[data-time-range],
+			[data-phone-input],
+			[data-point-picker],
+			[data-tags-input],
+			[data-file-field],
+			[data-file-collection],
+			[data-slot='input-group']
+		) {
 		grid-column: 1 / -1;
 	}
 	/* Editors stand in line under a label that wraps; values read from the top, level with their labels. */
@@ -1606,12 +1710,6 @@ table:is([data-matrix], [data-inline-grid])
 	}
 	:is(dl, [data-metrics])[data-grid-minimum='compact'] > .bg-card {
 		padding: 0.625rem;
-	}
-	[data-view-trailing]:has(> [data-dense-control]) {
-		flex: 1 1 17rem;
-	}
-	[data-view-trailing] > [data-dense-control] {
-		flex: 1 1 8rem;
 	}
 	[data-view-controls] > :is([data-layout='cluster'], [data-layout='inline']) {
 		max-width: 100%;
@@ -1718,8 +1816,12 @@ table:is([data-matrix], [data-inline-grid])
 	input:not([type='checkbox']):not([type='radio']):not([type='range']),
 	textarea,
 	select,
-	[contenteditable='true'] {
+	:is([contenteditable='true'], [contenteditable=''], [contenteditable='plaintext-only']) {
 		font-size: max(1rem, 1em);
+	}
+	/* Keep CodeMirror's gutter line numbers aligned with its contenteditable lines on iOS. */
+	.cm-editor {
+		font-size: 1rem !important;
 	}
 	/* Ordinary editable selectors share the text editor's frame and baseline. */
 	[data-field-body] > [data-selector-trigger] {
@@ -1813,12 +1915,35 @@ table:is([data-matrix], [data-inline-grid])
 		> :is([data-state='active'], [aria-checked='true']):not(:focus-visible) {
 		box-shadow: none;
 	}
-	:is([data-tabs-variant='default'], [data-segmented-control][role='radiogroup'])
+	:is([data-tabs-variant='default'], [data-segmented-control][role='radiogroup']):not(
+			[data-indicator-ready='true']
+		)
 		> :is([data-state='active'], [aria-checked='true'])::before {
 		content: '';
 		position: absolute;
 		inset: 4px 0;
 		z-index: -1;
+		border-radius: var(--radius-control);
+		background: var(--surface-active);
+		box-shadow:
+			inset 0 0 0 1px var(--border-active),
+			var(--shadow-active);
+	}
+	/* Mirror the inset 4px active pill onto the gliding indicator on coarse pointers so it glides
+	   concentrically inside the 2px-inset touch track with a single clean border. */
+	:is([data-tabs-variant='default'], [data-segmented-control][role='radiogroup'])
+		> [data-active-indicator] {
+		background: transparent;
+		box-shadow: none;
+		--tw-inset-ring-shadow: 0 0 #0000;
+		--tw-ring-shadow: 0 0 #0000;
+		--tw-shadow: 0 0 #0000;
+	}
+	:is([data-tabs-variant='default'], [data-segmented-control][role='radiogroup'])
+		> [data-active-indicator]::before {
+		content: '';
+		position: absolute;
+		inset: 4px 0;
 		border-radius: var(--radius-control);
 		background: var(--surface-active);
 		box-shadow:
@@ -1840,7 +1965,13 @@ table:is([data-matrix], [data-inline-grid])
 		min-block-size: var(--hit-target);
 		min-inline-size: var(--hit-target);
 	}
-	/* a checkbox keeps its box; its 36px reaches out around it */
+	/* Top-bar and sheet chrome actions opt into full 44×44px physical touch targets. */
+	[data-touch-chrome]:not(.hit-expand),
+	[data-touch-chrome] :is(button, a[data-button], [role='button']):not(.hit-expand) {
+		min-block-size: 2.75rem;
+		min-inline-size: 2.75rem;
+	}
+	/* a checkbox keeps its 16px box; its 44px touch target reaches out around it */
 	/* Leave explicitly positioned checkboxes anchored to their card. */
 	@layer base {
 		[role='checkbox'] {
@@ -1852,23 +1983,30 @@ table:is([data-matrix], [data-inline-grid])
 		position: absolute;
 		top: 50%;
 		left: 50%;
-		inline-size: var(--hit-target);
-		block-size: var(--hit-target);
+		inline-size: max(2.75rem, var(--hit-target));
+		block-size: max(2.75rem, var(--hit-target));
 		translate: -50% -50%;
 	}
 }
 /* Tailwind gates `hover:` behind (hover: hover), so a hover-only reveal is invisible on touch.
    Show it: the affordance exists to be found, and there is no cursor to find it with. */
 @media (hover: none) {
-	[class~='group-hover:opacity-100'],
-	[class~='group-hover/cell:opacity-100'],
-	[class~='group-hover/code:opacity-100'],
-	[class~='group-hover/nav:opacity-100'],
-	[class~='group-hover/lane:opacity-100'],
-	[class~='group-hover/chart:opacity-100'],
-	[class~='group-hover/copy:opacity-100'],
-	[class~='hover:opacity-100'] {
+	:is(
+		[data-hover-reveal],
+		[class*='group-hover'][class*=':opacity-100'],
+		[class~='group-hover:opacity-100'],
+		[class~='group-hover/cell:opacity-100'],
+		[class~='group-hover/code:opacity-100'],
+		[class~='group-hover/nav:opacity-100'],
+		[class~='group-hover/lane:opacity-100'],
+		[class~='group-hover/chart:opacity-100'],
+		[class~='group-hover/copy:opacity-100'],
+		[class~='group-hover/org:opacity-100'],
+		[class~='group-hover/nested:opacity-100'],
+		[class~='hover:opacity-100']
+	):not(:disabled) {
 		opacity: 1;
+		pointer-events: auto;
 	}
 }
 /* MapLibre's controls (zoom, attribution) on our surfaces; its own stylesheet loads first with it (`map/maplibre.ts`), the
@@ -1939,6 +2077,20 @@ table:is([data-matrix], [data-inline-grid])
 [data-slot='input-group-control'] > [data-period-input] {
 	font-size: var(--text-xs);
 }
+@supports (-webkit-touch-callout: none) {
+	[data-slot='input-group-control'] > [data-period-input]:not(button),
+	[data-slot='input-group-control']
+		> [data-period-input]
+		:is(
+			input:not([type='checkbox']):not([type='radio']):not([type='range']),
+			[contenteditable='true'],
+			[contenteditable=''],
+			[contenteditable='plaintext-only'],
+			[role='spinbutton']
+		) {
+		font-size: max(1rem, 1em);
+	}
+}
 /* Several controls in one group (a unit, then its picker) share its frame: a picker keeps the width of what it shows and
    the last one fills the room left, a label or a hairline parts neighbours, and none has a frame of its own. */
 [data-slot='input-group-control']:has(> :nth-child(2)) > :is(button, [role='group']) {
@@ -1972,11 +2124,96 @@ table:is([data-matrix], [data-inline-grid])
 			}
 		}
 	}
+	/* Simple single-control prefix/suffix pairs stay single-row with long prefixes capped cleanly. */
+	[data-slot='input-group']:not(:has(> [data-slot='input-group-control'] > :nth-child(2)))
+		> [data-slot='input-group-addon'] {
+		max-inline-size: 42%;
+		min-inline-size: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	[data-slot='input-group']:not(
+			:has(> [data-slot='input-group-control'] > :nth-child(2)),
+			:has(> [data-slot='input-group-control'] > [data-selector-value]:only-child)
+		)
+		> [data-slot='input-group-addon']:not(:has(*)) {
+		display: block;
+		align-content: center;
+	}
 	@media (pointer: coarse) {
 		[data-slot='input-group']:has(
 			> [data-slot='input-group-control'] > [data-slot='input-group-addon']
 		) {
 			grid-auto-rows: var(--hit-target);
+		}
+	}
+}
+/* Multi-control groups without inline labels stack cleanly on narrow phones and inside scope popovers
+   so pickers are never crushed side by side. PhoneInput stays paired on one row. */
+@media (width < 30rem) {
+	[data-slot='input-group']:not([data-phone-input]):not(
+			:has(> [data-slot='input-group-control'] > [data-slot='input-group-addon'])
+		):has(> [data-slot='input-group-control'] > :nth-child(2)) {
+		flex-direction: column;
+		align-items: stretch;
+		width: 100%;
+		height: auto;
+		& > [data-slot='input-group-addon'] {
+			border-inline: 0;
+			border-block-end: 1px solid var(--color-border-control);
+			min-block-size: max(1.75rem, var(--hit-target));
+		}
+		& > [data-slot='input-group-control'] + [data-slot='input-group-addon'] {
+			border-block-end: 0;
+			border-block-start: 1px solid var(--color-border-control);
+		}
+		& > [data-slot='input-group-control'] {
+			flex-direction: column;
+			align-items: stretch;
+			& > :is(input, button, [role='group']) {
+				flex: none;
+				width: 100%;
+				height: max(2rem, var(--hit-target));
+				min-height: max(2rem, var(--hit-target));
+				border-inline-start: 0;
+			}
+			& > :is(input, button, [role='group']) + :is(input, button, [role='group']) {
+				border-inline-start: 0;
+				border-block-start: 1px solid var(--color-border-control);
+			}
+		}
+	}
+}
+:is([data-app-actions], [data-scope-popover])
+	[data-slot='input-group']:not([data-phone-input]):not(
+		:has(> [data-slot='input-group-control'] > [data-slot='input-group-addon'])
+	):has(> [data-slot='input-group-control'] > :nth-child(2)) {
+	flex-direction: column;
+	align-items: stretch;
+	width: 100%;
+	height: auto;
+	& > [data-slot='input-group-addon'] {
+		border-inline: 0;
+		border-block-end: 1px solid var(--color-border-control);
+		min-block-size: max(1.75rem, var(--hit-target));
+	}
+	& > [data-slot='input-group-control'] + [data-slot='input-group-addon'] {
+		border-block-end: 0;
+		border-block-start: 1px solid var(--color-border-control);
+	}
+	& > [data-slot='input-group-control'] {
+		flex-direction: column;
+		align-items: stretch;
+		& > :is(input, button, [role='group']) {
+			flex: none;
+			width: 100%;
+			height: max(2rem, var(--hit-target));
+			min-height: max(2rem, var(--hit-target));
+			border-inline-start: 0;
+		}
+		& > :is(input, button, [role='group']) + :is(input, button, [role='group']) {
+			border-inline-start: 0;
+			border-block-start: 1px solid var(--color-border-control);
 		}
 	}
 }
@@ -2060,12 +2297,21 @@ table:is([data-matrix], [data-inline-grid])
 	text-overflow: ellipsis;
 	overflow: hidden;
 }
-/* Keep an InputGroup horizontal even when placed directly inside AppHeader's stacked compact popover. */
-[data-app-actions] > [data-slot='input-group'] {
+/* Keep a single-control InputGroup (or PhoneInput) horizontal inside AppHeader's stacked compact popover. */
+[data-app-actions]
+	> [data-slot='input-group']:is(
+		[data-phone-input],
+		:not(:has(> [data-slot='input-group-control'] > :nth-child(2)))
+	) {
 	flex-direction: row;
 	align-items: stretch;
 }
-[data-app-actions] > [data-slot='input-group'] > [data-slot='input-group-addon'] {
+[data-app-actions]
+	> [data-slot='input-group']:is(
+		[data-phone-input],
+		:not(:has(> [data-slot='input-group-control'] > :nth-child(2)))
+	)
+	> [data-slot='input-group-addon'] {
 	width: auto;
 }
 
@@ -2076,6 +2322,14 @@ table:is([data-matrix], [data-inline-grid])
 	}
 	to {
 		opacity: 1;
+	}
+}
+@keyframes norbital-progress-indeterminate {
+	0% {
+		transform: translate3d(-100%, 0, 0);
+	}
+	100% {
+		transform: translate3d(260%, 0, 0);
 	}
 }
 
@@ -2102,9 +2356,165 @@ table:is([data-matrix], [data-inline-grid])
 
 /* A route change cross-fades on the motion scale; the shell starts the transition, this times it. */
 ::view-transition-old(root),
-::view-transition-new(root) {
-	animation-duration: var(--motion-base);
+::view-transition-new(root),
+::view-transition-old(shell-page),
+::view-transition-new(shell-page) {
+	animation-duration: var(--motion-fast);
 	animation-timing-function: var(--ease-out);
+}
+/* Pin the mobile top bar in place across route transitions without cross-fading or sliding it. */
+::view-transition-group(shell-header) {
+	z-index: 2;
+}
+::view-transition-old(shell-header),
+::view-transition-new(shell-header) {
+	animation: none;
+}
+::view-transition-group(shell-page) {
+	overflow: clip;
+}
+
+@keyframes norbital-vt-push-in {
+	from {
+		transform: translate3d(100%, 0, 0);
+	}
+	to {
+		transform: translate3d(0, 0, 0);
+	}
+}
+@keyframes norbital-vt-push-out {
+	from {
+		transform: translate3d(0, 0, 0);
+		opacity: 1;
+	}
+	to {
+		transform: translate3d(-16%, 0, 0);
+		opacity: 0.82;
+	}
+}
+@keyframes norbital-vt-pop-out {
+	from {
+		transform: translate3d(0, 0, 0);
+	}
+	to {
+		transform: translate3d(100%, 0, 0);
+	}
+}
+@keyframes norbital-vt-pop-in {
+	from {
+		transform: translate3d(-16%, 0, 0);
+		opacity: 0.82;
+	}
+	to {
+		transform: translate3d(0, 0, 0);
+		opacity: 1;
+	}
+}
+@keyframes norbital-vt-desktop-forward-in {
+	from {
+		opacity: 0;
+		transform: translate3d(8px, 0, 0);
+	}
+	to {
+		opacity: 1;
+		transform: translate3d(0, 0, 0);
+	}
+}
+@keyframes norbital-vt-desktop-forward-out {
+	from {
+		opacity: 1;
+		transform: translate3d(0, 0, 0);
+	}
+	to {
+		opacity: 0;
+		transform: translate3d(-6px, 0, 0);
+	}
+}
+@keyframes norbital-vt-desktop-back-in {
+	from {
+		opacity: 0;
+		transform: translate3d(-8px, 0, 0);
+	}
+	to {
+		opacity: 1;
+		transform: translate3d(0, 0, 0);
+	}
+}
+@keyframes norbital-vt-desktop-back-out {
+	from {
+		opacity: 1;
+		transform: translate3d(0, 0, 0);
+	}
+	to {
+		opacity: 0;
+		transform: translate3d(6px, 0, 0);
+	}
+}
+@keyframes norbital-vt-fade-out {
+	from {
+		opacity: 1;
+	}
+	to {
+		opacity: 0;
+	}
+}
+@keyframes norbital-vt-fade-in {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+@media (max-width: 47.999rem) and (prefers-reduced-motion: no-preference) {
+	:root[data-nav-direction='forward']::view-transition-old(shell-page) {
+		z-index: 1;
+		mix-blend-mode: normal;
+		animation: norbital-vt-push-out 185ms var(--ease-spring-snappy) both;
+	}
+	:root[data-nav-direction='forward']::view-transition-new(shell-page) {
+		z-index: 2;
+		mix-blend-mode: normal;
+		animation: norbital-vt-push-in 185ms var(--ease-spring-snappy) both;
+	}
+	:root[data-nav-direction='back']::view-transition-old(shell-page) {
+		z-index: 2;
+		mix-blend-mode: normal;
+		animation: norbital-vt-pop-out 185ms var(--ease-spring-snappy) both;
+	}
+	:root[data-nav-direction='back']::view-transition-new(shell-page) {
+		z-index: 1;
+		mix-blend-mode: normal;
+		animation: norbital-vt-pop-in 185ms var(--ease-spring-snappy) both;
+	}
+	:root[data-nav-direction='lateral']::view-transition-old(shell-page) {
+		animation: norbital-vt-fade-out 110ms var(--ease-out) both;
+	}
+	:root[data-nav-direction='lateral']::view-transition-new(shell-page) {
+		animation: norbital-vt-fade-in 110ms var(--ease-out) both;
+	}
+}
+
+@media (min-width: 48rem) and (prefers-reduced-motion: no-preference) {
+	:root[data-nav-direction='forward']::view-transition-old(shell-page) {
+		animation: norbital-vt-desktop-forward-out 110ms var(--ease-out) both;
+	}
+	:root[data-nav-direction='forward']::view-transition-new(shell-page) {
+		animation: norbital-vt-desktop-forward-in 130ms var(--ease-spring-snappy) both;
+	}
+	:root[data-nav-direction='back']::view-transition-old(shell-page) {
+		animation: norbital-vt-desktop-back-out 110ms var(--ease-out) both;
+	}
+	:root[data-nav-direction='back']::view-transition-new(shell-page) {
+		animation: norbital-vt-desktop-back-in 130ms var(--ease-spring-snappy) both;
+	}
+	:root[data-nav-direction='lateral']::view-transition-old(shell-page) {
+		animation: norbital-vt-fade-out 100ms var(--ease-out) both;
+	}
+	:root[data-nav-direction='lateral']::view-transition-new(shell-page) {
+		animation: norbital-vt-fade-in 100ms var(--ease-out) both;
+	}
 }
 
 /* Reserve the alternate label width on pending/toggled buttons without shifting siblings;
@@ -2124,7 +2534,11 @@ table:is([data-matrix], [data-inline-grid])
 
 @media (prefers-reduced-motion: reduce) {
 	::view-transition-old(root),
-	::view-transition-new(root) {
+	::view-transition-new(root),
+	::view-transition-old(shell-page),
+	::view-transition-new(shell-page),
+	::view-transition-old(shell-header),
+	::view-transition-new(shell-header) {
 		animation: none;
 	}
 	*,

@@ -74,14 +74,11 @@ A one-time code in separate digit cells: the sign-in code step. Digits only, `on
 	});
 </script>
 
-<div class={cn('relative w-fit max-w-full', className)} data-pin-input {...restProps}>
+<div class={cn('relative w-full max-w-fit', className)} data-pin-input {...restProps}>
 	<input
 		bind:this={input_ref}
 		id={input_id}
 		{name}
-		type="text"
-		inputmode="numeric"
-		autocomplete="one-time-code"
 		aria-invalid={ariaInvalid}
 		aria-describedby={describedBy}
 		{...pin.input_attrs()}
@@ -94,13 +91,13 @@ A one-time code in separate digit cells: the sign-in code step. Digits only, `on
 		}}
 		class="absolute inset-0 h-full w-full cursor-text opacity-0 disabled:cursor-not-allowed"
 	/>
-	<Inline gap="sm" class="pointer-events-none">
+	<Inline gap="sm" class="pointer-events-none w-full">
 		{#each pin.cells as cell (cell.index)}
 			<div
 				data-pin-cell={cell.index}
 				data-active={cell.is_active ? '' : undefined}
 				class={cn(
-					'flex size-11 min-w-0 items-center justify-center rounded-control border border-border-control bg-surface-input text-base font-medium tabular-nums transition-[border-color,box-shadow,background-color] outline-none',
+					'flex h-11 min-w-9 max-w-11 flex-1 basis-11 items-center justify-center rounded-control border border-border-control bg-surface-input text-base font-medium tabular-nums transition-[border-color,box-shadow,background-color] outline-none',
 					cell.is_active && 'border-ring ring-[3px] ring-ring/50 ring-inset',
 					invalid && 'border-destructive ring-ring-destructive ring-inset',
 					disabled && 'cursor-not-allowed bg-muted opacity-50',

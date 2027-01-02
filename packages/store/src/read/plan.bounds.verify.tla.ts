@@ -42,9 +42,14 @@ export function size(page: Take, table: Rows, other: Related) {
 	take = page;
 	rows = table;
 	related = other;
+	order = 'walk';
 }
-export function sort(next: Order) {
-	order = next;
+/** A sorted page's bounds turn on no count: the smallest, one between and the largest tell it. */
+export function sort(of: 'the smallest' | 'one between' | 'the largest') {
+	take = of === 'the smallest' ? 1 : of === 'one between' ? 4 : 25;
+	rows = of === 'the smallest' ? 0 : of === 'one between' ? 16 : 400;
+	related = of === 'the smallest' ? 0 : of === 'one between' ? 100 : 2500;
+	order = 'sort';
 }
 
 const stats = (): Stats => ({ take, rows, related });

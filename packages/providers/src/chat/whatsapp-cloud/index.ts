@@ -2,7 +2,7 @@
 // typing indicator answers one inbound message, which would take a message id per thread, so it is left out.
 import { download, parse as parseJson } from '../http.ts';
 import { Schema } from 'effect';
-import type { ChatConnection, ChatPlatform, Incoming } from '../adapter.ts';
+import { laterParts, type ChatConnection, type ChatPlatform, type Incoming } from '../adapter.ts';
 import { appFields, graph, pieces, verified } from '../meta.ts';
 
 const API = 'https://graph.facebook.com/v25.0';
@@ -149,8 +149,7 @@ export const whatsappCloud: ChatPlatform<'webhook'> = {
 				};
 			},
 			async send(thread, text) {
-				let id: string | undefined;
-				for (const piece of pieces(text, LIMIT)) {
+				const post = async (piece: string) => {
 					const sent = await call(
 						Schema.Struct({
 							messages: Schema.optionalKey(
@@ -170,8 +169,13 @@ export const whatsappCloud: ChatPlatform<'webhook'> = {
 							text: { preview_url: false, body: piece }
 						}
 					);
-					id = sent.messages?.[0]?.id;
-				}
+					return sent.messages?.[0]?.id;
+				};
+				const [first = '', ...rest] = pieces(text, LIMIT);
+				let id = await post(first);
+				await laterParts(async () => {
+					for (const piece of rest) id = await post(piece);
+				});
 				if (id === undefined) throw new Error('WhatsApp answered no message id');
 				return { id };
 			}

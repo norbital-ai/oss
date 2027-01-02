@@ -20,6 +20,16 @@ export const code_theme = EditorView.theme({
 		color: 'var(--foreground)',
 		backgroundColor: 'transparent'
 	},
+	'@media (pointer: coarse)': {
+		'&': {
+			fontSize: '0.875rem'
+		}
+	},
+	'@supports (-webkit-touch-callout: none)': {
+		'&': {
+			fontSize: '1rem'
+		}
+	},
 	'&.cm-focused': { outline: 'none' },
 	'.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '1.5', minHeight: 'inherit' },
 	'.cm-content': { caretColor: 'var(--foreground)', paddingRight: '10px' },

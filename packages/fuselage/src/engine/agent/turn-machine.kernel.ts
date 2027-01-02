@@ -1,5 +1,5 @@
 // Pure zero-runtime-dep turn lifecycle state machine (`turn-state.ts` and `turn-machine.verify.tla.ts`).
-import type { AiRequest, AiResponse, HostTool } from '@norbital-ai/host-api';
+import type { AiResponse, HostTool } from '@norbital-ai/host-api';
 import type { Effect, Fiber } from 'effect';
 import type { AgentQuestion } from '../../protocol/schema.ts';
 import type { EngineError } from '../errors.ts';
@@ -51,6 +51,7 @@ type Listed<T> = { readonly for: string; readonly tools: readonly T[] };
 
 export class TurnState {
 	#phase: TurnPhase = { _tag: 'Open' };
+	/** The tokens the next call is to find cached, by the call before it. */
 	#cached = 0;
 	#stalls = { count: 0, coached: false };
 	#asked = false;
@@ -61,16 +62,13 @@ export class TurnState {
 	inputs: readonly string[] = [];
 	/** The inputs whose attachments were opened. */
 	opened = this.inputs;
-	/** The inputs whose needs were looked up, and how hard the model thinks about them; unsaid, as hard as it does by itself. */
-	lookedUp: {
-		readonly inputs: readonly string[];
-		readonly effort?: AiRequest['reasoning_effort'];
-	} = {
-		inputs: this.inputs
-	};
+	/** The inputs whose needs were looked up. */
+	lookedUp = this.inputs;
 	/** Who the turn serves (`audienceOf`), once its first step resolved its sender. */
 	audience: Audience | null = null;
 	steps = 0;
+	/** Whether the turn settled its conversation itself: one that lost it, to a stop or another turn, has no end to tell. */
+	left: 'settled' | 'cut' = 'cut';
 	typing: Typing = { _tag: 'Due' };
 	compaction: Compaction = { _tag: 'Available', count: 0 };
 	/** The tokens the last model call read; 0 after a checkpoint. */
@@ -179,9 +177,13 @@ export class TurnState {
 		this.#stalls = { count: count + 1, coached: coached || writingCall };
 		return writingCall && !coached ? 'smaller' : 'again';
 	}
+	/** The conversation's last call, an earlier turn's, read `tokens`: this turn's first finds them cached. */
+	follows(tokens: number): void {
+		if (this.usage.calls === 0) this.#cached = tokens;
+	}
 	/**
-	 * Adds one call's usage. Answers whether its cache read fell under half the last one: the prefix is append-only, so
-	 * that is a rewrite to find (or a provider switch).
+	 * Adds one call's usage. Answers whether its cache read fell under half of what the conversation's last call left: the
+	 * prefix is append-only, so that is a rewrite to find (or a provider switch, or a cache that ran out).
 	 */
 	spend(used: AiResponse['usage']): boolean {
 		const { usage } = this;

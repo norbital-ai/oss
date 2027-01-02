@@ -187,6 +187,7 @@
 	import ToolbarSearch from './toolbar/ToolbarSearch.svelte';
 	import { provide_toolbar_scope } from './toolbar/scope-context.js';
 	import { computeTrailingCollapse } from '../behaviors/overflow.kernel.js';
+	import { scrollAffordance } from '../layout/scroll-affordance.svelte.js';
 	import { download_text_file } from '../utilities/download.js';
 	import { toast } from '../toast/toast.svelte.js';
 	import Spinner from '../primitives/spinner/spinner.svelte';
@@ -939,6 +940,90 @@
 	let trailingOpen = $state(false);
 	let trailingNeededWidth = 0;
 	let trailingNarrow = narrowViewport.current;
+	let integratedCompact = $state(false);
+	let trailingActiveCount = $state(0);
+	let trailingShelf = $state<HTMLElement | null>(null);
+	let trailingContent = $state<HTMLElement | null>(null);
+	let controlsShelf = $state<HTMLElement | null>(null);
+	let controlsContent = $state<HTMLElement | null>(null);
+
+	const countActiveControls = (root: HTMLElement | null): number => {
+		if (root === null) return 0;
+		const matches = root.querySelectorAll(
+			'[aria-pressed="true"], [data-active="true"], [data-state="on"], [data-active-count], input:checked'
+		);
+		let total = 0;
+		for (const el of matches) {
+			const explicit = Number(el.getAttribute('data-active-count'));
+			total += Number.isFinite(explicit) && explicit > 0 ? explicit : 1;
+		}
+		return total;
+	};
+
+	const refreshFoldedIndicators = () => {
+		trailingActiveCount =
+			countActiveControls(trailingContent) +
+			(integrated && integratedCompact ? countActiveControls(controlsContent) : 0);
+	};
+
+	const observeToolbarWidth: Attachment<HTMLElement> = (el) => {
+		let frame = 0;
+		const check = () => {
+			const w = el.clientWidth;
+			if (w <= 0) return;
+			const next = w < 448;
+			if (next !== integratedCompact) {
+				integratedCompact = next;
+				refreshFoldedIndicators();
+			}
+		};
+		const schedule = () => {
+			if (frame !== 0) return;
+			frame = requestAnimationFrame(() => {
+				frame = 0;
+				check();
+			});
+		};
+		check();
+		const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null;
+		observer?.observe(el);
+		return () => {
+			if (frame !== 0) cancelAnimationFrame(frame);
+			observer?.disconnect();
+		};
+	};
+
+	const watchFoldedActivity: Attachment<HTMLElement> = (el) => {
+		const refresh = () => refreshFoldedIndicators();
+		el.addEventListener('change', refresh, true);
+		el.addEventListener('click', refresh, true);
+		return () => {
+			el.removeEventListener('change', refresh, true);
+			el.removeEventListener('click', refresh, true);
+		};
+	};
+
+	const adoptNode =
+		(
+			getNode: () => HTMLElement | null,
+			getShelf: () => HTMLElement | null,
+			inPopover = false
+		): Attachment<HTMLElement> =>
+		(host) => {
+			const node = getNode();
+			const shelf = getShelf();
+			if (node === null) return;
+			node.dataset.toolbarInPopover = inPopover ? 'true' : '';
+			host.append(node);
+			refreshFoldedIndicators();
+			return () => {
+				if (node.parentNode === host && shelf !== null) {
+					delete node.dataset.toolbarInPopover;
+					shelf.append(node);
+				}
+			};
+		};
+
 	const trailingSlot: Attachment<HTMLElement> = (el) => {
 		let frame = 0;
 		const measure = () => {
@@ -966,7 +1051,10 @@
 					neededWidth: needed > room + 1 ? needed : 0,
 					currentlyCollapsed: false
 				});
-				if (next) trailingCollapsed = true;
+				if (next) {
+					trailingCollapsed = true;
+					refreshFoldedIndicators();
+				}
 			} else {
 				const next = computeTrailingCollapse({
 					room,
@@ -1124,7 +1212,7 @@
 							data-grant="conditional"
 							onclick={create}
 						>
-							<Glyph name="plus" class="size-4 shrink-0" /><span class="hidden truncate sm:inline"
+							<Glyph name="plus" class="size-4 shrink-0" /><span class="hidden truncate @sm:inline"
 								>{on_add ? msg(words, 'table.add') : msg(words, 'table.new')}</span
 							>
 						</Button>
@@ -1144,7 +1232,7 @@
 					data-grant="allow"
 					onclick={create}
 				>
-					<Glyph name="plus" class="size-4 shrink-0" /><span class="hidden truncate sm:inline"
+					<Glyph name="plus" class="size-4 shrink-0" /><span class="hidden truncate @sm:inline"
 						>{on_add ? msg(words, 'table.add') : msg(words, 'table.new')}</span
 					>
 				</Button>
@@ -1167,7 +1255,7 @@
 							data-view-new
 							data-grant="denied"
 						>
-							<Glyph name="plus" class="size-4 shrink-0" /><span class="hidden truncate sm:inline"
+							<Glyph name="plus" class="size-4 shrink-0" /><span class="hidden truncate @sm:inline"
 								>{on_add ? msg(words, 'table.add') : msg(words, 'table.new')}</span
 							>
 						</Button>
@@ -1177,12 +1265,38 @@
 		{/if}
 	{/snippet}
 	<div
+		{@attach observeToolbarWidth}
 		class={integrated
 			? '@container flex min-w-0 flex-col'
 			: '@container flex min-w-0 flex-col gap-1.5'}
 		data-view-toolbar
 		data-toolbar-integrated={integrated || undefined}
 	>
+		{#if cfg.trailing}
+			<div bind:this={trailingShelf} hidden>
+				<div
+					bind:this={trailingContent}
+					{@attach watchFoldedActivity}
+					class={[
+						'flex min-w-0 flex-nowrap items-center gap-1 data-[toolbar-in-popover=true]:w-full data-[toolbar-in-popover=true]:flex-col data-[toolbar-in-popover=true]:items-stretch data-[toolbar-in-popover=true]:gap-2 data-[toolbar-in-popover=true]:[&>*]:w-full data-[toolbar-in-popover=true]:[&>*]:max-w-full',
+						managedScopeCount > 0 ? 'flex-1 justify-end' : 'shrink-0'
+					]}
+				>
+					{@render cfg.trailing()}
+				</div>
+			</div>
+		{/if}
+		{#if integrated && cfg.controls}
+			<div bind:this={controlsShelf} hidden>
+				<div
+					bind:this={controlsContent}
+					{@attach watchFoldedActivity}
+					class="flex min-w-0 shrink-0 flex-wrap items-center gap-1.5 data-[toolbar-in-popover=true]:w-full data-[toolbar-in-popover=true]:flex-col data-[toolbar-in-popover=true]:items-stretch data-[toolbar-in-popover=true]:gap-2 data-[toolbar-in-popover=true]:[&>*]:w-full data-[toolbar-in-popover=true]:[&>*]:max-w-full"
+				>
+					{@render cfg.controls()}
+				</div>
+			</div>
+		{/if}
 		{#each files.filter((f) => f.import) as f (f.name)}<input
 				bind:this={pickers[f.name]}
 				type="file"
@@ -1191,7 +1305,117 @@
 				data-view-import={f.name}
 				onchange={(e) => importFile(f.name, e.currentTarget.files?.[0])}
 			/>{/each}
+		{#snippet searchPanelBody()}
+			{#if chosen?.input !== undefined}
+				<!-- a search index: its input fields' own editors under the chip, two to a row (a custom datatype's editor
+				     takes the row), run on submit as the view's `{ search: { <index>: input } }` read -->
+				<form
+					class="border-border grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] items-start gap-2 border-t px-2.5 py-2.5"
+					data-similar-input={index}
+					onsubmit={(e) => {
+						e.preventDefault();
+						if (ready) on_probe?.({ index: chosen.name, input: values });
+					}}
+				>
+					{#each Object.entries(chosen.input) as [f, k] (f)}
+						<div
+							class="grid min-w-0 gap-1 text-xs {k.kind === 'custom' ? 'col-span-full' : ''}"
+							data-similar-field={f}
+						>
+							<span class="text-muted-foreground">{k.label ?? humanize(f)}</span>
+							<Editor
+								{ctx}
+								kind={k}
+								value={values[f] ?? null}
+								on_change={(v) => (values = { ...values, [f]: v })}
+								name={f}
+							/>
+						</div>
+					{/each}
+					<Button
+						type="submit"
+						class="col-span-full justify-self-end"
+						disabled={!ready}
+						data-similar-run><Glyph name="search" />{t('searchRun')}</Button
+					>
+				</form>
+			{:else if picking}
+				<div
+					id={searchListbox.id}
+					class="border-border grid min-w-0 gap-0.5 border-t p-1.5"
+					role="listbox"
+					data-search-indexes
+				>
+					{#if menuOf.length === 0}<p
+							class="text-muted-foreground px-2 py-1.5 text-sm"
+							data-search-none
+						>
+							{indexes.length === 0 ? t('searchNone') : t('noResults')}
+						</p>{/if}
+					{#each menuOf as i, at (i.name)}
+						{@const opt = searchListbox.option_attrs(i.name)}
+						<button
+							id={opt.id}
+							type="button"
+							role="option"
+							aria-selected={at === searchActive}
+							data-highlighted={opt['data-highlighted']}
+							class={cn(
+								'hover:bg-accent min-w-0 rounded-sm px-2 py-1.5 text-left text-sm disabled:cursor-not-allowed disabled:opacity-60 pointer-coarse:min-h-9',
+								at === searchActive && 'bg-accent'
+							)}
+							disabled={i.why !== null}
+							title={i.why ?? i.hint}
+							onmousemove={() => {
+								if (i.why === null) searchListbox.highlight(i.name);
+							}}
+							onclick={() => pick(i)}
+							data-active={at === searchActive ? 'true' : undefined}
+							data-search-option={i.name}
+						>
+							<span class="block font-medium">/{i.name}</span><span
+								class="text-muted-foreground block truncate text-xs">{i.why ?? i.hint}</span
+							>
+						</button>
+					{/each}
+				</div>
+			{:else if index === null && text === '' && ((lexical && fieldsSearched.length > 3) || indexes.length > 0)}
+				<!-- extra searchable fields beyond the 3 shown in the placeholder, and the commands `/` offers -->
+				<div
+					class="border-border text-muted-foreground grid min-w-0 gap-1.5 border-t px-2.5 py-2 text-xs"
+					data-search-help
+				>
+					{#if lexical && fieldsSearched.length > 3}
+						<p data-search-fields>
+							{t('searchFields').replace('{fields}', fieldsSearched.join(', '))}
+						</p>
+					{/if}
+					{#if indexes.length > 0}
+						<p class="font-medium">{t('searchCommands')}</p>
+						{#each indexes as i (i.name)}
+							<button
+								type="button"
+								class="hover:bg-accent hover:text-foreground -mx-1 flex min-w-0 items-baseline gap-2 rounded-sm px-1 py-0.5 text-left disabled:cursor-not-allowed disabled:opacity-60 pointer-coarse:min-h-9 pointer-coarse:items-center"
+								disabled={i.why !== null}
+								title={i.why ?? i.hint}
+								onclick={() => pick(i)}
+								data-search-command={i.name}
+							>
+								<span class="text-foreground shrink-0 font-mono">/{i.name}</span><span
+									class="min-w-0 flex-1 truncate">{i.why ?? i.hint}</span
+								>
+							</button>
+						{/each}
+					{/if}
+				</div>
+			{/if}
+		{/snippet}
 		{#if integrated}
+			{@const integratedFolded =
+				(trailingCollapsed && managedScopeCount === 0) || integratedCompact}
+			{@const integratedOverflowHasItems =
+				(cfg.trailing !== undefined && managedScopeCount === 0 && integratedFolded) ||
+				(cfg.controls !== undefined && integratedCompact)}
 			<div
 				role={toolbarRoot.role}
 				aria-label={toolbarLabel || undefined}
@@ -1222,14 +1446,19 @@
 						trigger_attach={toolbar.item('filter')}
 					/>
 				{/if}
-				{#if cfg.controls}
-					<div class="flex shrink-0 flex-wrap items-center gap-1.5" data-view-controls>
-						{@render cfg.controls()}
-					</div>
-				{/if}
-				{#if canSearch && indexes.length === 0}
+				{#if cfg.controls && !integratedCompact}
 					<div
-						class="flex h-8 min-w-36 flex-1 items-center gap-1.5 rounded-sm border border-border-control bg-surface-input px-2 focus-within:border-ring/70"
+						class="flex shrink-0 flex-wrap items-center gap-1.5"
+						data-view-controls
+						{@attach adoptNode(
+							() => controlsContent,
+							() => controlsShelf
+						)}
+					></div>
+				{/if}
+				{#if canSearch && indexes.length === 0 && !integratedCompact}
+					<div
+						class="flex min-h-8 min-w-36 flex-1 items-center gap-1.5 rounded-sm border border-border-control bg-surface-input px-2 pointer-coarse:min-h-9 focus-within:border-ring/70"
 					>
 						<Glyph name="search" class="size-3.5 shrink-0 text-muted-foreground" />
 						<input
@@ -1238,6 +1467,9 @@
 							{@attach toolbar.item('search')}
 							class="h-full min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground [@media(pointer:coarse)]:text-base"
 							type="search"
+							inputmode="search"
+							enterkeyhint="search"
+							autocomplete="off"
 							placeholder={cfg.search_placeholder ?? searchHint}
 							aria-label={cfg.search_placeholder ?? searchHint}
 							value={text}
@@ -1247,7 +1479,7 @@
 						{#if text !== ''}
 							<button
 								type="button"
-								class="grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+								class="hit-expand grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground transition-colors [--hit-target:0px] hover:bg-surface-hover hover:text-foreground active:bg-accent"
 								aria-label={t('searchClear')}
 								onclick={clear}
 							>
@@ -1260,7 +1492,7 @@
 						<ToolbarSearch
 							bind:open={searchOpen}
 							active={searching}
-							label={searchHint}
+							label={cfg.search_placeholder ?? searchHint}
 							trigger_attrs={toolbarItemAttrs('search')}
 							trigger_attach={toolbar.item('search')}
 							panel_class={chosen?.input === undefined
@@ -1281,7 +1513,7 @@
 									>
 										/{index}<button
 											type="button"
-											class="hover:bg-background grid size-4 place-items-center rounded-full"
+											class="hit-expand hover:bg-background active:bg-accent grid size-4 place-items-center rounded-full [--hit-target:0px]"
 											aria-label={t('searchClear')}
 											onclick={clear}><Glyph name="x" class="size-3" /></button
 										>
@@ -1292,6 +1524,9 @@
 										bind:this={box}
 										class="placeholder:text-muted-foreground h-9 min-w-0 flex-1 bg-transparent text-xs outline-none"
 										type="search"
+										inputmode="search"
+										enterkeyhint="search"
+										autocomplete="off"
 										role="combobox"
 										aria-autocomplete="list"
 										aria-controls={searchListbox.id}
@@ -1300,9 +1535,9 @@
 										placeholder={index === 'semantic'
 											? t('searchMeaning')
 											: lexical
-												? `${searchHint}${indexes.length > 0 ? ` · ${t('searchCommands')}` : ''}`
+												? `${cfg.search_placeholder ?? searchHint}${indexes.length > 0 ? ` · ${t('searchCommands')}` : ''}`
 												: t('searchPick')}
-										aria-label={searchHint}
+										aria-label={cfg.search_placeholder ?? searchHint}
 										value={text}
 										oninput={(e) => typing(e.currentTarget.value)}
 										onkeydown={(e) => {
@@ -1312,8 +1547,19 @@
 										}}
 										data-search
 									/>
+									{#if text !== ''}
+										<button
+											type="button"
+											class="hit-expand text-muted-foreground hover:bg-surface-hover hover:text-foreground active:bg-accent grid size-5 shrink-0 place-items-center rounded-sm transition-colors [--hit-target:0px]"
+											aria-label={t('searchClear')}
+											onclick={clear}
+										>
+											<Glyph name="x" class="size-3" />
+										</button>
+									{/if}
 								{/if}
 							</div>
+							{@render searchPanelBody()}
 						</ToolbarSearch>
 					{/if}
 					<span class="flex-1"></span>
@@ -1322,10 +1568,10 @@
 					<span
 						data-view-locked
 						title={locked}
-						class="border-border bg-muted/50 text-muted-foreground inline-flex h-8 shrink-0 items-center gap-1 rounded-sm border px-2 text-micro font-medium"
+						class="border-border bg-muted/50 text-muted-foreground inline-flex h-8 max-w-[9rem] shrink-0 items-center gap-1 rounded-sm border px-2 text-micro font-medium"
 					>
 						<Glyph name="lock" class="size-2.5 shrink-0" />
-						<span>{locked}</span>
+						<span class="truncate">{locked}</span>
 					</span>
 				{/if}
 				{#if about}
@@ -1334,7 +1580,7 @@
 							{...toolbarItemAttrs('about')}
 							{@attach toolbar.item('about')}
 							class={[
-								'grid size-8 shrink-0 place-items-center rounded-sm border border-border bg-card transition-colors hover:bg-surface-hover hover:text-foreground',
+								'grid size-8 shrink-0 place-items-center rounded-sm border border-border bg-card transition-colors hover:bg-surface-hover hover:text-foreground active:scale-[0.98] active:bg-surface-hover',
 								cfg.error ? 'text-destructive' : 'text-muted-foreground'
 							]}
 							aria-label={msg(words, 'view.about', {
@@ -1352,9 +1598,85 @@
 						</Popover.Content>
 					</Popover.Root>
 				{/if}
-				{#if cfg.trailing}
-					<div class="flex shrink-0 flex-wrap items-center gap-1.5" data-view-trailing>
-						{@render cfg.trailing()}
+				{#if cfg.trailing || integratedOverflowHasItems}
+					<div
+						{@attach trailingSlot}
+						class="flex min-w-0 shrink-0 flex-nowrap items-center justify-end gap-1.5 overflow-x-clip"
+						data-view-trailing
+						data-trailing-collapsed={integratedOverflowHasItems ? 'true' : undefined}
+					>
+						{#if integratedOverflowHasItems}
+							<Popover.Root
+								bind:open={trailingOpen}
+								on_open_change={() => refreshFoldedIndicators()}
+							>
+								<Popover.Trigger>
+									{#snippet child({ props })}
+										<Button
+											{...props}
+											type="button"
+											variant={trailingActiveCount > 0 ? 'secondary' : 'outline'}
+											size={trailingActiveCount > 0 ? 'default' : 'icon'}
+											class={cn(
+												'relative shrink-0',
+												trailingActiveCount > 0 && 'border-brand/40 text-brand-text gap-1 px-2'
+											)}
+											aria-label={trailingActiveCount > 0
+												? `${t('moreFilters')} (${trailingActiveCount})`
+												: t('moreFilters')}
+											title={t('moreFilters')}
+											data-view-trailing-more
+											data-active-count={trailingActiveCount > 0 ? trailingActiveCount : undefined}
+										>
+											<Glyph name="more" class="size-4 shrink-0" />
+											{#if trailingActiveCount > 0}
+												<span class="text-xs font-semibold tabular-nums">{trailingActiveCount}</span
+												>
+											{:else}
+												<span
+													aria-hidden="true"
+													class="bg-brand absolute top-1.5 right-1.5 size-1.5 rounded-full"
+												></span>
+											{/if}
+										</Button>
+									{/snippet}
+								</Popover.Trigger>
+								<Popover.Content
+									align="end"
+									class="flex max-h-[min(70dvh,32rem)] w-[min(22rem,calc(100vw-1rem))] flex-col gap-2 overflow-y-auto p-3"
+									data-view-trailing-popover
+								>
+									{#if cfg.controls && integratedCompact}
+										<div
+											class="min-w-0 w-full"
+											{@attach adoptNode(
+												() => controlsContent,
+												() => controlsShelf,
+												true
+											)}
+										></div>
+									{/if}
+									{#if cfg.trailing && managedScopeCount === 0}
+										<div
+											class="min-w-0 w-full"
+											{@attach adoptNode(
+												() => trailingContent,
+												() => trailingShelf,
+												true
+											)}
+										></div>
+									{/if}
+								</Popover.Content>
+							</Popover.Root>
+						{:else if cfg.trailing}
+							<div
+								class="flex shrink-0 items-center"
+								{@attach adoptNode(
+									() => trailingContent,
+									() => trailingShelf
+								)}
+							></div>
+						{/if}
 					</div>
 				{/if}
 				{#if menu}
@@ -1372,7 +1694,7 @@
 									{@attach menuOpen ? undefined : foldedItems}
 									{@attach toolbar.item('actions')}
 									data-view-actions
-									class="grid size-8 shrink-0 place-items-center rounded-sm border border-border bg-card text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+									class="grid size-8 shrink-0 place-items-center rounded-sm border border-border bg-card text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground active:scale-[0.98] active:bg-surface-hover"
 								>
 									{#if pending}<Spinner label={msg(words, 'view.running')} />{:else}<Glyph
 											name="more"
@@ -1419,7 +1741,7 @@
 						data-grant={createGrant === 'conditional' ? 'conditional' : 'allow'}
 						onclick={create}
 					>
-						<Glyph name="plus" class="size-3.5 shrink-0" /><span
+						<Glyph name="plus" class="size-3.5 shrink-0" /><span class="hidden truncate @sm:inline"
 							>{on_add ? msg(words, 'table.add') : msg(words, 'table.new')}</span
 						>
 					</Button>
@@ -1427,7 +1749,8 @@
 			</div>
 			{#if chips.length > 0 || (view?.order.length ?? 0) > 0}
 				<div
-					class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-muted/20 px-2.5 py-1.5 text-xs"
+					{@attach scrollAffordance()}
+					class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-muted/20 px-2.5 py-1.5 text-xs max-md:flex-nowrap max-md:overflow-x-auto max-md:[&>*]:shrink-0"
 					data-view-chips
 				>
 					{#each chips as c (c.i)}
@@ -1438,7 +1761,7 @@
 							<FilterSummary parts={c.parts} />
 							<button
 								type="button"
-								class="text-muted-foreground transition-colors hover:text-foreground"
+								class="hit-expand text-muted-foreground transition-colors hover:text-foreground active:text-foreground"
 								aria-label={msg(words, 'view.removeFilter')}
 								onclick={() => view?.setRows(view.rows.filter((_, j) => j !== c.i))}>×</button
 							>
@@ -1456,7 +1779,7 @@
 							>
 							<button
 								type="button"
-								class="text-muted-foreground transition-colors hover:text-foreground"
+								class="hit-expand text-muted-foreground transition-colors hover:text-foreground active:text-foreground"
 								aria-label={msg(words, 'view.removeSort')}
 								onclick={() => view?.setOrder(view.order.filter((_, j) => j !== i))}>×</button
 							>
@@ -1464,7 +1787,7 @@
 					{/each}
 					<button
 						type="button"
-						class="text-xs text-muted-foreground transition-colors hover:text-foreground"
+						class="hit-expand text-xs text-muted-foreground transition-colors hover:text-foreground active:text-foreground"
 						onclick={() => view?.clear()}
 					>
 						{msg(words, 'view.clearAll')}
@@ -1503,7 +1826,8 @@
 				<div class="contents">
 					{#if title}<h2
 							class={[
-								'min-w-0 truncate text-sm font-semibold max-md:text-base',
+								'truncate text-sm font-semibold max-md:text-base',
+								title.length > 8 ? 'min-w-[min(6rem,45%)]' : 'shrink-0',
 								cfg.error && 'text-destructive'
 							]}
 							data-view-title
@@ -1514,10 +1838,10 @@
 						<span
 							data-view-locked
 							title={locked}
-							class="border-border bg-muted/50 text-muted-foreground inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-medium"
+							class="border-border bg-muted/50 text-muted-foreground inline-flex max-w-[9rem] shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-medium"
 						>
 							<Glyph name="lock" class="size-2.5 shrink-0" />
-							<span>{locked}</span>
+							<span class="truncate">{locked}</span>
 						</span>
 					{/if}
 					{#if about}
@@ -1625,7 +1949,7 @@
 								>
 									/{index}<button
 										type="button"
-										class="hover:bg-background grid size-4 place-items-center rounded-full"
+										class="hit-expand hover:bg-background active:bg-accent grid size-4 place-items-center rounded-full [--hit-target:0px]"
 										aria-label={t('searchClear')}
 										onclick={clear}><Glyph name="x" class="size-3" /></button
 									>
@@ -1636,6 +1960,9 @@
 									bind:this={box}
 									class="placeholder:text-muted-foreground h-9 min-w-0 flex-1 bg-transparent text-xs outline-none"
 									type="search"
+									inputmode="search"
+									enterkeyhint="search"
+									autocomplete="off"
 									role="combobox"
 									aria-autocomplete="list"
 									aria-controls={searchListbox.id}
@@ -1658,109 +1985,7 @@
 								/>
 							{/if}
 						</div>
-						{#if chosen?.input !== undefined}
-							<!-- a search index: its input fields' own editors under the chip, two to a row (a custom datatype's editor
-							     takes the row), run on submit as the view's `{ search: { <index>: input } }` read -->
-							<form
-								class="border-border grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] items-start gap-2 border-t px-2.5 py-2.5"
-								data-similar-input={index}
-								onsubmit={(e) => {
-									e.preventDefault();
-									if (ready) on_probe?.({ index: chosen.name, input: values });
-								}}
-							>
-								{#each Object.entries(chosen.input) as [f, k] (f)}
-									<div
-										class="grid min-w-0 gap-1 text-xs {k.kind === 'custom' ? 'col-span-full' : ''}"
-										data-similar-field={f}
-									>
-										<span class="text-muted-foreground">{k.label ?? humanize(f)}</span>
-										<Editor
-											{ctx}
-											kind={k}
-											value={values[f] ?? null}
-											on_change={(v) => (values = { ...values, [f]: v })}
-											name={f}
-										/>
-									</div>
-								{/each}
-								<Button
-									type="submit"
-									class="col-span-full justify-self-end"
-									disabled={!ready}
-									data-similar-run><Glyph name="search" />{t('searchRun')}</Button
-								>
-							</form>
-						{:else if picking}
-							<div
-								id={searchListbox.id}
-								class="border-border grid min-w-0 gap-0.5 border-t p-1.5"
-								role="listbox"
-								data-search-indexes
-							>
-								{#if menuOf.length === 0}<p
-										class="text-muted-foreground px-2 py-1.5 text-sm"
-										data-search-none
-									>
-										{indexes.length === 0 ? t('searchNone') : t('noResults')}
-									</p>{/if}
-								{#each menuOf as i, at (i.name)}
-									{@const opt = searchListbox.option_attrs(i.name)}
-									<button
-										id={opt.id}
-										type="button"
-										role="option"
-										aria-selected={at === searchActive}
-										data-highlighted={opt['data-highlighted']}
-										class={cn(
-											'hover:bg-accent min-w-0 rounded-sm px-2 py-1.5 text-left text-sm disabled:cursor-not-allowed disabled:opacity-60',
-											at === searchActive && 'bg-accent'
-										)}
-										disabled={i.why !== null}
-										title={i.why ?? i.hint}
-										onmousemove={() => {
-											if (i.why === null) searchListbox.highlight(i.name);
-										}}
-										onclick={() => pick(i)}
-										data-active={at === searchActive ? 'true' : undefined}
-										data-search-option={i.name}
-									>
-										<span class="block font-medium">/{i.name}</span><span
-											class="text-muted-foreground block truncate text-xs">{i.why ?? i.hint}</span
-										>
-									</button>
-								{/each}
-							</div>
-						{:else if index === null && text === '' && ((lexical && fieldsSearched.length > 3) || indexes.length > 0)}
-							<!-- extra searchable fields beyond the 3 shown in the placeholder, and the commands `/` offers -->
-							<div
-								class="border-border text-muted-foreground grid min-w-0 gap-1.5 border-t px-2.5 py-2 text-xs"
-								data-search-help
-							>
-								{#if lexical && fieldsSearched.length > 3}
-									<p data-search-fields>
-										{t('searchFields').replace('{fields}', fieldsSearched.join(', '))}
-									</p>
-								{/if}
-								{#if indexes.length > 0}
-									<p class="font-medium">{t('searchCommands')}</p>
-									{#each indexes as i (i.name)}
-										<button
-											type="button"
-											class="hover:bg-accent hover:text-foreground -mx-1 flex min-w-0 items-baseline gap-2 rounded-sm px-1 py-0.5 text-left disabled:cursor-not-allowed disabled:opacity-60"
-											disabled={i.why !== null}
-											title={i.why ?? i.hint}
-											onclick={() => pick(i)}
-											data-search-command={i.name}
-										>
-											<span class="text-foreground shrink-0 font-mono">/{i.name}</span><span
-												class="min-w-0 flex-1 truncate">{i.why ?? i.hint}</span
-											>
-										</button>
-									{/each}
-								{/if}
-							</div>
-						{/if}
+						{@render searchPanelBody()}
 					</ToolbarSearch>
 				{/if}
 				{#if canFilter && view !== undefined}<ViewPopover
@@ -1836,39 +2061,71 @@
 							: undefined}
 					>
 						{#if trailingCollapsed && managedScopeCount === 0}
-							<Popover.Root bind:open={trailingOpen}>
+							<Popover.Root
+								bind:open={trailingOpen}
+								on_open_change={() => refreshFoldedIndicators()}
+							>
 								<Popover.Trigger>
 									{#snippet child({ props })}
 										<Button
 											{...props}
 											type="button"
-											variant="outline"
-											size="icon"
-											class="shrink-0"
-											aria-label={t('moreFilters')}
+											variant={trailingActiveCount > 0 ? 'secondary' : 'outline'}
+											size={trailingActiveCount > 0 ? 'default' : 'icon'}
+											class={cn(
+												'relative shrink-0',
+												trailingActiveCount > 0 && 'border-brand/40 text-brand-text gap-1 px-2'
+											)}
+											aria-label={trailingActiveCount > 0
+												? `${t('moreFilters')} (${trailingActiveCount})`
+												: t('moreFilters')}
 											title={t('moreFilters')}
 											data-view-trailing-more
+											data-active-count={trailingActiveCount > 0 ? trailingActiveCount : undefined}
 										>
 											<Glyph name="more" class="size-4 shrink-0" />
+											{#if trailingActiveCount > 0}
+												<span class="text-xs font-semibold tabular-nums">{trailingActiveCount}</span
+												>
+											{:else}
+												<span
+													aria-hidden="true"
+													class="bg-brand absolute top-1.5 right-1.5 size-1.5 rounded-full"
+												></span>
+											{/if}
 										</Button>
 									{/snippet}
 								</Popover.Trigger>
 								<Popover.Content
 									align="end"
-									class="flex max-h-[min(70dvh,32rem)] w-[min(22rem,calc(100vw-1rem))] flex-col gap-2 overflow-y-auto p-3 [&>*]:w-full [&>*]:max-w-full"
+									class="flex max-h-[min(70dvh,32rem)] w-[min(22rem,calc(100vw-1rem))] flex-col gap-2 overflow-y-auto p-3"
 									data-view-trailing-popover
 								>
-									{@render cfg.trailing()}
+									<div
+										class="min-w-0 w-full"
+										{@attach adoptNode(
+											() => trailingContent,
+											() => trailingShelf,
+											true
+										)}
+									></div>
 								</Popover.Content>
 							</Popover.Root>
 						{:else}
-							{@render cfg.trailing()}
+							<div
+								class="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-1"
+								{@attach adoptNode(
+									() => trailingContent,
+									() => trailingShelf
+								)}
+							></div>
 						{/if}
 					</div>{/if}
 				{#if !headingAction}{@render createAction()}{/if}
 			</div>
 			{#if chips.length > 0 || (view?.order.length ?? 0) > 0}
 				<div
+					{@attach scrollAffordance()}
 					class="flex flex-wrap items-center gap-1 text-xs max-md:flex-nowrap max-md:overflow-x-auto max-md:snap-x max-md:snap-proximity max-md:[&>*]:shrink-0 max-md:[&>*]:snap-start"
 					data-view-chips
 				>

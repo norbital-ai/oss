@@ -13,15 +13,6 @@ export type Var = { readonly _tag: 'Var'; readonly text: string };
 export type Operand = Field | Var;
 /** A value position: a literal or an operand. */
 export type Arg = Lit | Operand;
-/**
- * Inside a keyed read (`ctx.read({ … })`): the values of `field` across the rows an EARLIER member of the same read
- * answered, resolved inside the one statement.
- */
-export type MemberRef = {
-	readonly _tag: 'Member';
-	readonly member: string;
-	readonly field: string;
-};
 
 /**
  * A row's state with one of its model's write syncs: the first of these that a connection's latest delivery of the row
@@ -64,7 +55,7 @@ export type Pred =
 			readonly t: 'in';
 			readonly field: string;
 			readonly negated: boolean;
-			readonly args: readonly Json[] | Operand | MemberRef;
+			readonly args: readonly Json[] | Operand;
 	  }
 	| { readonly t: 'null'; readonly field: string; readonly is: boolean }
 	| { readonly t: 'has'; readonly field: string; readonly arg: Json }
@@ -249,7 +240,7 @@ export type Bucket = {
 	readonly unit?: 'day' | 'week' | 'month' | 'quarter' | 'year' | undefined;
 };
 // ── reads (discriminant `kind`) ──
-/** A list read; `member` and `cte` name a keyed read's member and its rows in the composed statement. */
+/** A list read. */
 export type ListRead = {
 	readonly kind: 'read';
 	readonly model: string;
@@ -264,8 +255,6 @@ export type ListRead = {
 	readonly page: PageIR;
 	/** Also count every row the read matches (scope, `where`, search), its page and cursor aside: the answer's `total`. */
 	readonly total?: true | undefined;
-	readonly member?: string | undefined;
-	readonly cte?: string | undefined;
 };
 /** The reads the store compiles to one statement each. */
 export type ReadIR =
@@ -276,8 +265,6 @@ export type ReadIR =
 			readonly query?: string | undefined;
 			readonly id: string;
 			readonly select: SelectIR;
-			readonly member?: string | undefined;
-			readonly cte?: string | undefined;
 	  }
 	| (Measures & {
 			readonly kind: 'aggregate';

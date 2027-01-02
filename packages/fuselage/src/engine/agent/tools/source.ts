@@ -1,3 +1,4 @@
+import { isJsonObject } from '@norbital-ai/store';
 import { Effect } from 'effect';
 import {
 	Port,
@@ -9,7 +10,7 @@ import { FuselageError } from '../../../protocol/errors.ts';
 import { readsAny } from '../../access/authority.ts';
 import type { ToolAnswer } from '../ai.ts';
 import { sourceLines } from '../ingest.ts';
-import { given, isObj } from '../json.ts';
+import { given } from '../json.ts';
 import { globSource, grepSource, listSource, readSource } from './definitions.ts';
 import {
 	directoryPage,
@@ -61,7 +62,6 @@ const treeOf = (source: WorkspacePort): Tree => ({
 });
 
 function* readPath(tree: Tree, i: InputOf<typeof readSource>): Handling {
-	if (i.limit !== undefined && i.limit < 1) return err('Limit must be a positive integer');
 	const path = sourcePath(i.path),
 		files = yield* tree.files;
 	if (files.includes(path)) {
@@ -70,14 +70,23 @@ function* readPath(tree: Tree, i: InputOf<typeof readSource>): Handling {
 			? err(`File not found: ${i.path}`)
 			: ok(filePage(path, text, i.offset, i.limit));
 	}
-	const folder = path === '' || files.some((file) => file.startsWith(`${path}/`));
-	return folder
-		? ok(directoryPage(path, files, i.offset, i.limit))
-		: err(`File not found: ${i.path}`);
+	const within = nearest(files, path);
+	if (within === path) return ok(directoryPage(path, files, i.offset, i.limit));
+	return err(
+		outsideSource(i.path, path) ??
+			`File not found: ${i.path}. The nearest folder there is:\n${directoryPage(within, files, 1, MOST)}`
+	);
 }
 
 const isWithin = (file: string, path: string) =>
 	path === '' || file === path || file.startsWith(`${path}/`);
+/** A path as asked where there is something at it, else the nearest folder above it that there is. */
+const nearest = (files: readonly string[], asked: string) => {
+	let within = asked;
+	while (within !== '' && !files.some((file) => isWithin(file, within)))
+		within = within.slice(0, Math.max(0, within.lastIndexOf('/')));
+	return within;
+};
 
 /** The files searched under a path, which is one of them or a folder. */
 const searched = (tree: Tree, within: string) =>
@@ -87,14 +96,12 @@ const searched = (tree: Tree, within: string) =>
 /** Where a search looks: the path asked for, or the nearest folder there is above one that does not exist, which its answer says. */
 const searchedIn = (tree: Tree, asked: string) =>
 	Effect.map(tree.files, (files) => {
-		let within = asked;
-		while (within !== '' && !files.some((file) => isWithin(file, within)))
-			within = within.slice(0, Math.max(0, within.lastIndexOf('/')));
+		const within = nearest(files, asked);
 		const note = `${asked} does not exist: searched ${within === '' ? 'the whole source' : within}.`;
 		const said = (answer: ToolAnswer): ToolAnswer => {
 			if (within === asked || !('result' in answer)) return answer;
 			if (typeof answer.result === 'string') return ok(`${note}\n${answer.result}`);
-			return isObj(answer.result) && !('error' in answer.result)
+			return isJsonObject(answer.result) && !('error' in answer.result)
 				? ok({ note, ...answer.result })
 				: answer;
 		};
@@ -112,7 +119,9 @@ const matcherOf = ({ pattern, literal, caseSensitive = true }: GrepInput) => {
 	}
 	return Effect.try({
 		try: () => {
-			const regex = new RegExp(pattern, caseSensitive ? '' : 'i');
+			// without its flag `\p{…}` is a letter, and finds nothing
+			const unicode = /\\p\{/i.test(pattern) ? 'u' : '';
+			const regex = new RegExp(pattern, `${caseSensitive ? '' : 'i'}${unicode}`);
 			return (line: string) => regex.test(line);
 		},
 		catch: (cause) =>
@@ -218,7 +227,7 @@ function* listTree(tree: Tree, i: InputOf<typeof listSource>): Handling {
 	if (outside !== undefined) return err(outside);
 	const shown = (yield* tree.files).filter((file) => under === '' || file.startsWith(`${under}/`));
 	return shown.length === 0
-		? err(`${i.path}: no such directory: workspace_list_dir with no path shows the source.`)
+		? err(`${i.path}: no such directory: workspace_list_dir with path "." shows the source.`)
 		: ok(sourceTree(shown));
 }
 

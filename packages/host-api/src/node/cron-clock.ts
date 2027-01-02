@@ -3,6 +3,7 @@
 // waiting slot is kept. There is no watermark: a restart starts from now. A multi-host kernel runs its own clock, with
 // leases and watermarks. Crons arrive as a release answers them (`ActiveWorkspace.crons`), macros already expanded.
 import { Clock, Cron, Effect, FiberMap, Result, type Scope } from 'effect';
+import { zoned_cron } from '../cron.ts';
 import type { CronEntry, CronFired } from '../index.ts';
 
 const MINUTE = 60_000;
@@ -15,7 +16,7 @@ export const cron_clock = <E>(source: {
 	Effect.gen(function* () {
 		const entries: { readonly id: string; readonly cron: Cron.Cron }[] = [];
 		for (const entry of yield* source.crons) {
-			const parsed = Cron.parse(entry.cron, entry.zone);
+			const parsed = zoned_cron(entry.cron, entry.zone);
 			if (Result.isSuccess(parsed)) entries.push({ id: entry.id, cron: parsed.success });
 			else yield* Effect.logWarning(`cron ${entry.id} never fires: ${parsed.failure.message}`);
 		}

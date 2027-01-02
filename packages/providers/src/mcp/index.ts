@@ -199,7 +199,7 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 	let header = read(Header, 'header');
 	let registered = read(Registered, 'client');
 	let approved = read(Listing, 'listing');
-	let seen = read(Definitions, 'seen') ?? {};
+	let seen: Definitions | undefined = read(Definitions, 'seen');
 	let heldTokens = read(Tokens, 'tokens');
 	/** Kept while the link lives: discovery is read again after a restart, at the next refresh or sign-in. */
 	let discovery: OAuthDiscoveryState | undefined;
@@ -234,7 +234,7 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 			)
 		);
 		server = how = header = registered = approved = discovery = heldTokens = undefined;
-		seen = {};
+		seen = undefined;
 		pending.clear();
 		stale = false;
 	});
@@ -312,6 +312,15 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 			),
 		redirectToAuthorization: (url) => {
 			if (attempt === undefined) return;
+			const host = url.hostname.toLowerCase();
+			const loopback =
+				host === 'localhost' ||
+				host === '127.0.0.1' ||
+				host === '::1' ||
+				host === '[::1]' ||
+				host.endsWith('.localhost');
+			if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback))
+				throw new Error('Authorization endpoint must use HTTPS');
 			const ask = VENDORS[discovery?.authorizationServerMetadata?.issuer ?? '']?.ask ?? {};
 			for (const [name, value] of Object.entries(ask)) url.searchParams.set(name, value);
 			attempt.entry.url = url;
@@ -436,11 +445,11 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 				])
 			);
 			approved = next;
-			seen = same ? {} : tools;
+			seen = same ? undefined : tools;
 		});
 	const offered = (): McpLinkTools => {
 		const held = approved?.tools ?? {},
-			latest = Object.keys(seen).length === 0 ? held : seen;
+			latest = seen ?? held;
 		return {
 			listed: approved !== undefined,
 			tools: Object.keys(latest)
@@ -448,7 +457,7 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 				.flatMap((name) => {
 					const was = held[name],
 						now = latest[name];
-					const shown = was ?? now;
+					const shown = now ?? was;
 					return shown === undefined
 						? []
 						: [
@@ -730,7 +739,7 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 			if (op.op === 'tools') return encode(offered());
 			if (op.op === 'approve') {
 				// what the owner has now seen replaces what they saw before; a tool the server dropped goes with it
-				const latest = Object.keys(seen).length === 0 ? (approved?.tools ?? {}) : seen;
+				const latest = seen ?? approved?.tools ?? {};
 				const tools = Object.fromEntries(
 					Object.entries(latest).flatMap(([name, now]) => {
 						const kept = op.tools.includes(name) ? now : approved?.tools[name];
@@ -746,7 +755,7 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 					])
 				);
 				approved = next;
-				seen = open ? latest : {};
+				seen = open ? latest : undefined;
 				yield* report(connected(to));
 				return encode(offered());
 			}
@@ -757,15 +766,21 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 				return encode(offered());
 			}
 			if (approved === undefined || (yield* Clock.currentTimeMillis) - approved.at > LIST_MS)
-				yield* relist(to).pipe(
-					Effect.tapCause(Effect.logWarning),
-					Effect.catchTag('ProviderUnavailable', () => Effect.void)
-				);
-			// a tool is called only as the owner saw it, and only while the server still has it
-			const latest = Object.keys(seen).length === 0 ? approved?.tools : seen;
-			if (approved?.tools[op.tool] === undefined || latest?.[op.tool] === undefined)
+				yield* relist(to);
+			// a tool is called only as the owner saw it, and only while the server still has it unchanged
+			const latest = seen ?? approved?.tools;
+			const held = approved?.tools[op.tool];
+			const current = latest?.[op.tool];
+			if (held === undefined || current === undefined)
 				return yield* Effect.fail(
 					new ProviderRefused({ message: `The server has no tool '${op.tool}'`, permanent: true })
+				);
+			if (held.hash !== current.hash)
+				return yield* Effect.fail(
+					new ProviderRefused({
+						message: `Tool '${op.tool}' changed on the MCP server and must be re-approved before calling.`,
+						permanent: true
+					})
 				);
 			const answer = yield* through(to, `call ${op.tool}`, (client, signal) =>
 				client.callTool({ name: op.tool, arguments: op.arguments }, { signal })

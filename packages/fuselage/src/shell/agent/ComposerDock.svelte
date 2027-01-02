@@ -82,7 +82,7 @@
 			</span>
 			<button
 				type="button"
-				class="grid size-5 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+				class="hit-expand grid size-5 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
 				aria-label={t('Remove')}
 				onclick={() => chat.draft.edit({ selection: null })}
 				data-selection-dismiss

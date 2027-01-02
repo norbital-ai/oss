@@ -172,23 +172,27 @@ export type RunTriggerView = typeof RunTriggerViewSchema.Type;
  */
 export type Arm = { policy: string; where: Pred; history?: true; lent?: true };
 /**
+ * The policy a write arm is of, and those it `extends`: an update, delete or erase reaches the rows it reads through
+ * any of them (`writeReach`).
+ */
+export type Granting = { policy: string; inherits?: readonly string[] };
+/**
  * A create or update arm: the columns it admits per write path (checked before any guest code) and whether its policy
  * declares a `verdict` (`policy.<p>.grants.<model>.<op>.verdict`, invocation kind `policy`); without one the arm allows. The
  * verdicts of every admitting arm combine commutatively: any `allow` executes; else the least restrictive `approve`
  * flow some team can approve (`compareFlows`: fewest total signatures, then fewest steps, then canonical order) holds the batch; else it
  * is refused.
  */
-export type WriteArm = {
-	policy: string;
+export type WriteArm = Granting & {
 	columns: { readonly [path: string]: readonly string[] };
 	where?: Pred;
 	refuse?: string;
 	check: boolean;
 };
 /** A delete arm: its policy, optional declarative `where`/`refuse`, and whether it declares a verdict callback. */
-export type DeleteArm = { policy: string; where?: Pred; refuse?: string; check: boolean };
-/** An erase arm: the policy granting `erase` on a model that declares it; its rows are that policy's read scope. */
-export type EraseArm = { policy: string };
+export type DeleteArm = Granting & { where?: Pred; refuse?: string; check: boolean };
+/** An erase arm: the policy granting `erase` on a model that declares it; its rows are those that policy reads. */
+export type EraseArm = Granting;
 /**
  * A model's access points as one actor holds them: only this model's policies guard its reads and writes,
  * every layer under them included; a layer's own model's policies are never consulted on that path.

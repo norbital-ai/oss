@@ -8,17 +8,18 @@ import { TourStep, verifiedOutline, type TourTarget } from '../../shell/tour.ts'
 import type { Authority, CrossAnswer } from '../contracts.ts';
 import type { EngineError } from '../errors.ts';
 import type { InferTool } from './ai.ts';
+import { IDENTITY } from './identity.ts';
 import type { InferProgress } from './infer-turns.ts';
 import { infer_facility } from './infer.ts';
 import { SpendActor } from './settings.ts';
 import type { AgentConfig } from './config.ts';
 import { DEFAULT_MODEL, modelListings } from './models.ts';
-import { AUTHORING_SKILLS } from './skills.ts';
 import { automationSignatures } from './code-mode-scope.ts';
 import { callablesFor, workspaceScope } from './tools/helpers.ts';
 import { bindDescribeWorkspaceTool, bindSkillTool } from './tools/describe.ts';
 import { bindSourceTools, visibleSource } from './tools/source.ts';
 import type { AddTool, ToolContext } from './tools/types.ts';
+import { teaches } from './turn-context.ts';
 
 /** Tool-turn budget for one walkthrough plan: enough to inspect schema, source and skills, then submit. */
 const GUIDE_MAX_STEPS = 12;
@@ -73,7 +74,7 @@ const GUIDE_OUTPUT_SCHEMA: Json = {
 };
 
 const GUIDE_SYSTEM = [
-	'You are Norbius guiding a workspace member to a goal using the interactive walkthrough.',
+	`${IDENTITY} Guide a workspace member to a goal using the interactive walkthrough.`,
 	'Always finish by calling `submit` with `{ value }` matching one of the four mutually exclusive outcome shapes (use `outcome: "missing"` or `"gibberish"` instead of `refuse`).',
 	'Outcomes (mutually exclusive — never mix fields across outcomes):',
 	'- `route` (`{ outcome: "route", steps }`): the supplied targets serve the goal directly, including workspace overviews ("show me around") and navigating to existing pages, settings, or workflows. Put every practical tip or explanation inside each step\'s `caption`. Do NOT include `note` or `message`.',
@@ -131,7 +132,7 @@ function readOnlyTools(register: (add: AddTool) => void): readonly InferTool[] {
 
 export type GuidePlannerConfig = Pick<
 	AgentConfig,
-	'ai' | 'bindings' | 'workspace' | 'draft' | 'search' | 'skills' | 'wall_ms'
+	'ai' | 'bindings' | 'workspace' | 'draft' | 'search' | 'skills'
 > & {
 	readonly engine: Pick<AgentConfig['engine'], 'manifest' | 'read'> & {
 		readonly db: Pick<AgentConfig['engine']['db'], 'read' | 'one'>;
@@ -173,9 +174,7 @@ export function makeGuidePlanner(
 				Object.entries(workspaceSkills).filter(
 					([name]) =>
 						name in m.agent.skills ||
-						(AUTHORING_SKILLS.has(name)
-							? authoring !== undefined || authority.admin
-							: (name !== 'research' && name !== 'skill-authoring') || staff)
+						teaches(name, staff ? 'staff' : 'member', authoring !== undefined || authority.admin)
 				)
 			),
 			...Object.fromEntries(
@@ -244,7 +243,7 @@ export function makeGuidePlanner(
 
 		const infer = infer_facility(config.ai, {
 			reasoningEffort: 'low',
-			wallMs: config.wall_ms ?? GUIDE_WALL_MS,
+			wallMs: GUIDE_WALL_MS,
 			validate,
 			...(request.onProgress === undefined ? {} : { onProgress: request.onProgress })
 		});

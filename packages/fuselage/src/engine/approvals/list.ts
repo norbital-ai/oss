@@ -18,9 +18,15 @@ import type { EngineManifest } from '../manifest.ts';
 import type { ApprovalFilter } from '../../protocol/reads.ts';
 import type { Readable } from '../services.ts';
 import { k } from '../write/shared.ts';
-import { heldChangesSql, namesSql, requestsSql, stalledSql } from './list.sql.ts';
-import { decisionsFor } from './machine.kernel.ts';
-import { isExactRequester, participant, rolesOf } from './route.ts';
+import {
+	heldChangesSql,
+	namesSql,
+	recordedChangesSql,
+	requestsSql,
+	stalledSql
+} from './list.sql.ts';
+import { decisionsFor, OPEN } from './machine.kernel.ts';
+import { answerable, isExactRequester, participant, rolesOf, seesHeld, tookPart } from './route.ts';
 import { Checkpoint, stepGates, StoredSnapshot } from './snapshot.ts';
 
 export const LogEntry = Schema.Struct({
@@ -35,6 +41,7 @@ export const StoredRow = Schema.Struct({
 	step: Schema.Number,
 	requester: Schema.String,
 	user: Schema.NullOr(Schema.String),
+	requester_active: Schema.Boolean,
 	route: StoredSnapshot,
 	model: Schema.String,
 	record: Schema.String,
@@ -51,6 +58,12 @@ export const toStored = ({ at_text, ...stored }: typeof StoredRow.Type): Stored 
 	...stored,
 	at: new Date(at_text).toISOString()
 });
+
+/** When what `me` last acted on was asked for: the request or resubmission their last entry in its log follows, or is. */
+const actedOn = ({ log, at }: Stored, me: string): string =>
+	log
+		.slice(0, log.findLastIndex((entry) => entry.by === me) + 1)
+		.findLast(({ move }) => move === 'request' || move === 'resubmit')?.at ?? at;
 
 /** Each request of `filter` the caller may see: their own, one they decide or decided, or one whose record they read. */
 export function approvalList(m: EngineManifest, db: TenantDbShape) {
@@ -86,7 +99,9 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 	/**
 	 * What each held update changed and what each row taken out with one held, keyed by request and row: every field whose
 	 * checkpoint value (what rejection restores) differs from the row as it stands, of the fields the viewer reads. What
-	 * the model computes is left out of an update, since the fields behind it say it. One read for every request.
+	 * the model computes is left out of an update, since the fields behind it say it. Who took part in a request that has
+	 * closed is told the changes they acted on, from its checkpoint and its own writes in the history: its rows may be
+	 * gone since, changed, or theirs to read no more. One read for the requests of either kind.
 	 */
 	const heldChanges = Effect.fn('Approvals.heldChanges')(function* (
 		requests: readonly Stored[],
@@ -108,24 +123,45 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 			)
 		);
 		if (own.size === 0) return out;
-		const rows = yield* db.rows(
-			Changed,
-			heldChangesSql(
-				cat,
-				changing.map((a) => a.id),
-				own
-			)
+		const me = actor_ref(auth.actor);
+		const { recorded = [], live = [] } = Object.groupBy(changing, (a) =>
+			!OPEN.includes(a.status) && tookPart(a, auth) ? 'recorded' : 'live'
 		);
+		const rows = [
+			...(live.length === 0
+				? []
+				: yield* db.rows(
+						Changed,
+						heldChangesSql(
+							cat,
+							live.map((a) => a.id),
+							own
+						)
+					)),
+			...(recorded.length === 0
+				? []
+				: yield* db.rows(
+						Changed,
+						recordedChangesSql(
+							recorded.map((a) => ({ id: a.id, until: actedOn(a, me) })),
+							own
+						)
+					))
+		];
 		const byId = new Map(changing.map((a) => [a.id, a]));
+		const allowedRecords = new Map(
+			changing.map((a) => [a.id, new Set(a.records.map((r) => k(r.model, r.id)))])
+		);
 		const reads = new Map<string, 'all' | ReadonlySet<string>>();
 		for (const row of rows) {
 			const a = byId.get(row.request);
 			const info = own.get(row.model)?.find((f) => f.column === row.column);
 			if (a === undefined || info === undefined) continue;
+			if (!allowedRecords.get(a.id)?.has(k(row.model, row.id))) continue;
 			if (row.op === 'update' && (info.computed === true || info.derived === true)) continue;
 			const field = info.name;
 			const scope = k(a.id, row.model);
-			const readable = reads.get(scope) ?? readFields(auth, row.model, participant(a, auth));
+			const readable = reads.get(scope) ?? readFields(auth, row.model, seesHeld(a, auth));
 			reads.set(scope, readable);
 			if (readable !== 'all' && !readable.has(field)) continue;
 			const at = k(a.id, k(row.model, row.id));
@@ -142,9 +178,9 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 		const validIds =
 			filter.ids === undefined ? undefined : filter.ids.filter((id) => UUID_PATTERN.test(id));
 		if (validIds !== undefined && validIds.length === 0) return [];
-		const me = actor_ref(auth.actor);
 		const pageSize = filter.limit ?? 200;
 		const seen: Stored[] = [];
+		const knownReadable = new Map<string, boolean>();
 		let before: string | null = null;
 		// A page counts visible requests. Resume at the exact database timestamp and sequence of
 		// the last candidate, including when a whole page was private to someone else.
@@ -154,12 +190,12 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 				requestsSql({ ...filter, ids: validIds }, before, pageSize)
 			);
 			const candidates = rows.map(toStored);
-			const asked = candidates.filter(
-				(a) =>
-					!participant(a, auth) && a.requester !== me && !a.log.some((entry) => entry.by === me)
-			);
+			const asked = candidates.filter((a) => !participant(a, auth) && !tookPart(a, auth));
 			const read =
 				asked.length === 0 ? [] : yield* readable(asked.map((a) => [a.model, a.record] as const));
+			asked.forEach((a, index) => {
+				knownReadable.set(k(a.model, a.record), read[index] === true);
+			});
 			const hidden = new Set(asked.filter((_, index) => read[index] !== true));
 			for (const candidate of candidates) {
 				if (!hidden.has(candidate)) seen.push(candidate);
@@ -169,6 +205,31 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 			if (candidates.length < pageSize || !last) break;
 			before = last.id;
 		}
+		// Anyone but an administrator and who sees all a request holds (`seesHeld`) is shown the rows of it they may read.
+		const extraRefs: (readonly [string, string])[] = [];
+		const queuedRefs = new Set<string>();
+		if (!auth.admin) {
+			for (const a of seen) {
+				if (seesHeld(a, auth)) continue;
+				for (const r of a.records) {
+					const refKey = k(r.model, r.id);
+					if (knownReadable.has(refKey) || queuedRefs.has(refKey)) continue;
+					queuedRefs.add(refKey);
+					extraRefs.push([r.model, r.id]);
+				}
+			}
+		}
+		if (extraRefs.length > 0) {
+			const extraRead = yield* readable(extraRefs);
+			extraRefs.forEach(([model, id], index) => {
+				knownReadable.set(k(model, id), extraRead[index] === true);
+			});
+		}
+		const visible = seen.map((a) =>
+			auth.admin || seesHeld(a, auth)
+				? a
+				: { ...a, records: a.records.filter((r) => knownReadable.get(k(r.model, r.id)) === true) }
+		);
 		// a pending step no active member but the requester may decide: shown, never refused after the fact
 		const pending = seen
 			.filter((a) => a.status === 'Pending' && UUID_PATTERN.test(a.id))
@@ -210,9 +271,9 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 			ref,
 			name: ref.startsWith(member) ? (name.get(ref.slice(member.length)) ?? null) : null
 		});
-		const changes = yield* heldChanges(seen, auth);
+		const changes = yield* heldChanges(visible, auth);
 		const graph = yield* teamGraph(db);
-		return seen.map((a): ApprovalView => ({
+		return visible.map((a): ApprovalView => ({
 			id: a.id,
 			revision: a.revision,
 			model: a.model,
@@ -256,7 +317,7 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 					...(changed === undefined ? {} : { changes: changed })
 				};
 			}),
-			moves: decisionsFor(a.status, rolesOf(a, auth)),
+			moves: decisionsFor(a.status, rolesOf(a, auth), answerable(a)),
 			mine: isExactRequester(a, auth),
 			participant: participant(a, auth),
 			stalled: stalled.has(a.id)

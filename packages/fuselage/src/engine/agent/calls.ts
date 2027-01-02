@@ -1,13 +1,12 @@
 // A tool call as the engine compares it: when two are the same, and which an earlier answer allows.
-import { sha256_hex } from '@norbital-ai/store';
+import { sha256_hex, isJsonObject } from '@norbital-ai/store';
 import type { Json } from '../../decl/values.ts';
 import type { Authority } from '../contracts.ts';
 import { expandPermissionScope } from './permission-scope.ts';
-import { failedResult, stepKey } from './call-key.ts';
-import { isList, isObj } from './json.ts';
+import { failedResult } from './call-key.ts';
 import type { MessageRow } from './schema.ts';
 
-export { failedResult, stepKey };
+export { failedResult };
 
 const INVISIBLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 const plain = (text: string) => text.normalize('NFKC').replace(INVISIBLE, '');
@@ -16,7 +15,7 @@ const canonical = (v: Json): Json =>
 		? plain(v)
 		: Array.isArray(v)
 			? v.map(canonical)
-			: isObj(v)
+			: isJsonObject(v)
 				? Object.fromEntries(
 						Object.entries(v)
 							.map(([k, x]): [string, Json] => [plain(k), canonical(x)])

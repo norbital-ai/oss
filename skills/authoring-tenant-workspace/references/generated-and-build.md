@@ -1,25 +1,24 @@
-# The `fuselage` verbs, seeds and migrations
+# Verbs, seeds and migrations
 
-Author `src/` (including `src/service/**/+service.ts` and `+verify.tla.ts`), `seed/`, `assets/`; compiler owns `.norbital/` (never edit or commit; authored `tsconfig.json` only extends `.norbital/tsconfig.json`).
+Author `src/`, `seed/`, `assets/` and the SQL under `migrations/`. The compiler owns `.norbital/`: never edit or commit it.
 
-## Verbs & build
+## Verbs
 
-- `fuselage check` (discover, names, bundle, evaluate twice deterministically, manifest, seed decode, schema, SQL/policy `EXPLAIN` proofs, row certificates (`proof/sql-answer`, `proof/sql-plan`, `proof/sql-write`, `proof/migration-rows`), service purity/determinism, type check + assertion lint: no `as` except `as const`, no `!`), `fuselage verify` (manifest reachability, policy liveness, verb-typed write-trigger acyclicity, export coverage, and bounded colocated `verify`-role model checking under `src/service/**`), `fuselage build` (bundle, source, seed packs, digests, next migration — the host's gate), `fuselage seed --bank=<dir>`, `fuselage dev` (`--tethered` or `--host=<file>`). Exit: 0 ok, 1 author error, 2 tool failure.
-- Representations/renderers take `ctx` as prop; module init must not start mounted work. SSR pages emit independent browser entries and private server files.
-- **Forbidden:** `schema.ts`, `workspace.ts` outside `src/+workspace.ts`, barrels, `vite.config.ts`, `svelte.config.*`, SvelteKit routes / bare `+page`, `$lib`, `$app/*`, custom build scripts.
-- Compiled JS/CSS are fingerprinted immutable assets; live cutover closes the old generation and reloads clients (respecting unsaved forms) while discarding old data caches.
-
-## Types in an editor
-
-No file holds the workspace's names: `fuselage check` and Norbius have them from the type service, and an editor evaluates them from the models as they are saved (`.norbital/names.fuselage`; while a model is half written, the last ones stay). It needs an editor on TypeScript 7.1 that may run content mappers, in a workspace where `fuselage check` ran once. VS Code: the TypeScript 7 extension, with `"js/ts.experimental.useTsgo": true` and `"js/ts.tsdk.path": "./node_modules/tsrs/tsdk"` in its settings. Any other: the language server `node_modules/tsrs/bin/tsrs --lsp --stdio`, with `runExternalCode: true` in its `initializationOptions`.
+- `fuselage check`: types, declarations, pure services, seeds, migration replay, and the proofs of every query, policy and write. No `as` except `as const`, and no `!`. In Foundry: `workspace_diagnose`.
+- `fuselage verify`: state, policy and trigger laws, and every spec under `src/service/`. In Foundry: `workspace_verify`.
+- `fuselage build`: the release, its seed packs and the next migration. `fuselage dev` rebuilds as files change.
+- Exit codes: 0 passed, 1 an error in the source, 2 a fault of the tool.
+- Never add `schema.ts`, a second `workspace.ts`, barrel files, a Vite or Svelte configuration, SvelteKit routes, `$lib`, `$app/*` or a build script.
 
 ## Seeds
 
-- `seed/public/**/<model>.json[.gz]` (+ `assets.json`, `assets/**`) builds the `base` pack; `seed/+seeder.ts` maps private bank trees for `fuselage seed` only. Never copy bank/customer rows into `seed/`.
-- Seeds restore without callbacks/approvals. Seed teams (`sys_team`: `id, name, parent, policies`), members (`team` is a seeded team's id) and business records; never seed policies, approval routes, envoys (`sys_envoy`, `sys_envoy_channel`), credentials or API keys. Unpaired `sys_integration` rows (`id, integration, name, owner, active, configuration`) are allowed.
+- `seed/public/**/<model>.json` holds the starting rows, with `assets.json` and `assets/**` for their files. `seed/+seeder.ts` maps a private bank for `fuselage seed`. Never copy private or customer rows into `seed/`, a spec or any other source.
+- Seeds load without callbacks or approvals. They may hold teams, members of those teams, business records and unpaired connections. Never seed envoys, credentials or API keys.
 
 ## Migrations
 
-- Manifest is the schema; `fuselage build` generates editable SQL under `migrations/` and verifies full replay. Commit SQL, `snapshot.json` and `migrations.lock.json` together. Never hand-create or edit applied migrations/proofs or live DBs.
-- Apply runs one transaction per file under an advisory lock (5s lock wait, 15s statement, 20s call). Destructive steps need `-- accept: <step>`; a statement that removes rows goes in its own `-- step data:<table> (data)` with `-- accept: data:<table>` on the next line, and a step changes only columns it names (else the build refuses: `proof/migration-rows`); `was` preserves renames; `-- check: <name>` + violation `SELECT` fails apply if any row returns; make data steps idempotent.
-- `fuselage build --squash=<name>` (or `workspace_preview` `squash`) replaces the whole locked history with one baseline under `migrations/squashes/` and deletes the replaced SQL; `migrations.lock.json` keeps every checksum. Merge every migration to live first: a database that has not run one the squash replaced is refused.
+- The manifest is the schema. Generate the next migration, edit it, and commit the SQL, `snapshot.json` and `migrations.lock.json` together. Never change an applied migration or a live database by hand.
+- A file runs in one transaction within 20 s, and a statement within 15 s. Make every data step idempotent.
+- A rename keeps its data through `was`. A destructive step needs `-- accept: <step>`. A statement that removes rows goes in its own `-- step data:<table> (data)` with `-- accept: data:<table>` on the next line, and a step changes only the columns it names.
+- `-- check: <name>` before a `SELECT` of violations stops the migration when it returns a row.
+- Squash the history (`squash` in `workspace_preview`, or `fuselage build --squash=<name>`) only once every database has run all of it: one that missed a replaced file is refused.

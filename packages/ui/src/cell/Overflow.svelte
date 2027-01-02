@@ -52,7 +52,7 @@ bounded, scrollable popover holding it whole: `full` when given, else `text` as 
 	{#if overflow && expand !== 'never'}
 		<Popover.Root>
 			<Popover.Trigger
-				class="text-muted-foreground hover:text-foreground grid size-5 shrink-0 place-items-center rounded-sm"
+				class="hit-expand text-muted-foreground hover:text-foreground active:bg-accent grid size-5 shrink-0 place-items-center rounded-sm [--hit-target:0px]"
 				aria-label={t('expand')}
 				data-cell-expand
 				onclick={(event: MouseEvent) => event.stopPropagation()}

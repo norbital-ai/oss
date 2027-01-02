@@ -3,8 +3,11 @@
 The page's toasts, above a record sheet’s actions, otherwise at the bottom. Mount one, in the shell.
 -->
 <script lang="ts">
+	import type { Attachment } from 'svelte/attachments';
+	import { bind_drag, create_velocity_tracker } from '../behaviors/index.js';
 	import ReadonlyMarkdown from '../editors/readonly-markdown.svelte';
 	import Icon from '../primitives/icon/iconify.svelte';
+	import { watchKeyboard } from '../primitives/sheet/keyboard.js';
 	import { cn, ui_text } from '../primitives/utils.js';
 	import { dismiss, pause, resume, toasts, type ToastTone } from './toast.svelte.js';
 
@@ -28,6 +31,87 @@ The page's toasts, above a record sheet’s actions, otherwise at the bottom. Mo
 	}
 
 	const t = ui_text();
+	$effect(() => {
+		if (toasts.length > 0) watchKeyboard();
+	});
+
+	/** Horizontal (or downward when non-scrollable) swipe-to-dismiss gesture for touch and pointer users. */
+	function swipeToDismiss(id: number, horizontalOnly: boolean): Attachment<HTMLElement> {
+		return (el) => {
+			const velocityX = create_velocity_tracker();
+			const velocityY = create_velocity_tracker();
+			let axis: 'x' | 'y' | null = null;
+			let lastDx = 0;
+			let lastDy = 0;
+
+			const reset = () => {
+				el.style.transition = '';
+				el.style.transform = '';
+				el.style.opacity = '';
+			};
+
+			const drag = bind_drag({
+				threshold: 6,
+				...(horizontalOnly ? { axis: 'x' as const, touch_action: 'pan-y' } : {}),
+				on_start: (e) => {
+					if (e.target instanceof Element && e.target.closest('button, a')) return false;
+					axis = horizontalOnly ? 'x' : null;
+					lastDx = 0;
+					lastDy = 0;
+					velocityX.reset();
+					velocityY.reset();
+					velocityX.add(e.clientX, e.timeStamp);
+					velocityY.add(e.clientY, e.timeStamp);
+					pause(id);
+					return true;
+				},
+				on_move: ({ dx, dy, x, y, event }) => {
+					if (axis === null) {
+						if (Math.abs(dx) >= Math.abs(dy)) axis = 'x';
+						else if (dy > 0) axis = 'y';
+						else return;
+					}
+					el.style.transition = 'none';
+					if (axis === 'x') {
+						lastDx = dx;
+						velocityX.add(x, event.timeStamp);
+						const width = Math.max(el.offsetWidth, 240);
+						const progress = Math.min(1, Math.abs(dx) / width);
+						el.style.transform = `translate3d(${Math.round(dx)}px, 0, 0)`;
+						el.style.opacity = String(Math.max(0.15, 1 - progress * 0.85));
+					} else {
+						const clampedY = Math.max(0, dy);
+						lastDy = clampedY;
+						velocityY.add(y, event.timeStamp);
+						const height = Math.max(el.offsetHeight, 56);
+						const progress = Math.min(1, clampedY / (height * 1.5));
+						el.style.transform = `translate3d(0, ${Math.round(clampedY)}px, 0)`;
+						el.style.opacity = String(Math.max(0.15, 1 - progress * 0.85));
+					}
+				},
+				on_end: (_e, canceled) => {
+					if (canceled || axis === null) {
+						reset();
+						resume(id);
+						return;
+					}
+					const width = Math.max(el.offsetWidth, 240);
+					const vx = velocityX.velocity();
+					const vy = velocityY.velocity();
+					const dismissX = axis === 'x' && (Math.abs(lastDx) > width * 0.35 || Math.abs(vx) > 0.45);
+					const dismissY = axis === 'y' && (lastDy > 44 || vy > 0.45);
+					if (dismissX || dismissY) {
+						dismiss(id);
+						return;
+					}
+					reset();
+					resume(id);
+				}
+			});
+
+			return drag(el);
+		};
+	}
 	const ICON: { readonly [k in ToastTone]: string | null } = {
 		default: null,
 		success: 'lucide:circle-check',
@@ -46,7 +130,7 @@ The page's toasts, above a record sheet’s actions, otherwise at the bottom. Mo
 
 <section
 	aria-label={t('notifications')}
-	class="pointer-events-none fixed inset-x-0 bottom-0 z-[60] flex flex-col items-center gap-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:inset-x-auto sm:right-0 sm:items-end sm:pr-6 sm:pb-6"
+	class="pointer-events-none fixed inset-x-0 bottom-[var(--keyboard-inset,0px)] z-[60] flex flex-col items-center gap-2 px-4 pb-[calc(0.75rem+var(--safe-bottom,env(safe-area-inset-bottom,0px)))] sm:inset-x-auto sm:right-0 sm:items-end sm:pr-6 sm:pb-[calc(1.5rem+var(--safe-bottom,0px))]"
 	data-toaster
 >
 	<ol
@@ -62,8 +146,10 @@ The page's toasts, above a record sheet’s actions, otherwise at the bottom. Mo
 			<li
 				role={item.tone === 'error' ? 'alert' : 'status'}
 				data-toast={item.tone}
+				{@attach swipeToDismiss(item.id, Boolean(item.description))}
 				class={cn(
 					'toast pointer-events-auto flex w-full items-start gap-2.5 rounded-md border px-3.5 py-3 text-sm shadow-deep',
+					!item.description && 'touch-none',
 					TONE[item.tone]
 				)}
 			>
@@ -99,7 +185,7 @@ The page's toasts, above a record sheet’s actions, otherwise at the bottom. Mo
 					type="button"
 					aria-label={t('close')}
 					onclick={() => dismiss(item.id)}
-					class="text-muted-foreground hover:text-foreground focus-visible:ring-ring/40 -mr-1 grid size-6 shrink-0 place-items-center rounded-sm focus-visible:ring-2 focus-visible:outline-none"
+					class="hit-expand text-muted-foreground hover:text-foreground active:bg-accent focus-visible:ring-ring/40 -mr-1 grid size-6 shrink-0 place-items-center rounded-sm [--hit-target:0px] focus-visible:ring-2 focus-visible:outline-none"
 				>
 					<Icon icon="lucide:x" class="size-3.5" aria-hidden="true" />
 				</button>
@@ -109,15 +195,30 @@ The page's toasts, above a record sheet’s actions, otherwise at the bottom. Mo
 </section>
 
 <style>
-	/* A save toast under the pointer can otherwise pause over the very next action. */
-	:global(body:has([data-sheet-top] [data-record-foot])) [data-toaster] {
+	/* Move toasts to the top whenever a sheet footer/record footer is open so notifications never
+	   cover bottom actions — and on phones whenever ANY sheet, navigation drawer, or bottom dialog
+	   is open so toasts never cover drawer links or sheet controls. */
+	:global(body:has([data-sheet-top] :is([data-record-foot], [data-sheet-footer]))) [data-toaster] {
 		--toast-enter-y: -6px;
-		top: max(0.5rem, env(safe-area-inset-top));
+		top: max(0.5rem, env(safe-area-inset-top, 0px));
 		bottom: auto;
 		padding-bottom: 0;
 	}
-	:global(body:has([data-sheet-top] [data-record-foot])) [data-toaster] .toast {
+	:global(body:has([data-sheet-top] :is([data-record-foot], [data-sheet-footer])))
+		[data-toaster]
+		.toast {
 		transform-origin: top center;
+	}
+	@media (max-width: 47.999rem) {
+		:global(body:has(:is([data-sheet-top], [data-slot='dialog-content']))) [data-toaster] {
+			--toast-enter-y: -6px;
+			top: max(0.5rem, env(safe-area-inset-top, 0px));
+			bottom: auto;
+			padding-bottom: 0;
+		}
+		:global(body:has(:is([data-sheet-top], [data-slot='dialog-content']))) [data-toaster] .toast {
+			transform-origin: top center;
+		}
 	}
 	.toast {
 		transform-origin: bottom center;

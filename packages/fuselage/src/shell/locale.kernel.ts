@@ -29,6 +29,21 @@ const matchAvailableLocale = (candidate: string, available: readonly string[]): 
 };
 
 /**
+ * The language a person selected, as the workspace spells it: the first of `choices` it declares, what counts most first
+ * (the choice saved on their record, then the language their page shows). None where there is none.
+ */
+export const selectedLanguage = (
+	choices: readonly (string | null | undefined)[],
+	declared: readonly string[]
+): string | undefined => {
+	for (let i = 0; i < choices.length; i++) {
+		const language = matchAvailableLocale(choices[i] ?? '', declared);
+		if (language !== null) return language;
+	}
+	return undefined;
+};
+
+/**
  * Resolve the viewer's initial workspace locale:
  * 1. Explicit stored preference (`fuselage.locale`) when set;
  * 2. First browser language (`navigator.languages`) matching an available workspace language;

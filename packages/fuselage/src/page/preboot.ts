@@ -85,6 +85,7 @@ export const take_stream = (url: string): EventSourceLike | undefined => {
 	const held = [...started.frames];
 	let listener: EventSourceLike['onmessage'] = null;
 	const adopted: EventSourceLike = {
+		url: source.url,
 		get onmessage() {
 			return listener;
 		},

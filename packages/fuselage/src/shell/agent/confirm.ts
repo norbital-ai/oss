@@ -13,7 +13,8 @@ const SETTINGS_WORDS: { readonly [op: string]: string } = {
 	set_agent: 'Change Assistant settings',
 	set_retention: 'Change data retention',
 	set_access: 'Change access settings',
-	set_theme: 'Change workspace theme'
+	set_theme: 'Change workspace theme',
+	set_alerts: 'Change administrator alerts'
 };
 
 /** A tool whose name does not say what its card asks for, by scope. */

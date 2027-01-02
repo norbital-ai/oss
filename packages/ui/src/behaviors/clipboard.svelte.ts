@@ -15,8 +15,33 @@ export type ClipboardOptions = {
 /** Return value of `create_clipboard`. */
 export type Clipboard = ReturnType<typeof create_clipboard>;
 
+function fallbackCopy(value: string): boolean {
+	if (typeof document === 'undefined' || document.body === null) return false;
+	const ta = document.createElement('textarea');
+	ta.value = value;
+	ta.setAttribute('readonly', '');
+	ta.style.position = 'fixed';
+	ta.style.top = '0';
+	ta.style.left = '-9999px';
+	ta.style.opacity = '0';
+	const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+	document.body.appendChild(ta);
+	try {
+		ta.focus({ preventScroll: true });
+		ta.select();
+		ta.setSelectionRange(0, value.length);
+		return typeof document.execCommand === 'function' && document.execCommand('copy');
+	} catch {
+		return false;
+	} finally {
+		ta.remove();
+		prevFocus?.focus({ preventScroll: true });
+	}
+}
+
 /**
- * Headless clipboard copy behavior with transient `copied` indicator.
+ * Headless clipboard copy behavior with transient `copied` indicator and `execCommand` fallback
+ * for non-HTTPS contexts.
  */
 export function create_clipboard(options: ClipboardOptions) {
 	let copied = $state(false);
@@ -38,6 +63,9 @@ export function create_clipboard(options: ClipboardOptions) {
 			} catch (error) {
 				console.warn('[ui] Clipboard write failed', error);
 			}
+		}
+		if (!ok) {
+			ok = fallbackCopy(value);
 		}
 		if (disposed) return ok;
 		if (timer !== undefined) clearTimeout(timer);

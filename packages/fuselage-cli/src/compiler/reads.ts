@@ -21,7 +21,8 @@ import {
 	type ReadIR,
 	type SelectIR,
 	type StoredRow,
-	type Way
+	type Way,
+	isJsonObject
 } from '@norbital-ai/store';
 import type { EngineManifest, TenantDbShape } from '@norbital-ai/fuselage/engine';
 import {
@@ -111,10 +112,8 @@ function hints(env: Env, model: string, p: Pred, out: Map<string, Json[]>): void
 	}
 }
 
-const isRecord = (value: Json | undefined): value is { readonly [key: string]: Json } =>
-	typeof value === 'object' && value !== null && !Array.isArray(value);
 const record = (value: Json | undefined): { readonly [key: string]: Json } =>
-	isRecord(value) ? value : {};
+	isJsonObject(value) ? value : {};
 /** One loaded table's rows as stored, by model. */
 type Tables = ReadonlyMap<string, readonly StoredRow[]>;
 /** The key and layers of one answered row: what the statement's JSON and the read's meaning are compared by. */
@@ -641,7 +640,7 @@ export const proveReads = Effect.fn('fuselage.proveReads')(function* (
 			model,
 			(images[i]?.rows ?? []).flatMap((row) => {
 				const stored = parsed(row['j']);
-				return isRecord(stored) ? [stored] : [];
+				return isJsonObject(stored) ? [stored] : [];
 			})
 		);
 	const held: Tables = tables;

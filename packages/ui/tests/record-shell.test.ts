@@ -529,6 +529,28 @@ it.live(
 		})
 );
 
+it.live('a record that waits for approval offers no restore of a past revision', () =>
+	Effect.gen(function* () {
+		const v = yield* browser(() =>
+			show({
+				...LIVE,
+				$approval: {
+					revision: 1,
+					request_id: 'r1',
+					status: 'Pending',
+					step: 0,
+					steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }],
+					requester: 'Ada'
+				}
+			})
+		);
+		yield* browser(() => v.openHistory());
+		yield* browser(() => pickHistory(2));
+		assert.ok(element<HTMLElement>(v.target, '[data-record-past] [data-record-back]'));
+		assert.equal(v.target.querySelector('[data-record-restore]'), null);
+	})
+);
+
 // A record's fields are the author's: an omitted field or relation stays out of the read view and the edit form.
 const deals = {
 	deals: {
@@ -1608,6 +1630,38 @@ it.live(
 				'Job'
 			);
 		})
+);
+it.live('a closed request whose record cannot be read still tells what it changed', () =>
+	browser(async () => {
+		// no record, and no history of it either: the request is all that is left to them
+		const { target } = await show(
+			null,
+			catalog,
+			undefined,
+			undefined,
+			[
+				{
+					id: 'kept',
+					action: 'update',
+					status: 'Rejected',
+					label: 'Paint v2',
+					records: [
+						{
+							model: 'jobs',
+							id: 'j1',
+							op: 'update',
+							changes: [{ field: 'title', before: 'Paint', after: 'Paint v2' }]
+						}
+					]
+				}
+			],
+			() => []
+		);
+		assert.ok(target.querySelector('[data-read=not_found]'));
+		const change = element<HTMLElement>(target, '[data-request-changes] [data-changed=title]');
+		assert.equal(textOf(element(change, '[data-before]')).trim(), 'Paint');
+		assert.equal(textOf(element(change, '[data-after]')).trim(), 'Paint v2');
+	})
 );
 it.live(
 	'a rejected create with no schema drift renders inside the current decorated representation',

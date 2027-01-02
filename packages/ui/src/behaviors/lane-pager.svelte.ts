@@ -34,7 +34,7 @@ export function create_lane_pager(
 			if (Math.abs(delta) > 1) port.scrollLeft += delta;
 		});
 
-		const sync = () => {
+		const sync = (settled = false) => {
 			if (!paged || order.length < 2) return;
 			// Include the inter-lane gap. RTL scrollLeft is negative.
 			const step = (port.scrollWidth - port.clientWidth) / (order.length - 1);
@@ -42,11 +42,18 @@ export function create_lane_pager(
 			const offset = Math.abs(port.scrollLeft);
 			const nearest = Math.round(offset / step);
 			// Only commit a landed lane. Never steer a drag or fling in progress.
-			if (order[nearest] !== undefined && Math.abs(offset - step * nearest) <= 1)
+			if (order[nearest] !== undefined && (settled || Math.abs(offset - step * nearest) <= 1))
 				chosen = order[nearest];
 		};
-		port.addEventListener('scroll', sync, { passive: true });
-		return () => port.removeEventListener('scroll', sync);
+		const onScroll = () => sync(false);
+		const onScrollEnd = () => sync(true);
+		const supportsScrollEnd = typeof window !== 'undefined' && 'onscrollend' in window;
+		port.addEventListener('scroll', onScroll, { passive: true });
+		if (supportsScrollEnd) port.addEventListener('scrollend', onScrollEnd, { passive: true });
+		return () => {
+			port.removeEventListener('scroll', onScroll);
+			if (supportsScrollEnd) port.removeEventListener('scrollend', onScrollEnd);
+		};
 	}
 
 	return {

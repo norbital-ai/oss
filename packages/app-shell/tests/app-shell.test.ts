@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { Result, Schema } from 'effect';
 import { androidCapacitorConfig, capacitorConfig } from '../src/capacitor.ts';
-import { AppConfig, define_app, onHost } from '../src/config.ts';
+import { AppConfig, define_app } from '../src/config.ts';
 import {
 	NATIVE_PACKAGES,
 	nativeManifest,
@@ -85,17 +85,6 @@ test('config requires a host origin; the workspace is optional and must be on th
 	refused({ workspace: 'https://other.example/acme' });
 	refused({ workspace: 'https://evilapps.example.test/acme' });
 	refused({ workspace: 'https://apps.example.test:8443/acme' });
-});
-
-test('the host trusts its origin and its subdomains on the same scheme and port only', () => {
-	const host = new URL('https://example.test');
-	const trusts = (url: string) => onHost(host, new URL(url));
-	strictEqual(trusts('https://example.test/x'), true);
-	strictEqual(trusts('https://t-abc.workspaces.example.test/x'), true);
-	strictEqual(trusts('https://evilexample.test/x'), false);
-	strictEqual(trusts('https://example.test.example/x'), false);
-	strictEqual(trusts('http://t-abc.example.test/x'), false);
-	strictEqual(trusts('https://t-abc.example.test:8443/x'), false);
 });
 
 test('an unpinned app opens its configured start path while admitting separate workspace origins', () => {

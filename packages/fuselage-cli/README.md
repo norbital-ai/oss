@@ -1,6 +1,6 @@
 # `@norbital-ai/fuselage-cli`
 
-What a workspace author runs: the compiler, the `fuselage` command and the test kit. A workspace takes it as an exact
+What a workspace author runs: the compiler and the `fuselage` command. A workspace takes it as an exact
 devDependency at its `@norbital-ai/fuselage` release (`fuselage templates lock` writes it from that release's
 `toolchain.json`). It never enters a release, and no host loads it at run time.
 
@@ -25,14 +25,17 @@ bunx fuselage build
 Every flag is in the [API reference](https://norbital.ai/docs/api-reference). `@norbital-ai/fuselage-cli/verify` exports the
 formal verification helpers (`makeTlaTsBackend`, `verifyManifest`, `lintVerifySpec`, `lintPureKernel`,
 `lintServiceVerifyCoverage`, `scanNondeterminism`), while pure value types and CAS table primitives (`getRow`, `putRow`,
-`atomicUpdate`) live in `@norbital-ai/fuselage/pure`; `@norbital-ai/fuselage-cli/test` is the platform test kit used by
-`oss` and host integration suites.
+`atomicUpdate`) live in `@norbital-ai/fuselage/pure`.
 
 ## How it builds
 
 The compiler bundles Fuselage's own modules (the shell, the page SDK, the declaration edge) from the `@norbital-ai/fuselage` it
 resolves; in the oss checkout, running from source, it bundles Fuselage's source beside it. Its view of Fuselage's internals is
 `@norbital-ai/fuselage/tooling`, which is not an API.
+
+A workspace's own code runs in its check, build and verify: its declarations, its seeder, its specs, and the PostCSS and
+Tailwind plugins it names. A platform gives each workspace's jobs a machine of their own, from which nothing of another
+workspace or of the platform is reached; do the same before you build source you do not trust.
 
 `fuselage check` bundles and validates the runtime without the release build's second compression pass.
 Builds cache the SDK browser layer under `.norbital/cache/platform-layer`, keyed by the exact lockfile,
@@ -56,12 +59,12 @@ The certificates run when the schema, queries, policies or triggers changed, and
 
 `fuselage verify` checks universal manifest laws (state reachability, policy liveness,
 unguarded write-trigger cycle detection) and exhaustively model-checks every colocated `src/service/**/+verify.tla.ts` (and `+*.verify.tla.ts`) specification.
+A spec also fails (`verify/spec-failed`) when an action throws or an exported function is never called.
+A `--spec` that no spec's path contains fails the run (`verify/no-such-spec`).
 
 For platform Vitest suites, preload `@norbital-ai/fuselage-cli/test/offline` with `bun --preload`.
 A blocked request fails the run even when a test handles the error. Inject a provider or start a test-owned listener on
 a fresh port and close it in the test scope.
-
-Use `yield* t.fail_next_read(['items'], 'temporarily unavailable')` with a TestWorkspace to fail the next matching read. Other roots and other workspaces continue normally. Test both the refusal and a retry.
 
 The compiler identifies reads or writes repeated per row, including Effect iterators. Collect keys, read them together with an `in` filter, and write the rows in one call, or one `ctx.transaction` for an atomic group. A lookup over a group of keys is supported.
 

@@ -59,7 +59,9 @@ async function show(
 	act: ViewScript['act'],
 	toolbar?: Toolbar,
 	of = 'jobs',
-	cat: NonNullable<KindsHost['catalog']> = catalog
+	cat: NonNullable<KindsHost['catalog']> = catalog,
+	/** The open request holding each row, by its id. */
+	held: Readonly<Record<string, Value>> = {}
 ) {
 	// every field the query promises; the host answers only those requested
 	const values: Readonly<Record<string, Value>> =
@@ -81,7 +83,8 @@ async function show(
 				id,
 				revision: index + 1,
 				name: index === 0 ? 'A' : 'B',
-				...values
+				...values,
+				...(held[id] === undefined ? {} : { $approval: held[id] })
 			})),
 			next: null,
 			total: 2
@@ -517,5 +520,41 @@ it.live(
 				await settle();
 			});
 			assert.deepEqual(calls, [['job-a', 'job-b']]);
+		})
+);
+
+it.live(
+	'offers no edit of a selection a waiting request holds a row of, and no delete of it alone',
+	() =>
+		Effect.gen(function* () {
+			const target = yield* browser(() =>
+				show(committed, undefined, 'jobs', catalog, {
+					'job-b': {
+						request_id: 'r1',
+						revision: 1,
+						status: 'Pending',
+						step: 0,
+						steps: [{ name: 'Review', teams: ['ops'], users: [], required: 1 }],
+						requester: 'Ada'
+					}
+				})
+			);
+			const boxes = () =>
+				target.querySelectorAll<HTMLInputElement>('[data-table-wide] tbody input[type=checkbox]');
+			const check = (at: 0 | 1) => required(boxes()[at]).click();
+			const disabled = () =>
+				['edit', 'delete'].map(
+					(verb) =>
+						element<HTMLButtonElement>(target, `[data-table-footer] [data-bulk-${verb}]`).disabled
+				);
+			check(0);
+			yield* browser(settle);
+			assert.deepEqual(disabled(), [false, false]);
+			check(1);
+			yield* browser(settle);
+			assert.deepEqual(disabled(), [true, false]);
+			check(0);
+			yield* browser(settle);
+			assert.deepEqual(disabled(), [true, true]);
 		})
 );

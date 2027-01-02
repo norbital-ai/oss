@@ -1,24 +1,23 @@
 # Performance
 
-What a screen and a body may cost. Read before writing a page read, a report, a table, a drawer or a formatter. `fuselage check` enforces the statically visible rules (`check/<rule>` below); keep a considered exception with `fuselage-check:allow <rule> -- <reason>` on the line above.
+What a screen and a callback may cost. The check reports what it can see; keep a considered exception with `fuselage-check:allow <rule> -- <reason>` on the line above.
 
 ## Reads
 
-1. Read what the screen shows. A figure is an `aggregate` (`count`, `sum`, `by`) or a root's `total`, never rows fetched to be counted or summed in the browser.
-2. A list is one page: `limit` near what the screen shows (25–200), `after` for the next. A page read never asks 1,000 rows or more, and never omits `limit` (the default is the 10,000-row host cap). `check/page-read-limit`.
-3. A list of a wide model reads a narrow query, or omits what the screen does not show. `check/page-read-fields`.
-4. One request per screen state. Join related rows as declared layers and filter through them in `where`; never read ids, then read by those ids. A report is one database aggregate, not a pipeline of reads in the browser, each waiting for the last. A `$derived` read used only in markup that waits for another answer is asked only then: use it in the page's loading or failure state too, so all go together. `check/page-read-waterfall`.
-5. A `Table` relation column shows labels its query joins: join the relation with the target's label fields in the query the table reads, or the table reads the labels in a second request after its page. `check/table-ref-label`.
-6. A read's `where` follows the day or hour clock; a minute-clock request reads again every minute. `check/minute-clock`.
+1. A figure is an `aggregate` or a read's `total`, never rows fetched to be counted in the browser.
+2. A list is one page of 25 to 200 rows, with `after` for the next (`check/page-read-limit`), from a query no wider than the screen (`check/page-read-fields`).
+3. One request for each screen state. Join related rows in the query and filter through them, never read ids and then read by them. Ask for everything at once: a read that waits for another's answer is a fault (`check/page-read-waterfall`).
+4. A table's relation column shows labels that its query joins (`check/table-ref-label`).
+5. A read follows the day or hour clock, never the minute (`check/minute-clock`).
 
 ## Rendering
 
-7. Derive projections that walk rows (group, sort, map, availability) from the read and the day clock; read the minute clock only where the time shows. `check/minute-clock`.
-8. Build an `Intl` formatter once: at module scope per locale and options, or in a script-level `$derived` of `ctx.locale`; never per call, per row or in markup. `check/intl-per-call`.
-9. Load a drawer, sheet or dialog when it opens: a dynamic `import()` inside the `{#if}` that shows it, never a static import into the page or representation bundle. `check/eager-overlay`.
-10. The first paint shows rows, not every row's detail: no nested detail table rendered open for each row; a row opens its record, or its detail on request.
+6. Group, sort and map rows from the read and the day clock. Read the minute clock only where the time itself shows.
+7. Build an `Intl` formatter once for each locale, never for each call or row (`check/intl-per-call`).
+8. Import a drawer, sheet or dialog when it opens (`check/eager-overlay`).
+9. Show rows first. A row's detail opens on request.
 
 ## Server
 
-11. Batch: one read with `in` or a layer for a set of keys, the two-argument batched `ctx.query.<model>` for scans (`references/data-access.md`); never a read or a write per row.
-12. A queued automation that calls the AI declares `concurrency: { max }`; without it each run waits out the model calls of the one before it. `max: 1` says that is meant. `check/serial-ai`.
+10. Read a set of keys with one `in` or a layer, and scan in batches. Never read or write row by row.
+11. Declare `concurrency: { max }` on a queued automation that calls the AI (`check/serial-ai`).

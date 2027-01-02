@@ -12,7 +12,7 @@ const pdf = $derived(ctx.preview_pdf({ markdown }, { page: 'A4' }));
 	import { observe_once } from '../effect/index.js';
 	import { Button, Icon, Spinner } from '../primitives/index.js';
 	import EmptyState from '../primitives/empty-state/EmptyState.svelte';
-	import { cn, ui_text } from '../primitives/utils.js';
+	import { cn, coarsePointer, ui_text } from '../primitives/utils.js';
 	import { download_blob } from '../utilities/download.js';
 
 	let {
@@ -30,7 +30,7 @@ const pdf = $derived(ctx.preview_pdf({ markdown }, { page: 'A4' }));
 		source?: Effect.Effect<Uint8Array, Error> | null;
 		/** Raw PDF document bytes; converted to an object URL that revokes automatically on change or teardown. */
 		bytes?: Uint8Array | null;
-		/** Direct PDF URL used when `bytes` is not provided. */
+		/** Direct PDF URL used when `bytes` is not provided: one of this workspace's own origin; another says why it is not shown. */
 		url?: string | null;
 		/** Accessible iframe title and toolbar heading. Default `'PDF preview'`. */
 		title?: string;
@@ -68,7 +68,24 @@ const pdf = $derived(ctx.preview_pdf({ markdown }, { page: 'A4' }));
 		};
 	});
 
-	const activeUrl = $derived(objectUrl ?? (url !== null && url !== '' ? url : null));
+	/** A document of this workspace, by where the browser itself would take the address. */
+	const isOwn = (address: string): boolean => {
+		if (/^(?:blob:|about:blank(?:#|$))/.test(address)) return true;
+		try {
+			return new URL(address, location.origin).origin === location.origin;
+		} catch {
+			return false;
+		}
+	};
+	const asked = $derived(url === null || url === '' ? null : url);
+	const activeUrl = $derived(objectUrl ?? (asked !== null && isOwn(asked) ? asked : null));
+	const useMobilePdfCard = $derived(
+		(typeof navigator !== 'undefined' && navigator.pdfViewerEnabled === false) ||
+			(typeof CSS !== 'undefined' &&
+				typeof CSS.supports === 'function' &&
+				CSS.supports('-webkit-touch-callout', 'none') &&
+				coarsePointer.current)
+	);
 
 	type PdfViewState =
 		| { readonly kind: 'error'; readonly message: string }
@@ -85,7 +102,9 @@ const pdf = $derived(ctx.preview_pdf({ markdown }, { page: 'A4' }));
 					? { kind: 'loading' }
 					: activeUrl !== null
 						? { kind: 'ready', src: activeUrl }
-						: { kind: 'empty' }
+						: asked !== null
+							? { kind: 'error', message: t('pdfElsewhere') }
+							: { kind: 'empty' }
 	);
 
 	function handleDownload(): void {
@@ -109,17 +128,17 @@ const pdf = $derived(ctx.preview_pdf({ markdown }, { page: 'A4' }));
 
 <div
 	class={cn(
-		'flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border border-border bg-card',
+		'@container flex min-h-0 min-w-0 max-h-[75dvh] flex-col overflow-hidden rounded-md border border-border bg-card',
 		className
 	)}
-	style:height
+	style:height={useMobilePdfCard && viewState.kind === 'ready' ? 'auto' : height}
 	data-pdf-preview
 >
 	<div
-		class="flex min-h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5"
+		class="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5"
 		data-pdf-toolbar
 	>
-		<div class="flex min-w-0 items-center gap-2">
+		<div class="flex min-w-0 flex-1 items-center gap-2">
 			<Icon name="lucide:file-text" class="size-4 shrink-0 text-muted-foreground" />
 			<span class="truncate text-xs font-medium text-foreground">{resolvedTitle}</span>
 		</div>
@@ -132,7 +151,7 @@ const pdf = $derived(ctx.preview_pdf({ markdown }, { page: 'A4' }));
 				data-pdf-download
 			>
 				<Icon name="lucide:download" class="size-3.5" />
-				<span>{t('download')}</span>
+				<span class="hidden @sm:inline">{t('download')}</span>
 			</Button>
 			{#if viewState.kind === 'ready'}
 				<Button
@@ -144,12 +163,12 @@ const pdf = $derived(ctx.preview_pdf({ markdown }, { page: 'A4' }));
 					data-pdf-open
 				>
 					<Icon name="lucide:external-link" class="size-3.5" />
-					<span>{t('open')}</span>
+					<span class="hidden @sm:inline">{t('open')}</span>
 				</Button>
 			{:else}
 				<Button variant="ghost" disabled aria-label={t('openPdfNewTab')} data-pdf-open>
 					<Icon name="lucide:external-link" class="size-3.5" />
-					<span>{t('open')}</span>
+					<span class="hidden @sm:inline">{t('open')}</span>
 				</Button>
 			{/if}
 		</div>
@@ -175,13 +194,54 @@ const pdf = $derived(ctx.preview_pdf({ markdown }, { page: 'A4' }));
 				<p class="text-meta">{t('loadingPdf')}</p>
 			</div>
 		{:else if viewState.kind === 'ready'}
-			<!-- Document previews stay on paper white in both themes: they are content, not chrome. -->
-			<iframe
-				title={resolvedTitle}
-				src={viewState.src}
-				class="block min-h-0 w-full flex-1 border-0 bg-white"
-				data-pdf-frame
-			></iframe>
+			{#if useMobilePdfCard}
+				<div
+					class="flex flex-1 flex-col items-center justify-center gap-4 p-5 text-center"
+					data-pdf-fallback
+				>
+					<div
+						class="border-border bg-card text-muted-foreground grid size-14 place-items-center rounded-xl border shadow-xs"
+					>
+						<Icon name="lucide:file-text" class="size-7" />
+					</div>
+					<div class="flex max-w-full flex-col gap-1">
+						<p class="truncate text-sm font-semibold text-foreground">{resolvedTitle}</p>
+						<p class="truncate font-mono text-xs text-muted-foreground">{filename}</p>
+					</div>
+					<div class="flex w-full max-w-xs flex-col gap-2">
+						<Button
+							variant="default"
+							class="w-full justify-center"
+							href={viewState.src}
+							target="_blank"
+							rel="noopener noreferrer"
+							aria-label={t('openPdfNewTab')}
+							data-pdf-fallback-open
+						>
+							<Icon name="lucide:external-link" class="size-4" />
+							<span>{t('openPdfNewTab')}</span>
+						</Button>
+						<Button
+							variant="outline"
+							class="w-full justify-center"
+							onclick={handleDownload}
+							aria-label={t('downloadPdf')}
+							data-pdf-fallback-download
+						>
+							<Icon name="lucide:download" class="size-4" />
+							<span>{t('downloadPdf')}</span>
+						</Button>
+					</div>
+				</div>
+			{:else}
+				<!-- Document previews stay on paper white in both themes: they are content, not chrome. -->
+				<iframe
+					title={resolvedTitle}
+					src={viewState.src}
+					class="block min-h-0 w-full flex-1 border-0 bg-white"
+					data-pdf-frame
+				></iframe>
+			{/if}
 		{:else}
 			<EmptyState
 				title={t('noPdfAvailable')}

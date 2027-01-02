@@ -6,7 +6,7 @@ const RECORD = '0192e5b0-0000-7000-8000-000000000001';
 export const cases = () => [
 	{
 		name: 'who holds a record',
-		statement: holdersSql([['orders', RECORD]], ['t1'], 'u1', 'member:u1', null)
+		statement: holdersSql([['orders', RECORD]], 'member:u1', null)
 	},
 	{ name: 'the models held', statement: heldModelsSql() }
 ];

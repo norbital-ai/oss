@@ -16,8 +16,9 @@ A region with a height contract (`content`, `fill`, `viewport`), optional paddin
 		as?: LayoutElement;
 		/**
 		 * `content` (default): its own height — a clip or inset boundary; `fill`: the space left in
-		 * its parent, down to `min_height`; `viewport`: `min(42rem, 100dvh − 14rem)` with a 28rem floor,
-		 * so a view in a page that scrolls claims the space below a ~14rem chrome band.
+		 * its parent, down to `min_height`; `viewport`: `min(42rem, 100dvh − 14rem)` with a
+		 * `min(28rem, 100dvh − 14rem)` floor, so a view in a page that scrolls claims the space
+		 * below a ~14rem chrome band without double-scrolling on short phones or open keyboards.
 		 */
 		size?: BoundSize;
 		/** A `fill` bound's floor (a CSS length; default 0). */
@@ -58,7 +59,7 @@ A region with a height contract (`content`, `fill`, `viewport`), optional paddin
 	const padsInset = untrack(() => inset) ? own_inset() : false;
 	const sizeClasses: Record<BoundSize, string> = {
 		...SIZE_CLASSES,
-		viewport: 'h-[min(42rem,calc(100dvh-14rem))] min-h-[28rem] flex-none'
+		viewport: 'h-[min(42rem,calc(100dvh-14rem))] min-h-[min(28rem,calc(100dvh-14rem))] flex-none'
 	};
 </script>
 

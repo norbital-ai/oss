@@ -15,7 +15,6 @@ import {
 	mergePolicyLimits,
 	mergeStateMoveGrants,
 	resolvePolicyExtends,
-	resolvePreviewSession,
 	resolveSyncOwnedLocalColumns,
 	selectOwnQueries,
 	type ColumnAllowlist,
@@ -43,7 +42,6 @@ let protectedWriteAdmitted = false;
 let lendingOverwroteDirect = false;
 let limitMergeBroken = false;
 let extendsOrMatchBroken = false;
-let previewBroken = false;
 
 const moveInputOf = (
 	choice: MoveGrantChoice
@@ -196,7 +194,7 @@ export function queryLendingAndLimitPrecedenceSound() {
 	return !lendingOverwroteDirect && !limitMergeBroken && p2Move.length > 0;
 }
 
-export function probeExtendsMatchAndPreview(realAdmin: boolean, previewLogistics: boolean) {
+export function probeExtendsAndMatch() {
 	// 1. Cycle-safe, audience-preserving transitive extends
 	const noExtends: readonly string[] = [];
 	const graph: Readonly<
@@ -261,24 +259,8 @@ export function probeExtendsMatchAndPreview(realAdmin: boolean, previewLogistics
 	) {
 		extendsOrMatchBroken = true;
 	}
-
-	// 4. Admin Policy Preview: non-admin rejected, preview drops effectiveAdmin, exit always restores admin
-	const enter = resolvePreviewSession(realAdmin, previewLogistics ? 'logistics' : null);
-	if (!realAdmin && (enter.allowed || enter.effectiveAdmin)) previewBroken = true;
-	if (
-		realAdmin &&
-		previewLogistics &&
-		(!enter.allowed || enter.effectiveAdmin || enter.policy !== 'logistics')
-	)
-		previewBroken = true;
-	if (
-		realAdmin &&
-		!previewLogistics &&
-		(!enter.allowed || !enter.effectiveAdmin || enter.policy !== null)
-	)
-		previewBroken = true;
 }
 
-export function extendsMatchAndPreviewSound() {
-	return !extendsOrMatchBroken && !previewBroken;
+export function extendsAndMatchSound() {
+	return !extendsOrMatchBroken;
 }

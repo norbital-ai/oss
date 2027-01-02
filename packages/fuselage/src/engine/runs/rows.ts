@@ -58,7 +58,6 @@ import {
 import type { EngineManifest } from '../manifest.ts';
 import { DisabledAutomationsSchema } from './disabled.ts';
 import { queueAutomationsSql, runListSql } from './rows.sql.ts';
-export { RunCause, RunState };
 export const RowSchema = Schema.Struct({
 	id: Schema.String,
 	automation: Schema.String,

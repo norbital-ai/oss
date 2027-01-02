@@ -1,6 +1,7 @@
 // `ctx.web`, `ctx.browser`, `ctx.signed_in`, `ctx.files`, `ctx.convert`, `ctx.geo` and `ctx.request` of a script: an automation's own calls,
 // answered by the dispatcher its runs use, over the files the person may read. What one makes joins their conversation's files.
-import { Effect, Option, Schema } from 'effect';
+import { isJsonObject } from '@norbital-ai/store';
+import { Effect, Option, Result, Schema } from 'effect';
 import {
 	BrowserStepSchema,
 	changes_page,
@@ -18,8 +19,7 @@ import { instanceRequest, instancesOf, requestKind } from '../../integrations/in
 import { layered } from '../../manifest.ts';
 import type { FacilityCall } from '../../services.ts';
 import { browserProfile, signsIn } from '../browser.ts';
-import { isObj } from '../json.ts';
-import { toolAsked } from '../mcp.ts';
+import { silence, toolAsked } from '../mcp.ts';
 import { type Consent, memberId } from './consent.ts';
 import {
 	browserTool,
@@ -33,11 +33,10 @@ import {
 } from './definitions.ts';
 import { canRead, recordFile, storeFile } from './files.ts';
 import { attach, err, type Handling, ok, reachesWeb, told } from './helpers.ts';
-import { withFiles } from './host.ts';
+import { changing, PLANNING, withFiles } from './host.ts';
 import { useTool } from './mcp.ts';
 import { type AddTool, CallBytes, type ToolContext } from './types.ts';
 
-const PLANNING = 'Plan mode changes nothing: put it in the plan.';
 const BROWSER_WALL = facility_wall_ms('browser.navigate') ?? 0;
 
 /** A crossing's answer as the tool's, its bytes beside the call's. */
@@ -63,19 +62,12 @@ const filed = Effect.mapError((error: EngineError | PortFailure) =>
 
 /** The options of a call that keeps a file, whose owner an automation names: a person's joins their conversation's files. */
 const owned = (options: Json = {}): Json => ({
-	...(isObj(options) ? options : {}),
+	...(isJsonObject(options) ? options : {}),
 	for: 'sys_conversation.outputs'
 });
 
 /** The profile of the browser the actor drives here; none where the host has none or no policy of theirs gives one. */
-const profileOf = ({
-	audience,
-	authority: a,
-	conv,
-	engine,
-	mode
-}: ToolContext): string | undefined =>
-	mode === 'agent' &&
+const profileOf = ({ audience, authority: a, conv, engine }: ToolContext): string | undefined =>
 	engine.browser?.off !== true &&
 	a.preview === undefined &&
 	(audience === 'system' || a.admin || a.capabilities.tools.includes('browser'))
@@ -110,12 +102,13 @@ export function bindFacilities(
 		return yield* answerOf(yield* facilities.dispatch(call, theirs));
 	};
 
-	const profile = profileOf(x),
-		saves = x.mode === 'agent' && x.inApp && x.audience === 'staff' && !x.child;
+	const change = changing(x, add),
+		profile = profileOf(x),
+		saves = x.inApp && x.audience === 'staff' && !x.child;
 	if (web?.off !== true && (profile !== undefined || reachesWeb(x)))
 		add(webTool, ({ member, args }) => cross({ _tag: member, args }));
 	if (profile !== undefined || saves)
-		add(browserTool, function* ({ member, args }) {
+		change(browserTool, function* ({ member, args }) {
 			const [first = null] = args,
 				download = member === 'browser.download';
 			if (profile !== undefined)
@@ -151,7 +144,6 @@ export function bindFacilities(
 		signedIn =
 			signIns !== undefined &&
 			person !== null &&
-			x.mode === 'agent' &&
 			x.audience === 'staff' &&
 			consent.attendance === 'person' &&
 			signsIn(x.authority)
@@ -161,7 +153,7 @@ export function bindFacilities(
 					}
 				: undefined;
 	if (signedIn !== undefined)
-		add(signedInTool, function* ({ member, args }) {
+		change(signedInTool, function* ({ member, args }) {
 			const [first = null, options = null] = args;
 			switch (member) {
 				case 'signed_in.sites':
@@ -203,7 +195,7 @@ export function bindFacilities(
 				}
 			}
 		});
-	if (profile !== undefined) bindViewPage(x, add, profile, signedIn?.profile);
+	if (profile !== undefined) bindViewPage(x, change, profile, signedIn?.profile);
 	return { browses: profile !== undefined };
 }
 
@@ -223,23 +215,33 @@ function bindViewPage(
 		function* ({ workspace, signed_in = false }) {
 			const profile = signed_in ? signedIn : own;
 			if (profile === undefined) return err('There is no ctx.signed_in here.');
-			if (signed_in && workspace !== undefined)
-				return err('ctx.signed_in opens no page of the workspace: leave signed_in out.');
-			if (workspace !== undefined && openWorkspace === undefined)
+			// the signed-in profile opens no page of the workspace: `workspace` belongs to the other use
+			const opened = signed_in ? undefined : workspace;
+			if (opened !== undefined && openWorkspace === undefined)
 				return err('This host cannot open workspace pages.');
 			if (a.actor.kind === 'envoy') return err('An envoy opens no page.');
-			const page =
-				workspace === undefined || openWorkspace === undefined
-					? {}
-					: yield* openWorkspace(profile, workspace, {
-							actor: a.actor,
-							conversation: conv.id,
-							...(a.agent === undefined ? {} : { agent: a.agent })
-						}).pipe(Port.call('browser', BROWSER_WALL));
-			const picture = {
-					mime: 'image/png',
-					bytes: yield* browser.screenshot(profile).pipe(Port.call('browser', BROWSER_WALL))
-				},
+			const looked = yield* Effect.result(
+				Effect.gen(function* () {
+					const page =
+						opened === undefined || openWorkspace === undefined
+							? {}
+							: yield* openWorkspace(profile, opened, {
+									actor: a.actor,
+									conversation: conv.id,
+									...(a.agent === undefined ? {} : { agent: a.agent })
+								}).pipe(Port.call('browser', BROWSER_WALL));
+					return {
+						page,
+						bytes: yield* browser.screenshot(profile).pipe(Port.call('browser', BROWSER_WALL))
+					};
+				})
+			);
+			if (Result.isFailure(looked))
+				return err(
+					`The page was not seen: ${looked.failure.message.replace(/\.$/, '')}. Look again. If it still cannot be seen, tell the person so before you offer to merge it, and never call it checked.`
+				);
+			const { page, bytes } = looked.success,
+				picture = { mime: 'image/png', bytes },
 				attached = told(picture.bytes, attach(x.files, picture));
 			return ok(
 				yield* withFiles(
@@ -271,16 +273,19 @@ export function bindRequest(x: ToolContext, add: AddTool, consent: Consent): voi
 	const { db, drivers, manifest } = x.engine,
 		{ authority: a } = x;
 	if (drivers?.available !== true || !reachesWeb(x)) return;
-	const tools = x.mode === 'agent' && !x.child ? x.mcpTools : [];
+	const tools = x.child ? [] : x.mcpTools;
 	if (
 		tools.length === 0 &&
 		!Object.values(layered(manifest).integrations).some((one) => requestKind(one) !== undefined)
 	)
 		return;
 	add(requestTool, function* ({ to, op }) {
-		const offered = tools.filter((tool) => tool.instance === to);
-		if (offered.length > 0) {
-			const asked = toolAsked(offered, op);
+		const held = tools.filter((tool) => tool.instance === to),
+			[first] = held;
+		if (first !== undefined) {
+			if (x.mode !== 'agent') return err(PLANNING);
+			if (first._tag === 'Silent') return err(silence(first.server));
+			const asked = toolAsked(held, op);
 			return typeof asked === 'string'
 				? err(asked)
 				: yield* useTool(x, asked.tool, asked.input, () =>
@@ -293,7 +298,7 @@ export function bindRequest(x: ToolContext, add: AddTool, consent: Consent): voi
 					? a.admin || one.definition.http?.lend === true
 					: one?.owner === memberId(a),
 			theirs = may ? one : undefined;
-		const reads = isObj(op) && READS.has(op['method'] ?? op['op']);
+		const reads = isJsonObject(op) && READS.has(op['method'] ?? op['op']);
 		if (!reads) {
 			if (x.mode !== 'agent') return err(PLANNING);
 			if (x.child) return err('Subagents send nothing: return what you found to the main agent.');

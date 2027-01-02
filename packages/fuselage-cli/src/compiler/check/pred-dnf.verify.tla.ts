@@ -17,7 +17,7 @@ type Row = Readonly<{ readonly s: 'a' | 'b' | null; readonly n: 0 | 1 | 2 | null
 const PREDICATES: readonly Readonly<Record<string, unknown>>[] = [
 	{ s: { eq: 'a' } },
 	{ s: { in: ['a', 'b'] }, n: { gt: 0 } },
-	{ s: { not_in: ['a'] }, n: { lte: 1 } },
+	{ not: { s: { in: ['a'] } }, n: { lte: 1 } },
 	{ s: { is_null: true } },
 	{
 		or: [
@@ -25,7 +25,7 @@ const PREDICATES: readonly Readonly<Record<string, unknown>>[] = [
 			{ s: 'b', n: { eq: 0 } }
 		]
 	},
-	{ and: [{ s: { eq: { var: 'actor.id' } } }, { n: { neq: 2 } }] }
+	{ and: [{ s: { eq: { var: 'actor.id' } } }, { n: { ne: 2 } }] }
 ];
 
 const CONSTRAINTS: readonly FieldConstraint[] = [
@@ -46,7 +46,7 @@ const matchAtom = (idx: PredIdx, row: Row, actor: 'a' | 'b'): boolean => {
 		case 1:
 			return (row.s === 'a' || row.s === 'b') && row.n !== null && row.n > 0;
 		case 2:
-			return row.s !== null && row.s !== 'a' && row.n !== null && row.n <= 1;
+			return row.s !== 'a' && row.n !== null && row.n <= 1;
 		case 3:
 			return row.s === null;
 		case 4:
@@ -55,7 +55,7 @@ const matchAtom = (idx: PredIdx, row: Row, actor: 'a' | 'b'): boolean => {
 				(row.s === 'b' && row.n === 0)
 			);
 		case 5:
-			return row.s === actor && row.n !== null && row.n !== 2;
+			return row.s === actor && row.n !== 2;
 	}
 };
 

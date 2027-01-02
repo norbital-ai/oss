@@ -1,4 +1,4 @@
-// `@norbital-ai/fuselage/errors`: canonical tagged errors shared by guest bodies, pages and the test kit.
+// `@norbital-ai/fuselage/errors`: canonical tagged errors shared by guest bodies and pages.
 // The guest loads a family only when an operation needs it; these reexports retain the public class identities.
 export type { Refusal } from './errors/refusal.ts';
 export { ActRefused, ActConflict, type ActFailure } from './errors/act.ts';

@@ -36,6 +36,18 @@ const p5: Where<'sites'> = { open: { overlaps: { from: { startOf: 'month' } } } 
 const p6: Where<'sites'> = { open: { start: { gte: '2026-03-01' } } };
 // @ts-expect-error P7 an end takes operators, as a day does, no bare value and no moment
 const p7: Where<'sites'> = { open: { from: { startOf: 'month' } } };
+// `$similar` only where the model declares `search.semantic`, its own or a linked row's
+const near: Where<'notices'>[] = [
+	{ $similar: 'late deliveries' },
+	{ not: { $similar: { to: 'late deliveries', top: 5 } } }
+];
+// @ts-expect-error P8 customers declare no semantic index
+const p8: Where<'customers'> = { $similar: 'late deliveries' };
+// @ts-expect-error P9 nor does any part of their predicate
+const p9: Where<'customers'> = { or: [{ $similar: { to: 'late deliveries' } }] };
+void near;
+void p8;
+void p9;
 void p1;
 void p2;
 void p3;

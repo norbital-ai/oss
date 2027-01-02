@@ -16,11 +16,18 @@ style error leaves the rest of the field working.
 		value,
 		on_pick,
 		disabled = false,
+		pan_on_touch = false,
 		class: className
 	}: {
+		/** The coordinate pin shown on the map, or `null` when empty. */
 		value: Point | null;
+		/** Called when the viewer clicks the map or drops the draggable pin. */
 		on_pick?(p: Point): void;
+		/** Disables map interaction and dims the viewport. */
 		disabled?: boolean;
+		/** Allow single-finger touch drag panning (default `false` so inline form maps do not trap page scrolling). */
+		pan_on_touch?: boolean;
+		/** Extra classes on the map container. */
 		class?: string;
 	} = $props();
 	const t = ui_text();
@@ -52,10 +59,14 @@ style error leaves the rest of the field working.
 			return;
 		}
 		if (readyState.marker === undefined) {
+			const pin = document.createElement('span');
+			pin.className =
+				'grid size-11 cursor-grab place-items-center touch-none active:cursor-grabbing';
 			const dot = document.createElement('span');
 			dot.className =
 				'block size-5 rounded-full border-2 border-background bg-brand shadow-[0_0_0_4px_color-mix(in_oklab,var(--color-brand)_25%,transparent)]';
-			const placed = new maplibre.Marker({ element: dot, draggable: interactive })
+			pin.append(dot);
+			const placed = new maplibre.Marker({ element: pin, draggable: interactive })
 				.setLngLat([p.lng, p.lat])
 				.addTo(map);
 			readyState.marker = placed;
@@ -129,7 +140,7 @@ style error leaves the rest of the field working.
 		for (const h of [map.doubleClickZoom, map.touchZoomRotate, map.boxZoom, map.keyboard])
 			if (on) h.enable();
 			else h.disable();
-		if (on && !matchMedia('(pointer: coarse)').matches) map.dragPan.enable();
+		if (on && (pan_on_touch || !matchMedia('(pointer: coarse)').matches)) map.dragPan.enable();
 		else map.dragPan.disable();
 		map.touchZoomRotate.disableRotation();
 		marker?.setDraggable(on);

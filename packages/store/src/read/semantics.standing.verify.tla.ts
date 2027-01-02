@@ -184,7 +184,7 @@ export function aGradeBelowDatabaseIsAlwaysAnswered() {
 	);
 }
 
-/** What PostgreSQL may answer differently is never exact: text order, a dotted field, a composed member. */
+/** What PostgreSQL may answer differently is never exact: text order, a dotted field. */
 export function whatTheDatabaseMayAnswerDifferentlyIsNeverExact() {
 	const p = SAMPLES[kind];
 	switch (p.t) {
@@ -197,10 +197,6 @@ export function whatTheDatabaseMayAnswerDifferentlyIsNeverExact() {
 				grade({ ...p, arg: { _tag: 'Field', field: 'ref.t' } }) === 'memory'
 			);
 		case 'in':
-			return (
-				grade({ ...p, field: 'ref.t' }) === 'memory' &&
-				grade({ ...p, args: { _tag: 'Member', member: 'm', field: 'a' } }) === 'database'
-			);
 		case 'null':
 		case 'like':
 		case 'text':

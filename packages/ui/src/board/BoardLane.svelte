@@ -45,7 +45,7 @@
 	import { Equal } from 'effect';
 	import { untrack } from 'svelte';
 	import ApprovalAccent from '../approval/ApprovalAccent.svelte';
-	import { approvalOf, approvalText } from '../approval/row.js';
+	import { approvalOf, approvalText, frozen, lockText } from '../approval/row.js';
 	import { draftAsTableRow } from '../form/local-drafts.kernel.js';
 	import { deleteLocalDraft, localEditDraftOf } from '../form/local-drafts.svelte.js';
 	import { toast } from '../toast/toast.svelte.js';
@@ -94,6 +94,7 @@
 	const fuselage = $derived(fuselage_of(ctx));
 	const kinds = $derived(ctx.ui.kinds);
 	const uiText = ui_text();
+	let moveQuery = $state('');
 	/** A finger scrolls the lane: a card moves from its menu, not by a drag. */
 	const showMoves = $derived(
 		(touch.current || noHover.current) && moves !== undefined && moves.length > 0
@@ -488,18 +489,19 @@
 	{@const isSelected = selected?.has(row.id) ?? false}
 	{@const showCheck = selectable && (!showMoves || Boolean(selected?.size))}
 	{@const cardEditDraft = localEditDraftOf(fuselage.actor, of, row.id)}
+	{@const fixed = frozen(row)}
 	<!-- not a <button>: a card snippet's own buttons and links must receive their clicks; the card opens on the rest -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 	<div
 		role="listitem"
 		tabindex="0"
-		draggable={grid || showMoves || touch.current ? undefined : 'true'}
+		draggable={grid || showMoves || touch.current || fixed ? undefined : 'true'}
 		{@attach attachMeasure ? laneWin.measure(row.id) : () => {}}
 		class={[
 			'group text-card-foreground data-[dragging]:opacity-40 relative flex w-full flex-col gap-1 overflow-clip rounded-control max-md:rounded-overlay border p-[12px] text-left text-sm transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none',
 			grid
 				? 'min-h-24 cursor-pointer'
-				: showMoves || touch.current
+				: showMoves || touch.current || fixed
 					? 'mb-2 cursor-pointer'
 					: 'mb-2 cursor-grab active:cursor-grabbing',
 			// Reserve one rail for controls, including on custom card snippets.
@@ -564,7 +566,19 @@
 				: undefined}
 		/>
 		{#if showMoves && moves !== undefined}
-			<Popover.Root>
+			{@const cardMoves = fixed ? [] : moves}
+			{@const moveNeedSearch = cardMoves.length > 8}
+			{@const filteredMoves =
+				moveNeedSearch && moveQuery.trim() !== ''
+					? cardMoves.filter((target) =>
+							target.label.toLowerCase().includes(moveQuery.trim().toLowerCase())
+						)
+					: cardMoves}
+			<Popover.Root
+				on_open_change={() => {
+					moveQuery = '';
+				}}
+			>
 				<Popover.Trigger
 					class={[
 						'text-muted-foreground absolute right-0 grid size-11 place-items-center rounded-sm active:bg-accent',
@@ -575,25 +589,54 @@
 				>
 				<Popover.Content
 					align="end"
-					class="flex w-auto min-w-40 flex-col gap-0.5 p-1.5 [&>button]:justify-start"
+					class="flex max-h-[min(65dvh,22rem)] w-auto min-w-44 max-w-[min(20rem,calc(100vw-1rem))] flex-col gap-0.5 overflow-hidden p-1.5"
 				>
 					{#if selectable && !showCheck}
 						<Popover.Close
-							class="hover:bg-accent rounded-control px-3 text-left text-sm"
+							class="hover:bg-accent flex justify-start rounded-control px-3 text-left text-sm"
 							onclick={() => on_select?.(row.id, true)}
 						>
 							{msg(fuselage, 'table.select')}
 						</Popover.Close>
 					{/if}
 					<span class="text-label px-3 pt-1">{msg(fuselage, 'board.moveTo')}</span>
-					{#each moves as target}
-						<Popover.Close
-							class="hover:bg-accent rounded-control px-3 text-left text-sm wrap-anywhere"
-							onclick={() => target.move(row.id)}
-						>
-							{target.label}
-						</Popover.Close>
-					{/each}
+					{#if moveNeedSearch}
+						<div class="px-1.5 py-1">
+							<div
+								class="border-border-control bg-surface-input flex items-center gap-1.5 rounded-control border px-2 py-1"
+							>
+								<Glyph name="search" class="text-muted-foreground size-3.5 shrink-0" />
+								<input
+									type="search"
+									inputmode="search"
+									enterkeyhint="search"
+									autocomplete="off"
+									value={moveQuery}
+									placeholder={uiText('search')}
+									aria-label={uiText('search')}
+									data-card-move-search
+									oninput={(e) => (moveQuery = e.currentTarget.value)}
+									class="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-xs outline-none"
+								/>
+							</div>
+						</div>
+					{/if}
+					<div
+						class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto [&>button]:justify-start"
+					>
+						{#each filteredMoves as target (target.label)}
+							<Popover.Close
+								class="hover:bg-accent rounded-control px-3 text-left text-sm wrap-anywhere"
+								onclick={() => target.move(row.id)}
+							>
+								{target.label}
+							</Popover.Close>
+						{:else}
+							<p class="text-muted-foreground px-3 py-2 text-xs">
+								{fixed ? lockText(fuselage, approvalOf(row)) : uiText('noResults')}
+							</p>
+						{/each}
+					</div>
 				</Popover.Content>
 			</Popover.Root>
 		{/if}

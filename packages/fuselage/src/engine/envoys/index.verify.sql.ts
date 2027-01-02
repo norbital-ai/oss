@@ -6,8 +6,12 @@ const NOW = '2026-09-25T10:00:00.000Z';
 const CONVERSATION = '0192e5b0-0000-7000-8000-000000000001';
 const INSTANCE = '0192e5b0-0000-7000-8000-000000000002';
 const MESSAGE = '0192e5b0-0000-7000-8000-000000000003';
+const ASIDE = '0192e5b0-0000-7000-8000-000000000004';
 const CHARGES = [{ rule: 'envoys.receive', bucket: 'a', limit: 5, windowMs: 60_000 }];
-const SETTLED = [{ id: MESSAGE, addressed: true, refused: 'rate_limited' }];
+const SETTLED = [
+	{ id: ASIDE, addressed: false, refused: null },
+	{ id: MESSAGE, addressed: true, refused: 'rate_limited' }
+];
 const senderAs = (member: string | null) => ({
 	envoy: { name: 'desk', instance: INSTANCE, sender: 'a', member, dm: true }
 });
@@ -16,7 +20,7 @@ const BATCH = { conversation: CONVERSATION, now: Date.parse(NOW) };
 
 export const cases = () => [
 	{
-		name: 'admit nobody',
+		name: 'admit nobody: an aside moved to the tail, a refused row in its place',
 		statement: committed(admitCommit({ ...BATCH, charges: [], settled: SETTLED, admitted: [] }))
 	},
 	{
@@ -31,7 +35,7 @@ export const cases = () => [
 		)
 	},
 	{
-		name: 'admit a visitor, charged, beside a settled row',
+		name: 'admit a visitor, charged, beside settled rows',
 		statement: committed(
 			admitCommit({
 				...BATCH,

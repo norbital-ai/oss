@@ -169,6 +169,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 	import Checkbox from '../primitives/checkbox/checkbox.svelte';
 	import Combobox from '../primitives/combobox/combobox.svelte';
 	import Button from '../primitives/button/button.svelte';
+	import Sheet from '../primitives/sheet/sheet.svelte';
 	import Table, { type Col } from '../table/Table.svelte';
 	import Overflow from '../cell/Overflow.svelte';
 	import * as Popover from '../primitives/popover/index.js';
@@ -176,7 +177,12 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 	import { armValue, format_value, inferKind, initial, wideKind } from './kind.js';
 	import { FIELD_TYPES, json_schema_from_rows, json_schema_rows } from './json-schema-rows.js';
 	import { code_height } from './classes.js';
-	import { claimFieldControl, provideControls, ui_text } from '../primitives/utils.js';
+	import {
+		claimFieldControl,
+		narrowViewport,
+		provideControls,
+		ui_text
+	} from '../primitives/utils.js';
 	import { fill, humanize } from '../text/messages.js';
 	import {
 		jsonSchemaGroups,
@@ -768,12 +774,25 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 			? field_key
 			: undefined
 	);
+	let editingRowAt = $state<number | null>(null);
+	const editingPair = $derived(editingRowAt === null ? undefined : visiblePairs[editingRowAt]);
+	const editingIndex = $derived(editingPair?.index);
+	$effect(() => {
+		if (
+			editingRowAt !== null &&
+			(editingPair === undefined || (!locked && editingIndex === undefined))
+		) {
+			editingRowAt = null;
+		}
+	});
 	function appendListItem() {
 		all = true;
+		const nextAt = list.length;
 		on_change?.([
 			...list,
 			itemKind ? initial(itemKind) : jsonSchemaInitial(schemaAt(list.length), document)
 		]);
+		if (narrowViewport.current && recordList && !locked) editingRowAt = nextAt;
 	}
 	let sectionOpen = $state<boolean | null>(null);
 	const defaultSectionOpen = $derived(
@@ -910,7 +929,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 					</Popover.Trigger>
 					<Popover.Content
 						align="start"
-						class="max-h-[min(32rem,var(--bits-popover-content-available-height,80dvh))] w-[min(44rem,calc(100vw-2rem))] overflow-auto p-3"
+						class="max-h-[min(32rem,var(--available-height,80dvh))] w-[min(44rem,calc(100vw-2rem))] overflow-auto p-3"
 						data-structured-editor
 					>
 						<div class="border-border mb-2 flex items-center justify-between gap-2 border-b pb-2">
@@ -1069,7 +1088,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 									<div class="structured-field-value">
 										{@render fieldSelf(field, undefined)}
 										{#if !locked && !spec.required?.includes(field.key) && Object.hasOwn(object, field.key) && child.readOnly !== true}<button
-												class="structured-remove-field"
+												class="structured-remove-field hit-expand"
 												type="button"
 												aria-label={`${t('remove')} ${title(field.key, field.schema, field.kind)}`}
 												disabled={controls.disabled}
@@ -1113,7 +1132,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 							<div class="structured-field-value">
 								{@render fieldSelf(field, undefined)}
 								{#if !locked && !spec.required?.includes(field.key) && Object.hasOwn(object, field.key) && child.readOnly !== true}<button
-										class="structured-remove-field"
+										class="structured-remove-field hit-expand"
 										type="button"
 										aria-label={`${t('remove')} ${title(field.key, field.schema, field.kind)}`}
 										disabled={controls.disabled}
@@ -1220,6 +1239,10 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 					class="border-input bg-background h-8 min-w-0 flex-1 rounded-sm border px-2 text-sm"
 					aria-label={t('propertyName')}
 					placeholder={t('propertyName')}
+					autocapitalize="none"
+					autocorrect="off"
+					spellcheck={false}
+					enterkeyhint="done"
 					bind:value={extraKey}
 					disabled={controls.disabled}
 					onkeydown={(e) => {
@@ -1277,7 +1300,170 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 			</div>
 		{/if}
 		<div class:structured-card={depth === 0 && frame}>
-			{#if tableRows.length}<Table
+			{#if tableRows.length && narrowViewport.current && recordList && currentMode !== 'diff'}
+				<div class="divide-y divide-border" data-structured-cards>
+					{#each tableRows as entry (entry.id)}
+						{@const pair = visiblePairs[entry.at]}
+						{@const item = dataEntries(pair?.value) ?? {}}
+						{@const idx = pair?.index ?? entry.at}
+						{@const rowPrefix = childName(idx)}
+						{@const hasRowError = [...(errors?.keys() ?? [])].some(
+							(k) => k === rowPrefix || k.startsWith(rowPrefix + '.')
+						)}
+						{@const previewFields = listFields.slice(0, 4)}
+						{@const primaryField = previewFields[0]}
+						{@const detailFields = previewFields.slice(1)}
+						<div class="flex min-w-0 items-stretch gap-1" data-structured-card={idx}>
+							<button
+								type="button"
+								class="flex min-w-0 flex-1 flex-col gap-1 px-3 py-2.5 text-left transition-colors hover:bg-muted/40 active:bg-muted/60"
+								onclick={() => (editingRowAt = entry.at)}
+							>
+								<div class="flex min-w-0 items-center justify-between gap-2">
+									<span class="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+										{primaryField !== undefined &&
+										item[primaryField] !== undefined &&
+										item[primaryField] !== null &&
+										item[primaryField] !== ''
+											? summaryOf(item[primaryField])
+											: `${t('itemLabel')} ${idx + 1}`}
+									</span>
+									{#if hasRowError}
+										<span
+											class="size-2 shrink-0 rounded-full bg-destructive"
+											aria-label={t('invalid')}
+										></span>
+									{/if}
+									<Icon icon="lucide:chevron-right" class="size-4 shrink-0 text-muted-foreground" />
+								</div>
+								{#if detailFields.length > 0}
+									<dl class="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+										{#each detailFields as field (field)}
+											{@const fieldSpec = structuredSchema(
+												itemSpec.properties?.[field] ?? true,
+												document
+											)}
+											<div class="min-w-0">
+												<dt class="truncate text-muted-foreground">
+													{title(field, fieldSpec, itemObjectKind?.fields[field])}
+												</dt>
+												<dd class="truncate font-medium text-foreground">
+													{summaryOf(item[field])}
+												</dd>
+											</div>
+										{/each}
+									</dl>
+								{/if}
+								{#if listFields.length > 4}
+									<span class="text-micro text-muted-foreground">
+										{t('more').replace('{n}', String(listFields.length - 4))}
+									</span>
+								{/if}
+							</button>
+							{#if !locked}
+								<div class="flex shrink-0 items-center pr-2">
+									<Button
+										size="icon"
+										variant="ghost"
+										class="hit-expand size-7"
+										title={`${t('remove')} ${entry.at + 1}`}
+										disabled={controls.disabled || list.length <= bounds.min}
+										onclick={() => {
+											const index = visiblePairs[entry.at]?.index;
+											if (index !== undefined) on_change?.(list.filter((_, at) => at !== index));
+										}}
+									>
+										<Icon icon="lucide:x" class="size-3.5" /><span class="sr-only"
+											>{t('remove')} {entry.at + 1}</span
+										>
+									</Button>
+								</div>
+							{/if}
+						</div>
+					{/each}
+				</div>
+				{#if editingRowAt !== null && editingPair !== undefined}
+					{@const sheetIdx = editingIndex ?? editingRowAt}
+					{@const sheetRow = dataEntries(editingPair.value) ?? row}
+					<Sheet
+						open={editingRowAt !== null}
+						on_open_change={(next) => {
+							if (!next) editingRowAt = null;
+						}}
+						title={`${heading ?? t('itemLabel')} #${sheetIdx + 1}`}
+						memory={`structured:${name || controlId}`}
+					>
+						<Self
+							{ctx}
+							schema={schemaAt(sheetIdx)}
+							kind={itemKind}
+							value={editingPair.value}
+							mode={currentMode}
+							on_change={locked
+								? undefined
+								: (next) => {
+										if (editingIndex !== undefined)
+											on_change?.(list.map((v, i) => (i === editingIndex ? next : v)));
+									}}
+							name={childName(sheetIdx)}
+							id={`${controlId}-sheet-${sheetIdx}`}
+							disabled={controls.disabled}
+							readonly={locked}
+							{errors}
+							row={sheetRow}
+							create={newRecord}
+							root={document}
+							path={pointer(path, sheetIdx)}
+							depth={depth + 1}
+							frame={false}
+						/>
+						{#snippet footer()}
+							<div class="flex items-center gap-1">
+								{#if tableRows.length > 1}
+									<Button
+										size="icon"
+										variant="outline"
+										aria-label={t('previous')}
+										disabled={(editingRowAt ?? 0) <= 0}
+										onclick={() => {
+											if (editingRowAt !== null && editingRowAt > 0) editingRowAt -= 1;
+										}}
+									>
+										<Icon icon="lucide:chevron-left" class="size-4" />
+									</Button>
+									<Button
+										size="icon"
+										variant="outline"
+										aria-label={t('next')}
+										disabled={(editingRowAt ?? 0) >= tableRows.length - 1}
+										onclick={() => {
+											if (editingRowAt !== null && editingRowAt < tableRows.length - 1)
+												editingRowAt += 1;
+										}}
+									>
+										<Icon icon="lucide:chevron-right" class="size-4" />
+									</Button>
+								{/if}
+								{#if !locked && editingIndex !== undefined}
+									<Button
+										variant="ghost"
+										class="text-destructive"
+										disabled={controls.disabled || list.length <= bounds.min}
+										onclick={() => {
+											const removeIdx = editingIndex;
+											editingRowAt = null;
+											on_change?.(list.filter((_, at) => at !== removeIdx));
+										}}
+									>
+										{t('remove')}
+									</Button>
+								{/if}
+							</div>
+							<Button variant="default" onclick={() => (editingRowAt = null)}>{t('close')}</Button>
+						{/snippet}
+					</Sheet>
+				{/if}
+			{:else if tableRows.length}<Table
 					{ctx}
 					of={tableRows}
 					columns={tableColumns}
@@ -1620,7 +1806,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 	{#if !locked && nullableJsonSchema(resolved) && value !== null}<Button
 			variant="ghost"
 			size="icon"
-			class="structured-trailing"
+			class="structured-trailing hit-expand size-6"
 			hint={t('clearValue')}
 			aria-label={t('clearValue')}
 			disabled={controls.disabled}
@@ -1630,7 +1816,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		<Button
 			variant="ghost"
 			size="icon"
-			class="structured-trailing"
+			class="structured-trailing hit-expand size-6"
 			hint={t('useDefault')}
 			aria-label={t('useDefault')}
 			disabled={controls.disabled}
@@ -1656,25 +1842,31 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		font-size: var(--text-sm);
 		line-height: var(--text-sm--line-height, 1.5);
 	}
-	/* a leaf is one control high: its reset or clear button is an adornment at the control's end, over the control
-	   (shown on hover or focus), never a line or a column of its own; only an error message takes a line below */
+	/* a leaf gives its reset/clear action a dedicated auto trailing column so it never overlaps combobox chevrons,
+	   date triggers, or right-aligned numbers on touch or hover; any error message spans a line below */
 	.structured-leaf {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		align-items: center;
 		row-gap: 4px;
+		column-gap: 0.25rem;
 	}
-	.structured-leaf > :global(:first-child),
-	.structured-leaf > :global(.structured-trailing) {
-		grid-area: 1 / 1;
+	.structured-leaf:has(> :global(.structured-trailing)) {
+		grid-template-columns: minmax(0, 1fr) auto;
+	}
+	.structured-leaf > :global(:first-child) {
+		grid-column: 1;
+		grid-row: 1;
 		min-width: 0;
 	}
 	.structured-leaf > :global(.structured-trailing) {
-		z-index: 1;
+		grid-column: 2;
+		grid-row: 1;
 		justify-self: end;
-		margin-inline-end: 2px;
 		color: var(--color-muted-foreground);
-		background: var(--color-background);
+	}
+	.structured-leaf > :global([role='alert']) {
+		grid-column: 1 / -1;
 	}
 	@media (hover: hover) and (pointer: fine) {
 		.structured-leaf > :global(.structured-trailing) {
@@ -1838,11 +2030,18 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		min-width: 0;
 	}
 	.structured-field-value {
-		position: relative;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		align-items: center;
+		gap: 0.25rem;
 		min-width: 0;
+	}
+	.structured-field-value:has(> .structured-remove-field) {
+		grid-template-columns: minmax(0, 1fr) auto;
 	}
 	.structured-field-value > :global(.structured-data) {
 		width: 100%;
+		min-width: 0;
 	}
 	.structured-section > summary {
 		display: flex;
@@ -1964,13 +2163,13 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		line-height: 0;
 	}
 	.structured-remove-field {
-		position: absolute;
-		right: 0;
-		top: 50%;
-		transform: translateY(-50%);
-		padding: 3px;
+		display: inline-grid;
+		place-items: center;
+		width: 1.5rem;
+		height: 1.5rem;
 		border-radius: var(--radius-sm);
-		background: var(--color-background);
+		color: var(--color-muted-foreground);
+		background: transparent;
 	}
 	@media (hover: hover) and (pointer: fine) {
 		.structured-remove-field {
@@ -1992,7 +2191,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 			padding-block: 0.4375rem;
 		}
 	}
-	@media (hover: none) {
+	@media (hover: none), (pointer: coarse) {
 		.structured-remove-field,
 		.structured-leaf > :global(.structured-trailing) {
 			opacity: 1;

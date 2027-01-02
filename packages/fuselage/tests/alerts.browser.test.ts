@@ -1,12 +1,13 @@
 /// <reference types="@vitest/browser-playwright" />
 // Command center → Alerts: the three things administrators are told of, saved together.
 import { expect, it } from '@effect/vitest';
-import { Effect, Layer, ManagedRuntime } from 'effect';
+import { Effect, Layer, ManagedRuntime, Schema } from 'effect';
 import { mount_edge } from '@norbital-ai/ui/effect';
 import { mount, unmount } from 'svelte';
 import { page } from 'vitest/browser';
+import type { Json } from '../src/decl/values.ts';
 import Alerts from '../src/shell/command-center/Alerts.svelte';
-import type { WorkspaceAlerts } from '../src/protocol/shell-schemas.ts';
+import { WorkspaceAlerts } from '../src/protocol/shell-schemas.ts';
 import './support/shell.css';
 
 it('shows what is told and saves the administrator’s choices', async () => {
@@ -27,10 +28,11 @@ it('shows what is told and saves the administrator’s choices', async () => {
 		props: {
 			api: {
 				alerts: () => Effect.sync(() => ({ settings, ai_monthly_cap: 50, ai_monthly_spent: 12.5 })),
-				save_alerts: (next: WorkspaceAlerts) =>
+				settings_op: (op: string, input: Json) =>
 					Effect.sync(() => {
-						settings = next;
-						return next;
+						expect(op).toBe('set_alerts');
+						settings = Schema.decodeUnknownSync(WorkspaceAlerts)(input);
+						return input;
 					})
 			},
 			t: (key: string) => key,

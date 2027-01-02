@@ -31,6 +31,7 @@ export function layoutPdf({
 					return chromium.launch({
 						executablePath: executable,
 						chromiumSandbox: true,
+						args: ['--host-resolver-rules=MAP * ~NOTFOUND'],
 						timeout: timeoutMs,
 						env: Object.fromEntries(
 							['PATH', 'HOME', 'TMPDIR', 'LANG'].map((key) => [key, process.env[key]])

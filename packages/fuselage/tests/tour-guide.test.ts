@@ -223,6 +223,7 @@ describe('multi-turn walkthrough guide planner', () => {
 						caption: 'Connect WhatsApp voice notes or review workspace connections here.'
 					}
 				]);
+				expect(seenRequests[0]?.system).toMatch(/^You are Norbius - the workspace agent\. /);
 				// Turn 1 offered read-only workspace tools alongside submit
 				const toolNames = (seenRequests[0]?.tools ?? []).map((t) => t.name);
 				expect(toolNames).toContain('describe_workspace');

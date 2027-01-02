@@ -18,7 +18,9 @@ export const OP_WINDOW_MS = 5 * 60_000;
 export type OpKey = { readonly secret: string | Uint8Array; readonly scope: string };
 /**
  * Where a host keeps the nonces it has accepted. `claim` succeeds with `true` the first time a nonce is offered and
- * `false` after, across restarts; `at` (epoch ms) lets the store prune nonces older than `OP_WINDOW_MS`.
+ * `false` after, across restarts; `at` (epoch ms) lets the store prune nonces older than twice `OP_WINDOW_MS`, and never
+ * sooner: a signature from a clock running ahead stays fresh for up to two windows, and would be accepted again once its
+ * nonce is gone.
  */
 export interface NonceStore<E = never> {
 	claim(nonce: string, at: number): Effect.Effect<boolean, E>;

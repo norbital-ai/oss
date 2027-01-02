@@ -100,14 +100,15 @@ community background geolocation plugin is registered on iOS only.
 
 ## Native plugin `NorbitalShell`
 
-| Method / event           | Platform | Result                                                                  |
-| ------------------------ | -------- | ----------------------------------------------------------------------- |
-| `locationStatus()`       | both     | `{ enabled, always }`                                                   |
-| `openSettings()`         | both     | opens the app's system settings                                         |
-| `pushRegistration()`     | iOS      | `{ kind: 'apns', token (hex), topic (bundle id), environment, teamId }` |
-| `pushRegistration` event | iOS      | the same object, on every registration                                  |
-| `startNotices({ url })`  | Android  | starts the notices foreground service on a home-origin URL              |
-| `stopNotices()`          | Android  | stops it                                                                |
+| Method / event            | Platform | Result                                                                  |
+| ------------------------- | -------- | ----------------------------------------------------------------------- |
+| `locationStatus()`        | both     | `{ enabled, always }`                                                   |
+| `openSettings()`          | both     | opens the app's system settings                                         |
+| `setAppearance({ dark })` | both     | sets the status bar and the background behind the page to light or dark |
+| `pushRegistration()`      | iOS      | `{ kind: 'apns', token (hex), topic (bundle id), environment, teamId }` |
+| `pushRegistration` event  | iOS      | the same object, on every registration                                  |
+| `startNotices({ url })`   | Android  | starts the notices foreground service on a home-origin URL              |
+| `stopNotices()`           | Android  | stops it                                                                |
 
 These bridge names match the native Capacitor modules. The device runtime decodes their answers
 and exposes snake_case members, including APNs `keys.team_id`.

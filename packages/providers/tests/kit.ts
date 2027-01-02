@@ -1,7 +1,6 @@
 // A host for one link, as fuselage's `integration_links` would be: a fake fetch that records every call and answers from a
 // route table, the instance's credentials (each write recorded and applied), emitted events, reported statuses and pairings.
 import { randomUUID } from 'node:crypto';
-import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { Effect, FiberSet, Semaphore } from 'effect';
 import { FirstSyncs, ProviderRuntime, type ProviderDef, type LinkDef } from '../src/abi.ts';
@@ -208,37 +207,6 @@ export const host = Effect.fn('ProviderTest.host')(function* (
 		}
 	} satisfies Host;
 });
-/** A host's webhook route on loopback: what reaches `url` goes to `route.to`. */
-export const hookServer = Effect.acquireRelease(
-	Effect.promise(async () => {
-		const route: { to?: (request: Request) => Promise<Response> } = {};
-		const server = createServer(async (req, res) => {
-			const chunks: Buffer[] = [];
-			for await (const value of req) {
-				const chunk: unknown = value;
-				if (!Buffer.isBuffer(chunk)) throw new Error('The webhook body chunk is not a Buffer.');
-				chunks.push(chunk);
-			}
-			const answer = await route.to?.(
-				new Request('http://hook.test/', {
-					method: 'POST',
-					headers: Object.entries(req.headers).flatMap(([name, value]): [string, string][] =>
-						typeof value === 'string' ? [[name, value]] : []
-					),
-					body: Buffer.concat(chunks)
-				})
-			);
-			res.writeHead(answer?.status ?? 500).end();
-		});
-		await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening));
-		const address = server.address();
-		if (address === null || typeof address === 'string')
-			throw new Error('The webhook server has no TCP address.');
-		const { port } = address;
-		return { server, route, url: `http://127.0.0.1:${port}/` };
-	}),
-	({ server }) => Effect.promise(() => new Promise((closed) => server.close(closed)))
-);
 export const json = (v: unknown, status = 200) => Response.json(v, { status });
 export const signal = () => AbortSignal.timeout(5_000);
 /** A fixture must actually provide the value or capability an assertion uses. */

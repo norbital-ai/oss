@@ -16,16 +16,22 @@
 		api,
 		t,
 		about,
+		language,
+		languages,
 		sheet_open,
 		storage_key,
 		on_ready,
 		on_open_voice,
 		on_open_session
 	}: {
-		fuselage: ShellFuselage;
+		fuselage: Pick<ShellFuselage, 'observe'>;
 		api: ShellApi;
 		t: (key: string) => string;
 		about?: { readonly model: string; readonly id: string } | undefined;
+		/** The language the person selected, if any. */
+		language: string | undefined;
+		/** The languages declared in this workspace's internationalization (`workspace.languages`). */
+		languages?: readonly string[] | undefined;
 		sheet_open: boolean;
 		storage_key?: string | undefined;
 		on_ready: (voice: VoiceSession | null) => void;
@@ -40,7 +46,8 @@
 	// svelte-ignore state_referenced_locally
 	const voice = new VoiceSession({
 		api,
-		locale: () => fuselage.locale,
+		language: () => language,
+		languages: () => languages,
 		t: (key) => t(key),
 		about: () => about,
 		conversations: () => conversations.current?.rows ?? [],

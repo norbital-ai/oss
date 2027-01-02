@@ -1,5 +1,5 @@
 import { watch } from '@norbital-ai/ui/behaviors';
-import { Effect, Schema } from 'effect';
+import { Effect, Predicate, Schema } from 'effect';
 import { getContext } from 'svelte';
 import type { AgentConversation } from '../../protocol/wire.ts';
 import type { ShellApi } from '../api-types.ts';
@@ -16,27 +16,75 @@ import {
 import {
 	DEFAULT_VOICE_MODEL,
 	snoop_session_transcript,
+	STOPPED,
 	summarize_norbius_state,
 	VOICE_MODELS,
 	VOICE_TOOLS,
 	voice_system_prompt,
-	type NorbiusSnapshot,
-	type SnoopedTranscript,
-	type VoiceModelId,
-	type VoiceModelMode,
-	type VoiceTurnMode
+	type SnoopedTranscript
 } from './voice-format.ts';
+import {
+	HOLD_MS,
+	NO_TASKS,
+	READ_MS,
+	stepDesk,
+	type Desk,
+	type News,
+	type NorbiusSnapshot,
+	type TaskEvent,
+	type TaskTodo
+} from './voice-tasks.kernel.ts';
 import {
 	is_thinking_filler,
 	match_wake_phrase,
 	start_wake_listener,
 	type WakeListenerHandle
 } from './voice-wake.ts';
+import {
+	answerTime,
+	GREETING_MS,
+	isOf,
+	isPaused,
+	noteTime,
+	NOTHING_SAID,
+	sends,
+	stepCall,
+	stepOutbox,
+	type Call,
+	type CallEvent,
+	type CallTodo,
+	type Outbox,
+	type OutboxEvent,
+	type VoiceModelId,
+	type VoiceModelMode,
+	type VoiceTurnMode
+} from './voice.kernel.ts';
 
 const VOICE_ENDPOINT = '/__colony/voice/live';
-const DUPLEX_TOOL_HOLD_MS = 25_000;
-const BACKGROUND_SNOOP_MS = 3_000;
 const decodeId = Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.String }));
+const HELD_BACK = 'Workspace credit limit reached or access is paused for billing.';
+/**
+ * What the host's code for refusing a call, or its reason for ending one, says to the person: a key of the shell's catalogue.
+ * The host's own message is English, and may be for whoever runs it.
+ */
+const TOLD: Readonly<Record<string, string>> = {
+	access: 'Workspace access changed; live voice closed.',
+	creditLimit: HELD_BACK,
+	forbidden: 'Live voice is only for staff of this workspace.',
+	idle: 'Live voice closed after being idle.',
+	limit: 'Live voice session reached its 15-minute limit.',
+	maintenance: 'This workspace is being updated. It is back in a moment.',
+	notLive: 'Live voice works only in the live workspace.',
+	notMember: 'You are no longer a member of this workspace.',
+	paymentRequired: HELD_BACK,
+	previewing: 'Stop previewing to use live voice.',
+	reloading: 'Live voice paused while the server reloaded. Tap Retry to reconnect.',
+	replaced: 'Live voice moved to another tab.',
+	unauthenticated: 'You are signed out. Sign in and try again.',
+	unconfigured: 'Voice calls are not set up for this workspace.',
+	unknownModel: 'This voice model is not available. Choose another and try again.',
+	workspaceSuspended: 'This workspace has been suspended.'
+};
 
 export type VoiceAttention =
 	| {
@@ -95,34 +143,122 @@ export type VoicePhase =
 			readonly message: string;
 	  };
 
+type LivePhase = Extract<VoicePhase, { readonly kind: 'live' }>;
+/** What a live call shows beside where it stands. */
+type Shown = Pick<
+	LivePhase,
+	| 'level'
+	| 'out_level'
+	| 'user_caption'
+	| 'agent_caption'
+	| 'cost_usd'
+	| 'tracked'
+	| 'worker'
+	| 'worker_detail'
+	| 'worker_started_at'
+	| 'attention'
+>;
+const NEW_LINE: Shown = {
+	level: 0,
+	out_level: 0,
+	user_caption: '',
+	agent_caption: '',
+	cost_usd: 0,
+	tracked: [],
+	worker: 'idle',
+	worker_detail: '',
+	worker_started_at: null,
+	attention: null
+};
+const phase_of = (call: Call, shown: Shown): VoicePhase => {
+	const { model, turn_mode } = call;
+	if (call.kind === 'error') return { kind: 'error', model, turn_mode, message: call.message };
+	if (call.kind !== 'live') return { kind: call.kind, model, turn_mode };
+	const { session, mode, ready, turn, mic } = call;
+	const muted = mic !== 'open' && mic !== 'held';
+	const standby = isPaused(mic);
+	return {
+		...shown,
+		kind: 'live',
+		session,
+		model,
+		mode,
+		turn_mode,
+		ready,
+		turn,
+		muted,
+		standby,
+		// Universal audio-burst wake detection works in every browser with an active mic.
+		wake_state: standby ? 'listening' : 'off',
+		holding_to_talk: mic === 'held',
+		level: muted ? 0 : shown.level
+	};
+};
+
+/** What the page shows of a task and tells of it; where it stands is the desk's (`voice-tasks.kernel.ts`). */
 type TrackedSession = {
 	readonly id: string;
 	title: string;
-	prompt: string;
-	afterSeq: number;
-	callId: string | null;
-	reportedRowId: string | null;
-	reportedConfirmId: string | null;
-	sawRunning: boolean;
-	fetching: boolean;
+	readonly prompt: string;
+	readonly afterSeq: number;
+	readonly sent: 'queued' | 'steered' | 'dispatched';
 	state: NorbiusSnapshot['state'];
 	detail: string;
 	readonly startedAt: number;
-	duplexTimer: ReturnType<typeof setTimeout> | null;
 };
+/** What the voice model is told of a task: `instruction` is how to say it. */
+const update_of = (
+	entry: TrackedSession,
+	news: News
+): {
+	readonly status: string;
+	readonly session_id: string;
+	readonly title: string;
+	readonly action?: string;
+	readonly summary: string;
+	readonly instruction?: string;
+} => {
+	const at = { session_id: entry.id, title: entry.title };
+	const { summary } = news;
+	switch (news.state) {
+		case 'needs_confirmation':
+			return {
+				status: 'needs_confirmation',
+				...at,
+				action: news.action,
+				summary,
+				instruction:
+					'Tell the user naturally (no bullet points) what Norbius staged in this session and ask them to tap Approve or Decline on the confirmation card.'
+			};
+		case 'needs_answer':
+			return {
+				status: 'needs_answer',
+				...at,
+				summary,
+				instruction:
+					'Ask the user Norbius’s question naturally; once they answer, send it back to that session with delegate_task.'
+			};
+		case 'replied':
+			return { status: 'completed', ...at, summary };
+		case 'stopped':
+			return { status: 'stopped', ...at, summary };
+	}
+};
+
+/** What tells the voice model of finished work: a note, or the answer to the tool call that waits for it. */
+type Telling =
+	| { readonly kind: 'note'; readonly text: string }
+	| { readonly kind: 'tool_output'; readonly call_id: string; readonly output: string };
 
 type DownFrame = {
 	readonly event: string;
 	readonly data: unknown;
 };
 
-const is_record = (value: unknown): value is Record<string, unknown> =>
-	typeof value === 'object' && value !== null && !Array.isArray(value);
-
 const parse_args = (raw: string): Record<string, unknown> => {
 	try {
 		const parsed: unknown = JSON.parse(raw);
-		return is_record(parsed) ? parsed : {};
+		return Predicate.isObject(parsed) ? parsed : {};
 	} catch {
 		return {};
 	}
@@ -143,7 +279,10 @@ const concat_bytes = (chunks: readonly Uint8Array[]): Uint8Array => {
 
 export type VoiceHost = Readonly<{
 	readonly api: ShellApi;
-	readonly locale: () => string | undefined;
+	/** The language the person selected (`selectedLanguage`), if any: a call answers in it and listens for it. */
+	readonly language: () => string | undefined;
+	/** The workspace's declared internationalization languages (`workspace.languages`), if any. */
+	readonly languages?: () => readonly string[] | undefined;
 	readonly t: (key: string) => string;
 	readonly about: () => { readonly model: string; readonly id: string } | undefined;
 	readonly conversations: () => readonly AgentConversation[];
@@ -155,7 +294,8 @@ export type VoiceHost = Readonly<{
 /** Builds a fallback `VoiceHost` from an isolated `Chat` panel when no shell host is supplied. */
 export const voice_host_from_chat = (chat: Chat): VoiceHost => ({
 	api: chat.props.api,
-	locale: () => chat.props.fuselage.locale,
+	language: () => chat.props.language,
+	languages: () => chat.props.languages,
 	t: (key) => chat.props.t(key),
 	about: () => chat.props.request.about,
 	conversations: () => chat.open.list,
@@ -173,25 +313,26 @@ export class VoiceSession {
 	readonly #host: VoiceHost;
 	readonly #sounds: Sounds | undefined;
 	readonly supported = is_voice_audio_supported();
-	phase = $state.raw<VoicePhase>({
-		kind: 'idle',
-		model: DEFAULT_VOICE_MODEL,
-		turn_mode: 'auto'
-	});
+	#call: Call = { kind: 'idle', nth: 0, model: DEFAULT_VOICE_MODEL, turn_mode: 'auto' };
+	phase = $state.raw<VoicePhase>(phase_of(this.#call, NEW_LINE));
 	/** `'voice'`: standalone Norbius voice stage; `'chat'`: conversation transcript view. */
 	view = $state<'voice' | 'chat'>('voice');
 	#chat = $state.raw<Chat | null>(null);
 
+	#desk: Desk = NO_TASKS;
 	#audio: VoiceAudioHandle | null = null;
+	#closing: Promise<void> = Promise.resolve();
 	#wake: WakeListenerHandle | null = null;
-	#wakePromptTimer: ReturnType<typeof setTimeout> | null = null;
-	#wakeChecking = false;
-	#bgPollTimer: ReturnType<typeof setInterval> | null = null;
+	#greeting: ReturnType<typeof setTimeout> | undefined;
+	#reads: ReturnType<typeof setInterval> | undefined;
+	/** The timer of each tool call that waits for its task. */
+	readonly #holds = new Map<string, ReturnType<typeof setTimeout>>();
 	#abort: AbortController | null = null;
-	#generation = 0;
-	#audioQueue: Uint8Array[] = [];
-	#audioInFlight = false;
-	#pendingNotes: string[] = [];
+	/** Which press of the key that is held to talk this is. */
+	#press = 0;
+	#outbox: Outbox = NOTHING_SAID;
+	/** The news that waits to be told, oldest first. */
+	#untold: Telling[] = [];
 	readonly #tracked = new Map<string, TrackedSession>();
 
 	constructor(host: VoiceHost) {
@@ -218,7 +359,7 @@ export class VoiceSession {
 		return () => {
 			if (this.#chat === chat) {
 				this.#chat = null;
-				this.#ensure_bg_poll();
+				this.#tend({ kind: 'screen' });
 			}
 		};
 	}
@@ -231,8 +372,102 @@ export class VoiceSession {
 		return this.phase.kind !== 'idle' && this.view === 'voice';
 	}
 
-	#current_kind(): VoicePhase['kind'] {
-		return this.phase.kind;
+	/** Takes `event` into the call, shows where that leaves it (`first`: what a line shows as it opens), and does what follows. */
+	#take(event: CallEvent, first: Shown = NEW_LINE): void {
+		const { call, todo } = stepCall(this.#call, event);
+		if (call !== this.#call) {
+			this.#call = call;
+			this.phase = phase_of(call, this.phase.kind === 'live' ? this.phase : first);
+		}
+		for (const next of todo) this.#do(next);
+	}
+
+	#do(next: CallTodo): void {
+		switch (next.do) {
+			case 'capture':
+				this.#audio?.set_capture_mode(next.as);
+				return;
+			case 'play':
+				this.#audio?.play_pcm24k(next.pcm);
+				return;
+			case 'finish_utterance':
+				this.#audio?.finish_utterance();
+				return;
+			case 'clear_playback':
+				this.#audio?.clear_playback();
+				return;
+			case 'chime':
+				this.#sounds?.play('complete');
+				return;
+			case 'listen_for_name': {
+				// Optional browser SpeechRecognition turbo path; errors never disable universal burst wake.
+				const lang = this.#host.language();
+				this.#wake = start_wake_listener({
+					...(lang === undefined ? {} : { lang }),
+					on_state: () => {},
+					on_wake: (trailing) =>
+						this.#take({ kind: 'heard', of: next.of, pause: next.pause, trailing })
+				});
+				return;
+			}
+			case 'stop_listening':
+				this.#wake?.stop();
+				this.#wake = null;
+				return;
+			case 'check_burst':
+				void this.#check_burst(next);
+				return;
+			case 'start_greeting':
+				this.#greeting = setTimeout(
+					() => this.#take({ kind: 'greeting_due', of: next.of }),
+					GREETING_MS
+				);
+				return;
+			case 'clear_greeting':
+				clearTimeout(this.#greeting);
+				return;
+			case 'greet':
+				void this.#post_command(next.session, {
+					kind: 'note',
+					text: '[User called "Hey Norbius" to wake you from pause. Reply warmly in 2 to 4 natural words like "I’m here." or "Yeah, go ahead."]',
+					respond: true
+				});
+				return;
+			case 'note':
+				void this.#post_command(next.session, { kind: 'note', text: next.text, respond: true });
+				return;
+			case 'flush_news':
+				this.#tell_news();
+				return;
+			case 'set_up':
+				this.#send_setup(next.session, next.mode, next.turn_mode);
+				return;
+			case 'end_turn':
+				this.#say({ kind: 'commit' });
+				return;
+			case 'clear_input':
+				this.#say({ kind: 'clear_input' });
+				return;
+			case 'post':
+				void this.#post_command(next.session, { kind: next.command });
+				return;
+			case 'forget_work':
+				this.#tend({ kind: 'forget' });
+				this.#tracked.clear();
+				this.#outbox = NOTHING_SAID;
+				this.#untold = [];
+				return;
+			case 'close_line': {
+				this.#abort?.abort();
+				this.#abort = null;
+				const audio = this.#audio;
+				this.#audio = null;
+				if (audio !== null) this.#closing = audio.close();
+				return;
+			}
+			case 'restart':
+				void this.stop().then(() => this.start(next.model, next.turn_mode));
+		}
 	}
 
 	#conversation_list(): readonly AgentConversation[] {
@@ -265,31 +500,11 @@ export class VoiceSession {
 	}
 
 	select_model(model: VoiceModelId): void {
-		if (this.phase.model === model) return;
-		const turn_mode = this.phase.turn_mode;
-		if (this.phase.kind === 'live' || this.phase.kind === 'connecting') {
-			void this.stop().then(() => this.start(model, turn_mode));
-			return;
-		}
-		this.phase = { kind: 'idle', model, turn_mode };
+		this.#take({ kind: 'choose_model', model });
 	}
 
 	select_turn_mode(turn_mode: VoiceTurnMode): void {
-		if (this.phase.turn_mode === turn_mode) return;
-		if (this.phase.kind !== 'live') {
-			this.phase = { ...this.phase, turn_mode };
-			return;
-		}
-		const muted = turn_mode === 'manual' ? true : this.phase.standby;
-		this.#audio?.set_capture_mode(this.phase.standby ? 'standby' : muted ? 'muted' : 'live');
-		this.phase = {
-			...this.phase,
-			turn_mode,
-			muted,
-			holding_to_talk: false,
-			level: muted ? 0 : this.phase.level
-		};
-		this.#send_setup(this.phase.session, this.phase.mode, turn_mode);
+		this.#take({ kind: 'choose_turns', turn_mode });
 	}
 
 	async start(
@@ -297,51 +512,48 @@ export class VoiceSession {
 		turn_mode: VoiceTurnMode = this.phase.turn_mode
 	): Promise<void> {
 		if (!this.supported) {
-			this.phase = {
-				kind: 'error',
+			this.#take({
+				kind: 'unsupported',
 				model,
 				turn_mode,
 				message: this.#host.t('Live voice is not supported in this browser.')
-			};
+			});
 			return;
 		}
-		if (this.phase.kind === 'connecting' || this.phase.kind === 'live') return;
-		const gen = ++this.#generation;
+		const of = this.#call.nth + 1;
+		this.#take({ kind: 'start', model, turn_mode });
+		if (!isOf(this.#call, of)) return;
 		this.view = 'voice';
-		this.#clear_tracked();
-		this.#audioQueue = [];
-		this.#audioInFlight = false;
-		this.#pendingNotes = [];
-		this.phase = { kind: 'connecting', model, turn_mode };
 
 		let audio: VoiceAudioHandle;
 		try {
 			audio = await open_voice_audio({
-				on_pcm24k: (bytes) => this.#enqueue_audio(gen, bytes),
-				on_standby_burst: (bytes) => void this.#check_standby_wake_burst(gen, bytes),
+				on_pcm24k: (pcm) => {
+					if (isOf(this.#call, of) && sends(this.#call))
+						this.#say({ kind: 'audio', pcm, mic: this.#call.mic });
+				},
+				on_standby_burst: (bytes) => this.#take({ kind: 'burst', of, pcm: bytes }),
 				on_level: (level) => {
-					if (gen !== this.#generation || this.phase.kind !== 'live') return;
+					if (!isOf(this.#call, of) || this.phase.kind !== 'live') return;
 					this.phase = { ...this.phase, level };
 				},
 				on_output_level: (out_level) => {
-					if (gen !== this.#generation || this.phase.kind !== 'live') return;
+					if (!isOf(this.#call, of) || this.phase.kind !== 'live') return;
 					this.phase = { ...this.phase, out_level };
 				}
 			});
 		} catch (cause) {
-			if (gen !== this.#generation) return;
 			const message =
 				cause instanceof DOMException && cause.name === 'NotAllowedError'
 					? this.#host.t('Allow microphone access in Settings and try again.')
 					: this.#host.t('Could not start microphone audio. Check your microphone and try again.');
-			this.phase = { kind: 'error', model, turn_mode, message };
+			this.#take({ kind: 'ended', of, message });
 			return;
 		}
-		if (gen !== this.#generation) {
+		if (!isOf(this.#call, of)) {
 			await audio.close();
 			return;
 		}
-		if (turn_mode === 'manual') audio.set_capture_mode('muted');
 		this.#audio = audio;
 		const abort = new AbortController();
 		this.#abort = abort;
@@ -353,27 +565,26 @@ export class VoiceSession {
 				signal: abort.signal
 			});
 			if (!response.ok || response.body === null) {
-				let message = this.#host.t('Could not connect to live voice.');
+				let code: unknown;
 				try {
 					const payload: unknown = await response.json();
-					if (
-						is_record(payload) &&
-						is_record(payload.error) &&
-						typeof payload.error.message === 'string'
-					) {
-						message = payload.error.message;
-					}
+					if (Predicate.isObject(payload) && Predicate.isObject(payload.error))
+						code = payload.error.code;
 				} catch {
 					// fuselage-check:allow empty-catch -- non-JSON error response falls back to default message
 				}
-				await this.#teardown(gen, { kind: 'error', model, turn_mode, message });
+				this.#take({
+					kind: 'ended',
+					of,
+					message: this.#told(code, 'Could not connect to live voice.')
+				});
 				return;
 			}
 
 			const reader = response.body.getReader();
 			const decoder = new TextDecoder();
 			let carry = '';
-			while (gen === this.#generation) {
+			while (isOf(this.#call, of)) {
 				const { done, value } = await reader.read();
 				if (done) break;
 				carry += decoder.decode(value, { stream: true });
@@ -381,241 +592,85 @@ export class VoiceSession {
 				while (cut >= 0) {
 					const line = carry.slice(0, cut).trim();
 					carry = carry.slice(cut + 1);
-					if (line !== '') this.#handle_frame(gen, line);
+					if (line !== '') this.#handle_frame(of, line);
 					cut = carry.indexOf('\n');
 				}
 			}
-			if (gen === this.#generation && this.#current_kind() !== 'error') {
-				await this.#teardown(gen, {
-					kind: 'error',
-					model,
-					turn_mode,
-					message: this.#host.t('Live voice disconnected. Tap Retry to reconnect.')
-				});
-			}
+			this.#take({
+				kind: 'ended',
+				of,
+				message: this.#host.t('Live voice disconnected. Tap Retry to reconnect.')
+			});
 		} catch (cause) {
-			if (gen !== this.#generation) return;
-			if (abort.signal.aborted) {
-				await this.#teardown(gen, { kind: 'idle', model, turn_mode });
-				return;
-			}
-			const message =
-				cause instanceof Error && cause.message.trim() !== ''
-					? cause.message
-					: this.#host.t('Live voice connection was interrupted.');
-			await this.#teardown(gen, { kind: 'error', model, turn_mode, message });
+			// a call that was hung up breaks its own line
+			if (!isOf(this.#call, of)) return;
+			console.warn('[fuselage] Live voice line broke:', cause);
+			this.#take({
+				kind: 'ended',
+				of,
+				message: this.#host.t('Live voice connection was interrupted.')
+			});
 		}
 	}
 
 	async stop(): Promise<void> {
-		const model = this.phase.model;
-		const turn_mode = this.phase.turn_mode;
-		const session = this.phase.kind === 'live' ? this.phase.session : null;
-		++this.#generation;
-		this.#stop_wake();
-		this.#clear_tracked();
-		this.#audioQueue = [];
-		this.#pendingNotes = [];
-		if (session !== null) {
-			void this.#post_command(session, { kind: 'close' });
-		}
-		this.#abort?.abort();
-		this.#abort = null;
-		const audio = this.#audio;
-		this.#audio = null;
-		this.phase = { kind: 'idle', model, turn_mode };
-		if (audio !== null) await audio.close();
+		this.#take({ kind: 'hang_up' });
+		await this.#closing;
 	}
 
 	toggle_mute(): void {
-		if (this.phase.kind !== 'live') return;
-		if (this.phase.standby) {
-			this.resume_from_standby();
-			return;
-		}
-		const muted = !this.phase.muted;
-		this.#audio?.set_capture_mode(muted ? 'muted' : 'live');
-		this.phase = {
-			...this.phase,
-			muted,
-			holding_to_talk: false,
-			level: muted ? 0 : this.phase.level
-		};
+		this.#take({ kind: 'mute' });
 	}
 
 	enter_standby(): void {
-		if (this.phase.kind !== 'live' || this.phase.standby) return;
-		const gen = this.#generation;
-		this.#stop_wake();
-		this.#audio?.set_capture_mode('standby');
-		this.#audio?.clear_playback();
-		this.#audioQueue = [];
-		this.phase = {
-			...this.phase,
-			standby: true,
-			// Universal audio-burst wake detection works in every browser with an active mic.
-			wake_state: 'listening',
-			muted: true,
-			holding_to_talk: false,
-			turn: 'listening',
-			level: 0,
-			out_level: 0
-		};
-		void this.#post_command(this.phase.session, { kind: 'clear_input' });
+		this.#take({ kind: 'pause' });
+	}
 
-		// Optional browser SpeechRecognition turbo path; errors never disable universal burst wake.
-		const locale = this.#host.locale();
-		this.#wake = start_wake_listener({
-			...(locale === undefined ? {} : { lang: locale }),
-			on_state: () => {},
-			on_wake: (trailing) => this.#trigger_wake(gen, trailing)
+	resume_from_standby(): void {
+		this.#take({ kind: 'resume' });
+	}
+
+	hold_talk_start(): void {
+		this.#press += 1;
+		this.#take({ kind: 'hold' });
+	}
+
+	/** Lets go once the microphone has handed over the end of the sentence, unless they press again before it has. */
+	hold_talk_end(): void {
+		const press = this.#press;
+		void this.#audio?.rest().then(() => {
+			if (press === this.#press) this.#take({ kind: 'release' });
 		});
 	}
 
-	async #check_standby_wake_burst(gen: number, pcm24k: Uint8Array): Promise<void> {
-		if (
-			this.#wakeChecking ||
-			gen !== this.#generation ||
-			this.phase.kind !== 'live' ||
-			!this.phase.standby
-		) {
-			return;
-		}
-		const session = this.phase.session;
-		this.#wakeChecking = true;
+	interrupt(): void {
+		this.#take({ kind: 'interrupt' });
+	}
+
+	async #check_burst(burst: Extract<CallTodo, { readonly do: 'check_burst' }>): Promise<void> {
+		let trailing: string | null = null;
 		try {
 			const response = await fetch(VOICE_ENDPOINT, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({
-					session,
-					command: { kind: 'check_wake', wav: pcm16_to_wav_base64(pcm24k) }
+					session: burst.session,
+					command: { kind: 'check_wake', wav: pcm16_to_wav_base64(burst.pcm) }
 				})
 			});
-			if (
-				!response.ok ||
-				gen !== this.#generation ||
-				this.phase.kind !== 'live' ||
-				!this.phase.standby
-			) {
-				return;
+			if (response.ok) {
+				const payload: unknown = await response.json();
+				const hit = match_wake_phrase(
+					Predicate.isObject(payload) && typeof payload.transcript === 'string'
+						? payload.transcript
+						: ''
+				);
+				if (hit.matched) trailing = hit.trailing;
 			}
-			const payload: unknown = await response.json();
-			const transcript =
-				is_record(payload) && typeof payload.transcript === 'string' ? payload.transcript : '';
-			const hit = match_wake_phrase(transcript);
-			if (hit.matched) this.#trigger_wake(gen, hit.trailing);
 		} catch {
 			// fuselage-check:allow empty-catch -- transient wake-check failure stays quietly in standby
-		} finally {
-			this.#wakeChecking = false;
 		}
-	}
-
-	#trigger_wake(gen: number, trailing: string): void {
-		if (gen !== this.#generation || this.phase.kind !== 'live' || !this.phase.standby) return;
-		this.#sounds?.play('complete');
-		this.resume_from_standby();
-		if (this.phase.kind !== 'live' || this.phase.mode !== 'async') return;
-		const session = this.phase.session;
-		if (trailing.length >= 2) {
-			void this.#post_command(session, { kind: 'note', text: trailing, respond: true });
-			return;
-		}
-		// If the user just called "Hey Norbius" and paused, greet them briefly once we're sure they aren't mid-sentence.
-		this.#wakePromptTimer = setTimeout(() => {
-			this.#wakePromptTimer = null;
-			if (
-				gen !== this.#generation ||
-				this.phase.kind !== 'live' ||
-				this.phase.standby ||
-				this.phase.turn !== 'listening'
-			) {
-				return;
-			}
-			void this.#post_command(session, {
-				kind: 'note',
-				text: '[User called "Hey Norbius" to wake you from pause. Reply warmly in 2 to 4 natural words like "I’m here." or "Yeah, go ahead."]',
-				respond: true
-			});
-		}, 950);
-	}
-
-	resume_from_standby(): void {
-		this.#stop_wake();
-		if (this.phase.kind !== 'live') return;
-		const muted = this.phase.turn_mode === 'manual';
-		this.#audio?.set_capture_mode(muted ? 'muted' : 'live');
-		this.phase = {
-			...this.phase,
-			standby: false,
-			wake_state: 'off',
-			muted,
-			holding_to_talk: false
-		};
-	}
-
-	#stop_wake(): void {
-		this.#wakeChecking = false;
-		if (this.#wakePromptTimer !== null) {
-			clearTimeout(this.#wakePromptTimer);
-			this.#wakePromptTimer = null;
-		}
-		if (this.#wake !== null) {
-			this.#wake.stop();
-			this.#wake = null;
-		}
-	}
-
-	hold_talk_start(): void {
-		if (this.phase.kind !== 'live' || !this.phase.ready) return;
-		if (this.phase.standby) {
-			this.resume_from_standby();
-			if (this.phase.turn_mode === 'auto') return;
-		}
-		if (this.phase.turn_mode !== 'manual' || this.phase.holding_to_talk) return;
-		this.#audio?.clear_playback();
-		this.#audioQueue = [];
-		this.#audio?.set_capture_mode('live');
-		this.phase = {
-			...this.phase,
-			muted: false,
-			holding_to_talk: true,
-			turn: 'user_speaking',
-			out_level: 0
-		};
-		void this.#post_command(this.phase.session, { kind: 'clear_input' });
-	}
-
-	async hold_talk_end(): Promise<void> {
-		if (
-			this.phase.kind !== 'live' ||
-			this.phase.turn_mode !== 'manual' ||
-			!this.phase.holding_to_talk
-		) {
-			return;
-		}
-		const session = this.phase.session;
-		const gen = this.#generation;
-		this.#audio?.set_capture_mode('muted');
-		this.phase = {
-			...this.phase,
-			muted: true,
-			holding_to_talk: false,
-			turn: 'listening',
-			level: 0
-		};
-		await this.#drain_audio(gen);
-		if (gen === this.#generation && this.phase.kind === 'live') {
-			await this.#post_command(session, { kind: 'commit' });
-		}
-	}
-
-	interrupt(): void {
-		if (this.phase.kind !== 'live') return;
-		this.#audio?.clear_playback();
-		this.phase = { ...this.phase, turn: 'listening', out_level: 0 };
-		void this.#post_command(this.phase.session, { kind: 'interrupt' });
+		this.#take({ kind: 'heard', of: burst.of, pause: burst.pause, trailing });
 	}
 
 	#visible_sessions() {
@@ -635,13 +690,15 @@ export class VoiceSession {
 
 	#send_setup(session: string, mode: VoiceModelMode, turn_mode: VoiceTurnMode): void {
 		const about = this.#host.about();
-		const locale = this.#host.locale();
+		const language = this.#host.language();
+		const languages = this.#host.languages?.();
 		const sessions = this.#visible_sessions();
 		const instructions = voice_system_prompt({
 			mode,
 			sessions,
 			...(about === undefined ? {} : { about }),
-			...(locale === undefined ? {} : { locale })
+			...(language === undefined ? {} : { language }),
+			...(languages === undefined ? {} : { languages })
 		});
 		void this.#post_command(session, {
 			kind: 'setup',
@@ -651,72 +708,119 @@ export class VoiceSession {
 		});
 	}
 
-	async #teardown(gen: number, next: VoicePhase): Promise<void> {
-		if (gen !== this.#generation) return;
-		this.#stop_wake();
-		this.#clear_tracked();
-		this.#audioQueue = [];
-		this.#pendingNotes = [];
-		this.#abort?.abort();
-		this.#abort = null;
-		const audio = this.#audio;
-		this.#audio = null;
-		this.phase = next;
-		if (audio !== null) await audio.close();
+	/** Takes `event` to the tasks this call gave, with the session on the screen, and does what follows. */
+	#tend(event: TaskEvent): void {
+		const { desk, todo } = stepDesk(this.#desk, event, this.#chat?.open.id ?? null);
+		this.#desk = desk;
+		for (const next of todo) this.#do_task(next);
 	}
 
-	#clear_tracked(): void {
-		if (this.#bgPollTimer !== null) {
-			clearInterval(this.#bgPollTimer);
-			this.#bgPollTimer = null;
+	#do_task(next: TaskTodo): void {
+		switch (next.do) {
+			case 'start_hold':
+				this.#holds.set(
+					next.call,
+					setTimeout(() => {
+						this.#holds.delete(next.call);
+						this.#tend({
+							kind: 'hold_over',
+							call: next.call,
+							answer: answerTime(this.#call)
+						});
+					}, HOLD_MS)
+				);
+				return;
+			case 'clear_hold':
+				clearTimeout(this.#holds.get(next.call));
+				this.#holds.delete(next.call);
+				return;
+			case 'start_reads':
+				this.#reads = setInterval(() => this.#tend({ kind: 'read_due' }), READ_MS);
+				return;
+			case 'stop_reads':
+				clearInterval(this.#reads);
+				return;
+			case 'chime':
+				this.#sounds?.play(next.as);
+				return;
 		}
-		for (const entry of this.#tracked.values()) {
-			if (entry.duplexTimer !== null) clearTimeout(entry.duplexTimer);
-		}
-		this.#tracked.clear();
-	}
-
-	#ensure_bg_poll(): void {
-		const attachedOpenId = this.#chat?.open.id ?? null;
-		const hasPendingBg =
-			this.phase.kind === 'live' &&
-			[...this.#tracked.values()].some(
-				(entry) => entry.id !== attachedOpenId && entry.reportedRowId === null
-			);
-		if (!hasPendingBg) {
-			if (this.#bgPollTimer !== null) {
-				clearInterval(this.#bgPollTimer);
-				this.#bgPollTimer = null;
-			}
-			return;
-		}
-		if (this.#bgPollTimer !== null) return;
-		this.#bgPollTimer = setInterval(() => {
-			this.#poll_background_sessions();
-		}, BACKGROUND_SNOOP_MS);
-	}
-
-	#poll_background_sessions(): void {
-		if (this.phase.kind !== 'live') {
-			this.#ensure_bg_poll();
-			return;
-		}
-		const gen = this.#generation;
-		const attachedOpenId = this.#chat?.open.id ?? null;
-		for (const entry of this.#tracked.values()) {
-			if (entry.id === attachedOpenId || entry.fetching || entry.reportedRowId !== null) {
-				continue;
-			}
-			entry.fetching = true;
-			void this.#read_session_snapshot(entry.id, entry.afterSeq).then((snap) => {
-				entry.fetching = false;
-				if (gen !== this.#generation || this.#tracked.get(entry.id) !== entry) return;
-				if (snap.state === 'working') entry.sawRunning = true;
-				this.#apply_session_snapshot(entry, snap);
+		const entry = this.#tracked.get(next.id);
+		if (entry === undefined) return;
+		switch (next.do) {
+			case 'read':
+				void this.#read_session_snapshot(entry.id, entry.afterSeq).then((snap) =>
+					this.#tend({
+						kind: 'shown',
+						id: entry.id,
+						by: next.nth,
+						snap,
+						note: noteTime(this.#call),
+						answer: answerTime(this.#call)
+					})
+				);
+				return;
+			case 'show':
+				entry.state = next.snap.state;
+				entry.detail = next.snap.summary;
 				this.#refresh_phase_worker();
-				this.#ensure_bg_poll();
-			});
+				return;
+			case 'answer_given':
+				this.#tell({
+					kind: 'tool_output',
+					call_id: next.call,
+					output: JSON.stringify({
+						status: entry.sent,
+						session_id: entry.id,
+						title: entry.title,
+						active_sessions: this.#tracked.size,
+						note: 'Norbius is handling this in the background. Give a quick natural acknowledgment in prose and stay free to chat, steer, or start other tasks.'
+					})
+				});
+				return;
+			case 'answer_still':
+				this.#tell({
+					kind: 'tool_output',
+					call_id: next.call,
+					output: JSON.stringify({
+						status: 'still_working',
+						session_id: entry.id,
+						title: entry.title,
+						summary: entry.detail,
+						note: 'Norbius is still running in the background. Let the user know naturally and offer to check it in a moment.'
+					})
+				});
+				return;
+			case 'answer_stopped':
+				this.#tell({
+					kind: 'tool_output',
+					call_id: next.call,
+					output: JSON.stringify(
+						update_of(entry, { state: 'stopped', summary: STOPPED, row_id: null })
+					)
+				});
+				return;
+			case 'answer':
+				this.#untold.push({
+					kind: 'tool_output',
+					call_id: next.call,
+					output: JSON.stringify(update_of(entry, next.news))
+				});
+				break;
+			case 'note': {
+				const { status, summary, instruction } = update_of(entry, next.news);
+				const note = `[Front desk update — session "${entry.title}" (${status})]: ${summary}${instruction === undefined ? '' : ` ${instruction}`} Report this back in 1 to 2 natural conversational sentences with no bullet points or lists.`;
+				this.#untold.push({ kind: 'note', text: note });
+			}
 		}
+		if (next.when === 'now') this.#tell_news();
+	}
+
+	/** Tells the voice model all the news that waits: its notes as one, so that it speaks of them in one go. */
+	#tell_news(): void {
+		const untold = this.#untold.splice(0);
+		const notes = untold.flatMap((one) => (one.kind === 'note' ? [one.text] : []));
+		if (notes.length > 0) this.#tell({ kind: 'note', text: notes.join('\n'), respond: true });
+		for (const one of untold) if (one.kind === 'tool_output') this.#tell(one);
 	}
 
 	#tracked_views(): readonly TrackedSessionView[] {
@@ -746,52 +850,38 @@ export class VoiceSession {
 		}
 	}
 
-	#enqueue_audio(gen: number, bytes: Uint8Array): void {
-		if (
-			gen !== this.#generation ||
-			this.phase.kind !== 'live' ||
-			!this.phase.ready ||
-			this.phase.muted ||
-			this.phase.standby
-		) {
-			return;
-		}
-		this.#audioQueue.push(bytes);
-		if (this.#audioQueue.length > 20) this.#audioQueue.splice(0, this.#audioQueue.length - 20);
-		if (!this.#audioInFlight) void this.#drain_audio(gen);
+	/** Posts to the line of the live call. */
+	#tell(command: Record<string, unknown>): void {
+		if (this.#call.kind === 'live') void this.#post_command(this.#call.session, command);
 	}
 
-	async #drain_audio(gen: number): Promise<void> {
-		if (this.#audioInFlight) return;
-		this.#audioInFlight = true;
-		try {
-			while (
-				gen === this.#generation &&
-				this.phase.kind === 'live' &&
-				this.#audioQueue.length > 0
-			) {
-				const batch = concat_bytes(this.#audioQueue.splice(0, this.#audioQueue.length));
-				const session = this.phase.session;
-				const ok = await this.#post_command(session, {
-					kind: 'audio',
-					pcm24k: bytes_to_base64(batch)
-				});
-				if (!ok) break;
-			}
-		} finally {
-			this.#audioInFlight = false;
-			if (gen === this.#generation && this.phase.kind === 'live' && this.#audioQueue.length > 0) {
-				void this.#drain_audio(gen);
-			}
-		}
+	/** Takes `event` to what goes down the line in order, and sends what is next. */
+	#say(event: OutboxEvent): void {
+		if (this.#call.kind !== 'live') return;
+		const { nth: of, session } = this.#call;
+		const { outbox, send } = stepOutbox(this.#outbox, event);
+		this.#outbox = outbox;
+		if (send === null) return;
+		const command =
+			send.kind === 'audio'
+				? { kind: send.kind, pcm24k: bytes_to_base64(concat_bytes(send.pcm)) }
+				: send;
+		void this.#post_command(session, command).then(() => {
+			if (isOf(this.#call, of)) this.#say({ kind: 'sent' });
+		});
 	}
 
-	#handle_frame(gen: number, line: string): void {
-		if (gen !== this.#generation) return;
+	/** What `code` says to the person in their language, `otherwise` for one the shell does not know. */
+	#told(code: unknown, otherwise: string): string {
+		return this.#host.t((typeof code === 'string' ? TOLD[code] : undefined) ?? otherwise);
+	}
+
+	#handle_frame(of: number, line: string): void {
+		if (!isOf(this.#call, of)) return;
 		let frame: DownFrame;
 		try {
 			const parsed: unknown = JSON.parse(line);
-			if (!is_record(parsed) || typeof parsed.event !== 'string') return;
+			if (!Predicate.isObject(parsed) || typeof parsed.event !== 'string') return;
 			frame = { event: parsed.event, data: parsed.data };
 		} catch {
 			return;
@@ -800,65 +890,40 @@ export class VoiceSession {
 		switch (frame.event) {
 			case 'ready': {
 				const data = frame.data;
-				if (!is_record(data) || typeof data.session !== 'string') return;
+				if (!Predicate.isObject(data) || typeof data.session !== 'string') return;
 				const matched =
 					typeof data.model === 'string'
 						? VOICE_MODELS.find((entry) => entry.id === data.model)?.id
 						: undefined;
 				const model = matched ?? this.phase.model;
 				const mode: VoiceModelMode = data.mode === 'duplex' ? 'duplex' : 'async';
-				const turn_mode = this.phase.turn_mode;
 				const snapshot =
 					this.#chat !== null
 						? summarize_norbius_state(this.#chat.open.status, this.#chat.open.rows)
 						: ({ state: 'idle', summary: 'Norbius is idle and ready.', row_id: null } as const);
-				this.phase = {
-					kind: 'live',
-					session: data.session,
-					model,
-					mode,
-					turn_mode,
-					ready: false,
-					turn: 'listening',
-					muted: turn_mode === 'manual',
-					standby: false,
-					wake_state: 'off',
-					holding_to_talk: false,
-					level: 0,
-					out_level: 0,
-					user_caption: '',
-					agent_caption: '',
-					cost_usd: 0,
-					tracked: [],
-					worker: snapshot.state,
-					worker_detail: snapshot.summary,
-					worker_started_at: snapshot.state === 'working' ? Date.now() : null,
-					attention: null
-				};
-				this.#send_setup(data.session, mode, turn_mode);
+				this.#take(
+					{ kind: 'ready', of, session: data.session, model, mode },
+					{
+						...NEW_LINE,
+						worker: snapshot.state,
+						worker_detail: snapshot.summary,
+						worker_started_at: snapshot.state === 'working' ? Date.now() : null
+					}
+				);
 				return;
 			}
-			case 'session_ready': {
-				if (this.phase.kind !== 'live') return;
-				this.phase = { ...this.phase, ready: true };
+			case 'audio':
+				if (typeof frame.data === 'string') this.#take({ kind: 'audio', of, pcm: frame.data });
 				return;
-			}
-			case 'audio': {
-				if (this.phase.kind !== 'live' || this.phase.standby || typeof frame.data !== 'string') {
-					return;
-				}
-				this.#audio?.play_pcm24k(frame.data);
-				if (this.phase.turn !== 'speaking') this.phase = { ...this.phase, turn: 'speaking' };
+			case 'session_ready':
+			case 'audio_done':
+			case 'speech_started':
+			case 'speech_stopped':
+			case 'response_done':
+				this.#take({ kind: frame.event, of });
 				return;
-			}
-			case 'audio_done': {
-				if (this.phase.kind !== 'live') return;
-				this.#audio?.finish_utterance();
-				if (this.phase.turn === 'speaking') this.phase = { ...this.phase, turn: 'listening' };
-				return;
-			}
 			case 'transcript': {
-				if (this.phase.kind !== 'live' || !is_record(frame.data)) return;
+				if (this.phase.kind !== 'live' || !Predicate.isObject(frame.data)) return;
 				const delta = typeof frame.data.delta === 'string' ? frame.data.delta : '';
 				const done = frame.data.done === true;
 				if (done) {
@@ -872,7 +937,7 @@ export class VoiceSession {
 				return;
 			}
 			case 'user_transcript': {
-				if (this.phase.kind !== 'live' || !is_record(frame.data)) return;
+				if (this.phase.kind !== 'live' || !Predicate.isObject(frame.data)) return;
 				if (typeof frame.data.text === 'string') {
 					this.phase = {
 						...this.phase,
@@ -882,83 +947,35 @@ export class VoiceSession {
 				}
 				return;
 			}
-			case 'speech_started': {
-				if (this.phase.kind !== 'live' || this.phase.standby) return;
-				if (this.#wakePromptTimer !== null) {
-					clearTimeout(this.#wakePromptTimer);
-					this.#wakePromptTimer = null;
-				}
-				this.#audio?.clear_playback();
-				this.phase = { ...this.phase, turn: 'user_speaking', out_level: 0 };
-				return;
-			}
-			case 'speech_stopped': {
-				if (this.phase.kind !== 'live') return;
-				if (this.phase.turn === 'user_speaking' && !this.phase.holding_to_talk) {
-					this.phase = { ...this.phase, turn: 'listening' };
-				}
-				return;
-			}
-			case 'response_done': {
-				if (this.phase.kind !== 'live') return;
-				this.#audio?.finish_utterance();
-				if (this.phase.turn === 'speaking') this.phase = { ...this.phase, turn: 'listening' };
-				this.#flush_pending_notes();
-				return;
-			}
 			case 'tool_call': {
-				if (this.phase.kind !== 'live' || !is_record(frame.data)) return;
+				if (this.phase.kind !== 'live' || !Predicate.isObject(frame.data)) return;
 				const call_id = typeof frame.data.call_id === 'string' ? frame.data.call_id : '';
 				const name = typeof frame.data.name === 'string' ? frame.data.name : '';
 				const args = typeof frame.data.arguments === 'string' ? frame.data.arguments : '{}';
-				if (call_id !== '' && name !== '') void this.#handle_tool_call(gen, call_id, name, args);
+				if (call_id !== '' && name !== '') void this.#handle_tool_call(of, call_id, name, args);
 				return;
 			}
 			case 'cost': {
-				if (this.phase.kind !== 'live' || !is_record(frame.data)) return;
+				if (this.phase.kind !== 'live' || !Predicate.isObject(frame.data)) return;
 				if (typeof frame.data.dollars === 'number' && Number.isFinite(frame.data.dollars)) {
 					this.phase = { ...this.phase, cost_usd: frame.data.dollars };
 				}
 				return;
 			}
-			case 'error': {
-				const message =
-					is_record(frame.data) && typeof frame.data.message === 'string'
-						? frame.data.message
-						: this.#host.t('Live voice encountered an error.');
-				void this.#teardown(gen, {
-					kind: 'error',
-					model: this.phase.model,
-					turn_mode: this.phase.turn_mode,
-					message
+			case 'error':
+				this.#take({
+					kind: 'ended',
+					of,
+					message: this.#host.t('Live voice encountered an error.')
 				});
 				return;
-			}
-			case 'ended': {
-				if (this.phase.kind === 'error') return;
-				const reason = typeof frame.data === 'string' ? frame.data : 'closed';
-				const message =
-					reason === 'limit'
-						? this.#host.t('Live voice session reached its 15-minute limit.')
-						: reason === 'idle'
-							? this.#host.t('Live voice closed after being idle.')
-							: reason === 'access'
-								? this.#host.t('Workspace access changed; live voice closed.')
-								: reason === 'reloading'
-									? this.#host.t(
-											'Live voice paused while the server reloaded. Tap Retry to reconnect.'
-										)
-									: reason === 'replaced'
-										? this.#host.t('Live voice moved to another tab.')
-										: this.#host.t('Live voice disconnected. Tap Retry to reconnect.');
-				void this.#teardown(gen, {
-					kind: 'error',
-					model: this.phase.model,
-					turn_mode: this.phase.turn_mode,
-					message
+			case 'ended':
+				this.#take({
+					kind: 'ended',
+					of,
+					message: this.#told(frame.data, 'Live voice disconnected. Tap Retry to reconnect.')
 				});
 				return;
-			}
 		}
 	}
 
@@ -1095,12 +1112,12 @@ export class VoiceSession {
 	}
 
 	async #handle_tool_call(
-		gen: number,
+		of: number,
 		callId: string,
 		name: string,
 		rawArgs: string
 	): Promise<void> {
-		if (gen !== this.#generation || this.phase.kind !== 'live') return;
+		if (!isOf(this.#call, of) || this.phase.kind !== 'live') return;
 		const { session, mode } = this.phase;
 		const args = parse_args(rawArgs);
 
@@ -1241,11 +1258,8 @@ export class VoiceSession {
 			} else {
 				await Effect.runPromise(Effect.result(output_of(this.#host.api.agent.stop(targetId))));
 			}
-			const entry = this.#tracked.get(targetId);
-			if (entry !== undefined) {
-				if (entry.duplexTimer !== null) clearTimeout(entry.duplexTimer);
-				this.#tracked.delete(targetId);
-			}
+			this.#tend({ kind: 'stopped', id: targetId });
+			this.#tracked.delete(targetId);
 			this.#refresh_phase_worker();
 			await this.#post_command(session, {
 				kind: 'tool_output',
@@ -1288,7 +1302,7 @@ export class VoiceSession {
 			...(newSession ? { newSession: true } : {}),
 			...(title === undefined || title === '' ? {} : { title })
 		});
-		if (gen !== this.#generation || this.phase.kind !== 'live') return;
+		if (!isOf(this.#call, of) || this.phase.kind !== 'live') return;
 
 		if (!dispatched.ok) {
 			await this.#post_command(session, {
@@ -1299,74 +1313,33 @@ export class VoiceSession {
 			return;
 		}
 
-		const prev = this.#tracked.get(dispatched.id);
-		if (prev?.duplexTimer != null) clearTimeout(prev.duplexTimer);
-
-		const shouldHoldDuplex = mode === 'duplex' && this.#tracked.size === 0 && !newSession;
 		const entry: TrackedSession = {
 			id: dispatched.id,
 			title: dispatched.title,
 			prompt,
 			afterSeq: dispatched.afterSeq,
-			callId: shouldHoldDuplex ? callId : null,
-			reportedRowId: null,
-			reportedConfirmId: null,
-			sawRunning:
-				this.#conversation_list().find((c) => c.id === dispatched.id)?.status === 'running' ||
-				(this.#chat !== null &&
-					dispatched.id === this.#chat.open.id &&
-					this.#chat.open.status === 'running'),
-			fetching: false,
+			sent: afterCurrent ? 'queued' : steer ? 'steered' : 'dispatched',
 			state: 'working',
 			detail: steer
 				? 'Steering with updated instructions…'
 				: afterCurrent
 					? 'Queued after current task…'
 					: 'Norbius is working on it…',
-			startedAt: prev?.startedAt ?? Date.now(),
-			duplexTimer: null
+			startedAt: this.#tracked.get(dispatched.id)?.startedAt ?? Date.now()
 		};
 		this.#tracked.set(entry.id, entry);
 		this.#refresh_phase_worker();
-		this.#ensure_bg_poll();
-
-		if (!shouldHoldDuplex) {
-			await this.#post_command(session, {
-				kind: 'tool_output',
-				call_id: callId,
-				output: JSON.stringify({
-					status: afterCurrent ? 'queued' : steer ? 'steered' : 'dispatched',
-					session_id: entry.id,
-					title: entry.title,
-					active_sessions: this.#tracked.size,
-					note: 'Norbius is handling this in the background. Give a quick natural acknowledgment in prose and stay free to chat, steer, or start other tasks.'
-				})
-			});
-			return;
-		}
-
-		entry.duplexTimer = setTimeout(() => {
-			if (
-				this.#tracked.get(entry.id) !== entry ||
-				entry.callId === null ||
-				this.phase.kind !== 'live'
-			) {
-				return;
-			}
-			const held = entry.callId;
-			entry.callId = null;
-			void this.#post_command(this.phase.session, {
-				kind: 'tool_output',
-				call_id: held,
-				output: JSON.stringify({
-					status: 'still_working',
-					session_id: entry.id,
-					title: entry.title,
-					summary: entry.detail,
-					note: 'Norbius is still running in the background. Let the user know naturally and offer to check it in a moment.'
-				})
-			});
-		}, DUPLEX_TOOL_HOLD_MS);
+		this.#tend({
+			kind: 'given',
+			id: entry.id,
+			call: callId,
+			mode,
+			running:
+				this.#conversation_list().find((c) => c.id === dispatched.id)?.status === 'running' ||
+				(this.#chat !== null &&
+					dispatched.id === this.#chat.open.id &&
+					this.#chat.open.status === 'running')
+		});
 	}
 
 	#refresh_phase_worker(): void {
@@ -1439,7 +1412,6 @@ export class VoiceSession {
 
 	#sync_sessions(): void {
 		if (this.phase.kind !== 'live') return;
-		const gen = this.#generation;
 		const chat = this.#chat;
 		const list = this.#conversation_list();
 		for (const entry of this.#tracked.values()) {
@@ -1447,131 +1419,22 @@ export class VoiceSession {
 			if (conv?.title && conv.title.trim() !== '') entry.title = conv.title.trim();
 			const isAttachedOpen = chat !== null && entry.id === chat.open.id;
 			const status = isAttachedOpen ? chat.open.status : (conv?.status ?? 'idle');
-			if (status === 'running') entry.sawRunning = true;
-
-			if (isAttachedOpen) {
-				const snap = summarize_norbius_state(status, chat.open.rows, entry.afterSeq);
-				this.#apply_session_snapshot(entry, snap);
-				continue;
-			}
-
-			// Background parallel session finished, paused, or missed brief running transition: fetch live transcript.
-			const settledFast = !entry.sawRunning && Date.now() - entry.startedAt > 1_500;
-			if (
-				(entry.sawRunning || settledFast) &&
-				status !== 'running' &&
-				!entry.fetching &&
-				entry.reportedRowId === null
-			) {
-				entry.fetching = true;
-				void this.#read_session_snapshot(entry.id, entry.afterSeq).then((snap) => {
-					entry.fetching = false;
-					if (gen !== this.#generation || this.#tracked.get(entry.id) !== entry) return;
-					this.#apply_session_snapshot(entry, snap);
-					this.#refresh_phase_worker();
-					this.#ensure_bg_poll();
+			this.#tend({
+				kind: 'listed',
+				id: entry.id,
+				running: status === 'running',
+				age: Date.now() - entry.startedAt
+			});
+			if (isAttachedOpen)
+				this.#tend({
+					kind: 'shown',
+					id: entry.id,
+					by: 'screen',
+					snap: summarize_norbius_state(status, chat.open.rows, entry.afterSeq),
+					note: noteTime(this.#call),
+					answer: answerTime(this.#call)
 				});
-			}
 		}
 		this.#refresh_phase_worker();
-		this.#ensure_bg_poll();
-	}
-
-	#apply_session_snapshot(entry: TrackedSession, snap: NorbiusSnapshot): void {
-		entry.state = snap.state;
-		entry.detail = snap.summary;
-
-		if (snap.state === 'needs_confirmation' && snap.row_id !== entry.reportedConfirmId) {
-			entry.reportedConfirmId = snap.row_id;
-			this.#sounds?.play('input');
-			this.#deliver_session_update(entry, {
-				status: 'needs_confirmation',
-				session_id: entry.id,
-				title: entry.title,
-				action: snap.action,
-				summary: snap.summary,
-				instruction:
-					'Tell the user naturally (no bullet points) what Norbius staged in this session and ask them to tap Approve or Decline on the confirmation card.'
-			});
-			return;
-		}
-
-		if (snap.state === 'needs_answer' && snap.row_id !== entry.reportedRowId) {
-			entry.reportedRowId = snap.row_id;
-			this.#sounds?.play('input');
-			this.#deliver_session_update(entry, {
-				status: 'needs_answer',
-				session_id: entry.id,
-				title: entry.title,
-				summary: snap.summary,
-				instruction:
-					'Ask the user Norbius’s question naturally; once they answer, send it back to that session with delegate_task.'
-			});
-			return;
-		}
-
-		if (snap.state === 'replied' && snap.row_id !== entry.reportedRowId) {
-			entry.reportedRowId = snap.row_id;
-			this.#sounds?.play('complete');
-			this.#deliver_session_update(entry, {
-				status: 'completed',
-				session_id: entry.id,
-				title: entry.title,
-				summary: snap.summary
-			});
-			return;
-		}
-
-		if (snap.state === 'stopped' && entry.sawRunning && entry.reportedRowId === null) {
-			entry.reportedRowId = snap.row_id ?? 'stopped';
-			this.#deliver_session_update(entry, {
-				status: 'stopped',
-				session_id: entry.id,
-				title: entry.title,
-				summary: snap.summary
-			});
-		}
-	}
-
-	#deliver_session_update(entry: TrackedSession, payload: Record<string, unknown>): void {
-		if (this.phase.kind !== 'live') return;
-		if (entry.callId !== null) {
-			const held = entry.callId;
-			entry.callId = null;
-			if (entry.duplexTimer !== null) {
-				clearTimeout(entry.duplexTimer);
-				entry.duplexTimer = null;
-			}
-			void this.#post_command(this.phase.session, {
-				kind: 'tool_output',
-				call_id: held,
-				output: JSON.stringify(payload)
-			});
-			return;
-		}
-		if (this.phase.mode !== 'async' || this.phase.standby) return;
-		const status = typeof payload.status === 'string' ? payload.status : 'update';
-		const summary = typeof payload.summary === 'string' ? payload.summary : '';
-		const instruction = typeof payload.instruction === 'string' ? ` ${payload.instruction}` : '';
-		const note = `[Front desk update — session "${entry.title}" (${status})]: ${summary}${instruction} Report this back in 1 to 2 natural conversational sentences with no bullet points or lists.`;
-		if (this.phase.turn === 'listening') {
-			void this.#post_command(this.phase.session, { kind: 'note', text: note, respond: true });
-		} else {
-			this.#pendingNotes.push(note);
-		}
-	}
-
-	#flush_pending_notes(): void {
-		if (
-			this.phase.kind !== 'live' ||
-			this.phase.mode !== 'async' ||
-			this.phase.standby ||
-			this.#pendingNotes.length === 0
-		) {
-			return;
-		}
-		if (this.phase.turn !== 'listening') return;
-		const merged = this.#pendingNotes.splice(0, this.#pendingNotes.length).join('\n');
-		void this.#post_command(this.phase.session, { kind: 'note', text: merged, respond: true });
 	}
 }

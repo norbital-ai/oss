@@ -11,7 +11,6 @@ import {
 	mappedSql,
 	messagesSql,
 	readRunCommit,
-	stateSql,
 	statesSql,
 	sweepSql
 } from './read.sql.ts';
@@ -88,7 +87,6 @@ export const cases = (m: EngineManifest) => {
 		{ name: 'deliveries', statement: deliveriesSql(SYNC, INSTANCE) },
 		{ name: 'messages', statement: messagesSql(INSTANCE, ['m1']) },
 		{ name: 'the states of some instances', statement: statesSql([INSTANCE]) },
-		{ name: 'the state of one partition', statement: stateSql(SYNC, INSTANCE, '') },
 		{
 			name: 'dropped partitions',
 			statement: committed(droppedCommit(SYNC, INSTANCE, ['old']))

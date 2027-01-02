@@ -169,13 +169,21 @@ export const settleCommit = (
 ): Commit => {
 	const chain = new Chain();
 	const visitor = () => (from === undefined ? 'false' : fromVisitors(chain, ...from));
+	// in an Envoy's chat an aside joins the transcript where it is settled, the tail, oldest first, as a heard message does
+	// (`claim`): a turn may have read and written past it meanwhile, and what the model already read never moves
 	if (plan.ignored.length > 0)
 		messagePiece(
 			chain,
-			`UPDATE sys_message m SET state = NULL, addressed = false
-			 WHERE m.conversation = ${chain.p(conversation)}
-			   AND m.id IN (SELECT jsonb_array_elements_text(${chain.p(plan.ignored)}::jsonb))
-			   AND m.role IS NULL AND m.deleted_at IS NULL`
+			`WITH aside AS MATERIALIZED (
+			   SELECT a.id, a.seq, c.envoy IS NOT NULL AS read
+			   FROM sys_message a JOIN sys_conversation c ON c.id = a.conversation
+			   WHERE a.conversation = ${chain.p(conversation)}
+			     AND a.id IN (SELECT jsonb_array_elements_text(${chain.p(plan.ignored)}::jsonb))
+			 )
+			 UPDATE sys_message m SET state = NULL, addressed = false, seq = settled.seq
+			 FROM (SELECT id, CASE WHEN read THEN nextval(pg_get_serial_sequence('sys_message', 'seq')) ELSE seq END AS seq
+			       FROM aside ORDER BY aside.seq) settled
+			 WHERE m.id = settled.id AND m.role IS NULL AND m.deleted_at IS NULL`
 		);
 	if (plan.workspace.length > 0)
 		messagePiece(

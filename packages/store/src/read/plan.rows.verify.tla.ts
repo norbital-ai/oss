@@ -28,11 +28,11 @@ type Read = 'orders_is' | 'accounts_some' | 'accounts_none' | 'accounts_every';
 type Scope = 'unscoped' | 'hidden' | 'scoped';
 type Link = 'a1' | 'a2' | 'none';
 type Held = 'nothing' | 'one' | 'one_by_key' | 'everything';
+const HELD: readonly Held[] = ['nothing', 'one', 'one_by_key', 'everything'];
 
 let read: Read = 'orders_is';
 let scope: Scope = 'unscoped';
 let link: Link = 'a2';
-let held: Held = 'everything';
 
 export function ask(next: Read) {
 	read = next;
@@ -43,12 +43,9 @@ export function see(as: Scope) {
 export function point(to: Link) {
 	link = to;
 }
-export function hold(up: Held) {
-	held = up;
-}
 
 /** The page's bounds (`d` to read from the related side, `m` to test by key): what statistics would have made them. */
-const bounds = (): Bounds =>
+const boundsOf = (held: Held): Bounds =>
 	held === 'nothing'
 		? { d: 0, m: 0 }
 		: held === 'one'
@@ -150,7 +147,7 @@ const filter = (): Pred =>
 			};
 
 /**
- * The hop as the statement resolves it, and each test of a row against it. The related rows the reader reads that
+ * The hop as the statement resolves it under the bounds `held` gives, and each test of a row against it. The related rows the reader reads that
  * pass the hop's filter (`every` reads those failing, `NOT COALESCE(pred, false)`) give its set, counted no further
  * than `COUNTED`, and its count read against the bounds:
  *   SELECT <value> AS k FROM <related> x WHERE <scope> AND <filter> AND <value> IS NOT NULL … LIMIT <counted>
@@ -160,8 +157,7 @@ const resolved = (test: JudgeEnv, world: Tables) => {
 	const from = root(),
 		related = from === 'orders' ? 'accounts' : 'orders',
 		rows = related === 'accounts' ? world.accounts : world.orders;
-	const p = filter(),
-		of = bounds();
+	const p = filter();
 	const every = p.t === 'many' && p.q === 'every',
 		negated = p.t === 'many' && p.q !== 'some';
 	const passing = rows.filter((other) => {
@@ -177,34 +173,37 @@ const resolved = (test: JudgeEnv, world: Tables) => {
 	// an `is` leaves by its own column and holds the related key; a quantifier leaves by the key and holds the child's column
 	const column = (row: StoredRow): Json =>
 		from === 'orders' ? (row['account'] ?? null) : (row['id'] ?? null);
-	const set = passing
+	const whole = passing
 		.map((other): Json => (from === 'orders' ? (other['id'] ?? null) : (other['account'] ?? null)))
-		.filter((k) => k !== null)
-		.slice(0, valueOf(COUNTED, of));
-	const narrow: Narrow = {
-		v: within('v', { ...of, n: set.length }),
-		m: within('m', { ...of, n: set.length })
-	};
-	// `(<column> = ANY(ARRAY(SELECT k FROM <set>)))`, `COALESCE(<column> IN (SELECT k FROM <set>), false)`
-	const member = (row: StoredRow) => {
-		const key = column(row);
-		return key !== null && set.includes(key);
-	};
+		.filter((k) => k !== null);
 	// `EXISTS (SELECT 1 FROM <related> t WHERE <link> AND <scope> AND <cond>)`
 	const exists = (row: StoredRow) =>
 		passing.some((other) =>
 			from === 'orders' ? other['id'] === row['account'] : other['account'] === row['id']
 		);
-	/** Whether the statement keeps `row`, tested as `way` says; a quantifier that is not `some` holds of the rest. */
-	const keeps = (way: Way | 'either', row: StoredRow): boolean => {
-		// `(CASE WHEN <m> THEN [NOT ]<member> ELSE [NOT ]EXISTS (… OFFSET 0) END)`
-		const hit =
-			way === 'drive' || way === 'member' || (way === 'either' && narrow.m)
-				? member(row)
-				: exists(row);
-		return negated ? !hit : hit;
+	return (held: Held) => {
+		const of = boundsOf(held);
+		const set = whole.slice(0, valueOf(COUNTED, of));
+		const narrow: Narrow = {
+			v: within('v', { ...of, n: set.length }),
+			m: within('m', { ...of, n: set.length })
+		};
+		// `(<column> = ANY(ARRAY(SELECT k FROM <set>)))`, `COALESCE(<column> IN (SELECT k FROM <set>), false)`
+		const member = (row: StoredRow) => {
+			const key = column(row);
+			return key !== null && set.includes(key);
+		};
+		/** Whether the statement keeps `row`, tested as `way` says; a quantifier that is not `some` holds of the rest. */
+		const keeps = (way: Way | 'either', row: StoredRow): boolean => {
+			// `(CASE WHEN <m> THEN [NOT ]<member> ELSE [NOT ]EXISTS (… OFFSET 0) END)`
+			const hit =
+				way === 'drive' || way === 'member' || (way === 'either' && narrow.m)
+					? member(row)
+					: exists(row);
+			return negated ? !hit : hit;
+		};
+		return { narrow, keeps };
 	};
-	return { narrow, keeps };
 };
 
 /** The way of the page that reads keeps exactly the rows the read means, and so reads the read's own page in its order. */
@@ -225,20 +224,19 @@ export function theWayThatReadsKeepsTheRowsTheReadMeans() {
 	return everyWorld((world) => {
 		const test = env(world),
 			rows = from === 'orders' ? world.orders : world.accounts;
-		const hop = resolved(test, world);
-		const reading = (plan.gate?.ways ?? []).filter((way) => holds(PAGE_RUNS[way], hop.narrow));
+		const hopUnder = resolved(test, world);
 		const page = answer(test, { model: from, where: p, order: [] });
-		// an ungated page tests each row as the statement runs
-		const way = plan.gate === undefined ? chooseTest({ held: true, gate: undefined }) : reading[0];
-		if (page === undefined || way === undefined || reading.length !== (crosses ? 1 : 0))
-			return false;
-		const kept = rows.filter((row) => hop.keeps(way, row));
-		return (
-			held.length > 0 &&
-			link.length > 0 &&
-			kept.length === page.length &&
-			kept.every((row, i) => row['id'] === page[i]?.['id'])
-		);
+		if (page === undefined || link.length === 0) return false;
+		return HELD.every((held) => {
+			const hop = hopUnder(held);
+			const reading = (plan.gate?.ways ?? []).filter((way) => holds(PAGE_RUNS[way], hop.narrow));
+			// an ungated page tests each row as the statement runs
+			const way =
+				plan.gate === undefined ? chooseTest({ held: true, gate: undefined }) : reading[0];
+			if (way === undefined || reading.length !== (crosses ? 1 : 0)) return false;
+			const kept = rows.filter((row) => hop.keeps(way, row));
+			return kept.length === page.length && kept.every((row, i) => row['id'] === page[i]?.['id']);
+		});
 	});
 }
 
@@ -254,12 +252,12 @@ export function aRowIsKeptTheSameHoweverItIsTested() {
 		chooseTest({ held: false, gate: undefined })
 	];
 	return everyWorld((world) => {
-		const test = env(world),
-			hop = resolved(test, world);
+		const test = env(world);
+		const hops = HELD.map(resolved(test, world));
 		return (from === 'orders' ? world.orders : world.accounts).every((row) => {
 			const meant = judge(test, from, p, row);
 			return (
-				scope.length > 0 && held.length > 0 && tests.every((way) => hop.keeps(way, row) === meant)
+				scope.length > 0 && hops.every((hop) => tests.every((way) => hop.keeps(way, row) === meant))
 			);
 		});
 	});

@@ -40,6 +40,7 @@ export function create_stick_to_bottom(options: StickToBottomOptions = {}) {
 
 	const viewport: Attachment<HTMLElement> = (el) => {
 		viewportEl = el;
+		let lastClientHeight = el.clientHeight;
 		if (stuck) scroll_to_bottom('auto');
 
 		let raf = 0;
@@ -56,6 +57,13 @@ export function create_stick_to_bottom(options: StickToBottomOptions = {}) {
 		};
 
 		const onScroll = () => {
+			const curHeight = el.clientHeight;
+			const shrank = lastClientHeight > 0 && curHeight < lastClientHeight;
+			lastClientHeight = curHeight;
+			if (shrank && stuck) {
+				scroll_to_bottom('auto');
+				return;
+			}
 			stuck = measure();
 		};
 		el.addEventListener('scroll', onScroll, { passive: true });
@@ -63,7 +71,13 @@ export function create_stick_to_bottom(options: StickToBottomOptions = {}) {
 		const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(schedule);
 		mo?.observe(el, { childList: true, subtree: true, characterData: true });
 
-		const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
+		const ro =
+			typeof ResizeObserver === 'undefined'
+				? null
+				: new ResizeObserver(() => {
+						lastClientHeight = el.clientHeight;
+						schedule();
+					});
 		ro?.observe(el);
 
 		return () => {

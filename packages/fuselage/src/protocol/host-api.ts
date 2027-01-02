@@ -4,7 +4,7 @@
 // Layer or service key of one copy is not one of the other. So the contract is plain: Promise + AbortSignal +
 // Schema-encoded JSON, failures included. `Request`, `Response`, `AbortSignal` and `Uint8Array` are the realm's own and
 // cross as they are; a port is a record of Promise functions, the engine's Node dependencies (the release's files, the
-// database, keys, guest isolates, http, images) among them. The test kit composes Fuselage's layers directly.
+// database, keys, guest isolates, http, images) among them.
 //
 // Two rules at the edge: an answer the host interprets rejects with an encoded `HostApiFailure`, never this release's
 // class; a port the host only relays back (`WorkspaceLinks.port`) keeps this release's own failures. A host port's
@@ -83,7 +83,9 @@ import { TenantDb, type TenantDbShape } from '../engine/db/tenant-db.ts';
 import { Captured } from '../engine/db/captured.ts';
 import { audit_from_abi } from '../engine/audit.ts';
 import { facility_layers } from './facility-layers.ts';
+import { Pings } from './sse.ts';
 import { EngineLive, type EngineServices, type EngineHost } from '../engine/host.ts';
+import { parkStages } from '../engine/parking.kernel.ts';
 import {
 	Activation,
 	AgentHost,
@@ -96,7 +98,7 @@ import {
 	Runs
 } from '../engine/services.ts';
 import {
-	ArtifactFiles,
+	artifact_file_system,
 	Bundler,
 	Convert,
 	DeadlinePort,
@@ -105,7 +107,6 @@ import {
 	Geo,
 	GuestIsolates,
 	Images,
-	Docs,
 	Keys,
 	Render,
 	WebRead,
@@ -140,8 +141,16 @@ import {
 	type PackSource
 } from '../engine/write/pack.ts';
 import { WorkspaceNotices } from '../engine/notifications/workspace.ts';
-import { authority_of, ShellConfig, ShellRoutes } from '../shell/host.ts';
-import { COOKIES, cookie_site, frame_policy, href } from '../shell/nav.ts';
+import { authority_of, duplicateCredentials, ShellConfig, ShellRoutes } from '../shell/host.ts';
+import {
+	COOKIES,
+	cookie_names,
+	cookie_site,
+	cross_site,
+	frame_policy,
+	href
+} from '../shell/nav.ts';
+import { base_path, INTEGRATION_LIST, INTEGRATIONS } from './wire.ts';
 import {
 	pack_asset_loader,
 	read_artifact,
@@ -151,7 +160,7 @@ import {
 	CONTRACT,
 	type Artifact
 } from '../engine/artifact/read.ts';
-import { needs_guest, SessionAuthority } from './http.ts';
+import { needs_guest, requestUrl, SessionAuthority } from './http.ts';
 import { FuselageHost, FuselageHostLive } from './host.ts';
 import { unpairSql } from './host-api.sql.ts';
 import { PublicPages, public_pages } from './pages.ts';
@@ -285,11 +294,7 @@ const inRelease = <A, E>(
 ) =>
 	effect.pipe(
 		Effect.provide(
-			Layer.mergeAll(
-				ArtifactFiles.fileSystem(release.artifact),
-				SecureRandom.layerWebCrypto,
-				logging
-			)
+			Layer.mergeAll(artifact_file_system(release.artifact), SecureRandom.layerWebCrypto, logging)
 		)
 	);
 /**
@@ -347,7 +352,6 @@ const portLayers = ({ units, ...ports }: HostPorts) =>
 		DeadlinePort.fromAbi(ports.deadlines),
 		Drivers.fromAbi(ports.links),
 		Images.fromAbi(ports.images),
-		Docs.fromAbi(ports.release.artifact),
 		...(is_off(ports.bundler) ? [] : [Bundler.fromAbi(ports.bundler)]),
 		units === undefined
 			? Layer.empty
@@ -411,7 +415,7 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 			Effect.catchTag('FuselageError', (error) => Effect.fail(DbError.make('XX000', error.message)))
 		)
 	);
-	const files = ArtifactFiles.fileSystem(ports.release.artifact);
+	const files = artifact_file_system(ports.release.artifact);
 	const identity = identityLayer(ports.public_url, {
 		mail: f.transactional.mail,
 		dev_sink: f.transactional.fixed_codes,
@@ -510,6 +514,8 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 	);
 
 	let open = true;
+	/** What an answer's stream reads of the host as it runs, after the request that opened it. */
+	const streaming = Context.make(Pings, ports.pings);
 	const incoming = (request: Request, address: string) =>
 		HttpServerRequest.fromWeb(request).modify({ remoteAddress: Option.some(address) });
 	/** One request's answer in web form; a closed generation refuses it before it runs. */
@@ -525,7 +531,9 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 				)
 			: run(
 					Effect.map(response, (answer) =>
-						Option.isNone(answer) ? null : HttpServerResponse.toWeb(answer.value)
+						Option.isNone(answer)
+							? null
+							: HttpServerResponse.toWeb(answer.value, { context: streaming })
 					),
 					signal
 				);
@@ -560,16 +568,20 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 			),
 		park: ({ signal, automations_ms }) =>
 			run(
-				Effect.all(
-					[
-						Effect.flatMap(Runs, (runs) => runs.park),
-						Effect.flatMap(Automations, (automations) => automations.park)
-					],
-					{ concurrency: 'unbounded', discard: true }
-				).pipe(
-					Effect.timeoutOption(automations_ms),
-					Effect.andThen(Effect.flatMap(Agents, (agents) => agents.park))
-				),
+				Effect.gen(function* () {
+					const gates = {
+						runs: (yield* Runs).park,
+						calls: (yield* Automations).park,
+						turns: (yield* Agents).park
+					};
+					for (const { park, withinMs } of parkStages(automations_ms)) {
+						const shut = Effect.all(
+							park.map((worker) => gates[worker]),
+							{ concurrency: 'unbounded', discard: true }
+						);
+						yield* withinMs === null ? shut : Effect.timeoutOption(shut, withinMs);
+					}
+				}),
 				signal
 			),
 		crons: () => run(Effect.flatMap(Runs, (runs) => runs.crons)),
@@ -805,7 +817,7 @@ const links = Effect.fn('fuselage.hostApi.links')(function* (host: LinkHost) {
 		Layer.provideMerge(Layer.merge(Layer.succeed(TenantDb, db), Keys.fromAbi(host.keys)))
 	);
 	const managerLayer = Layer.effect(
-		LinkManagerService,
+		IntegrationManager,
 		Effect.gen(function* () {
 			const secretService = yield* Secrets;
 			const sealed = yield* credentials(db, secretService);
@@ -869,7 +881,12 @@ const links = Effect.fn('fuselage.hostApi.links')(function* (host: LinkHost) {
 	const run = encodedPromise<ManagedRuntime.ManagedRuntime.Services<typeof runtime>>(
 		runtime.runPromise
 	);
-	const manager = Context.get(context, LinkManagerService);
+	const credentialNames: ReadonlySet<string> = new Set(
+		Object.values(
+			cookie_names(new URL(host.public_url).protocol === 'https:', base_path(host.public_url))
+		)
+	);
+	const manager = Context.get(context, IntegrationManager);
 	const linked: WorkspaceLinks = {
 		port: {
 			send: (instance, message, signal, attachments) =>
@@ -919,12 +936,28 @@ const links = Effect.fn('fuselage.hostApi.links')(function* (host: LinkHost) {
 				}),
 				request.signal
 			),
-		admin: (request) =>
-			run(
-				on(host.enter)(authority_of(HttpServerRequest.fromWeb(request))).pipe(
+		admin: (request) => {
+			const incoming = HttpServerRequest.fromWeb(request);
+			const path = requestUrl(incoming).pathname;
+			if (path !== INTEGRATION_LIST && !path.startsWith(INTEGRATIONS)) return Promise.resolve(null);
+			if (duplicateCredentials(incoming, credentialNames))
+				return Promise.resolve(
+					Response.json(
+						{ error: { code: 'invalid', message: 'Duplicate credentials are refused.' } },
+						{ status: 400 }
+					)
+				);
+			if (cross_site(incoming, host.public_url))
+				return Promise.resolve(
+					Response.json(
+						{ error: { code: 'forbidden', message: 'A write from another site is refused.' } },
+						{ status: 403 }
+					)
+				);
+			return run(
+				on(host.enter)(authority_of(incoming)).pipe(
 					Effect.flatMap((authority) =>
-						integration_routes(HttpServerRequest.fromWeb(request)).pipe(
-							Effect.provideService(IntegrationManager, Option.some(manager)),
+						integration_routes(incoming).pipe(
 							Effect.provideService(SessionAuthority, {
 								of: () => Effect.succeed(Option.fromNullishOr(authority))
 							})
@@ -935,14 +968,11 @@ const links = Effect.fn('fuselage.hostApi.links')(function* (host: LinkHost) {
 					)
 				),
 				request.signal
-			)
+			);
+		}
 	};
 	return linked;
 });
-class LinkManagerService extends Context.Service<
-	LinkManagerService,
-	import('../engine/integrations/links.ts').LinkManager
->()('fuselage/HostApiLinks') {}
 
 /** This release's `HostApi` implementation, the one value a host imports from a release. */
 export const HOST_API: HostApi = {

@@ -160,7 +160,7 @@ no issue shown; every native Save uses it, and `submit()`, `prepare()` and `vali
 
 ## Text formats
 
-A text field's `format` picks its editor and viewer: `email`, `phone` and `url` are links, `zone` is a time-zone picker
+A text field's `format` picks its editor and viewer: `email`, `phone` and `url` (an `http://` or `https://` address) are links, `zone` is a time-zone picker
 and `markdown` is edited as it reads (WYSIWYG, loaded on first use) while its value stays Markdown; with `images`
 naming a sibling many-file field, pictures pasted, dropped or added are stored there and shown in place. Page code
 uses the same editor as `RichMarkdownEditor`. `cel` is a CEL expression: the record form edits it in a wrapped `CodeEditor`,

@@ -20,7 +20,13 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 	} from '../behaviors/index.js';
 	import { fork } from '../effect/index.js';
 	import { Button } from '../primitives/button/index.js';
-	import { claimFieldControl, cn, ui_text, use_controls } from '../primitives/utils.js';
+	import {
+		claimFieldControl,
+		cn,
+		coarsePointer,
+		ui_text,
+		use_controls
+	} from '../primitives/utils.js';
 	import { toast } from '../toast/toast.svelte.js';
 	import ReadonlyMarkdown from './readonly-markdown.svelte';
 	import type { Editor } from './rich-markdown.js';
@@ -74,6 +80,8 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 	let picker = $state<HTMLInputElement | null>(null);
 	let rootEl = $state<HTMLElement | null>(null);
 	let bubbleEl = $state<HTMLElement | null>(null);
+	let touchBarEl = $state<HTMLElement | null>(null);
+	let touchLinkDraft = $state<string | null>(null);
 	/** The Markdown this editor last wrote: a value that differs came from outside (a reset, a reload) and replaces it. */
 	let written = untrack(() => value);
 
@@ -385,10 +393,15 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 						focused = true;
 						syncOverlays(live);
 					} else {
-						// Keep bubble menu alive while moving focus into its inline link input.
+						// Keep bubble menu and touch formatting bar alive while moving focus into inline link inputs.
 						queueMicrotask(() => {
-							if (bubbleEl?.contains(document.activeElement)) return;
+							if (
+								bubbleEl?.contains(document.activeElement) ||
+								touchBarEl?.contains(document.activeElement)
+							)
+								return;
 							focused = false;
+							touchLinkDraft = null;
 							syncOverlays(live);
 						});
 					}
@@ -417,7 +430,10 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 		() => inert,
 		(off) => {
 			editor?.setEditable(!off);
-			if (off) syncOverlays(null);
+			if (off) {
+				touchLinkDraft = null;
+				syncOverlays(null);
+			}
 		}
 	);
 
@@ -490,6 +506,65 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 		void revision;
 		return editor?.isActive('link') ?? false;
 	});
+
+	const touchTools: readonly BubbleTool[] = [
+		{
+			id: 'h2',
+			label: t('heading2'),
+			icon: 'lucide:heading-2',
+			active: (e) => e.isActive('heading', { level: 2 }),
+			run: (e) => e.chain().focus().toggleHeading({ level: 2 }).run()
+		},
+		{
+			id: 'bold',
+			label: t('bold'),
+			icon: 'lucide:bold',
+			active: (e) => e.isActive('bold'),
+			run: (e) => e.chain().focus().toggleBold().run()
+		},
+		{
+			id: 'italic',
+			label: t('italic'),
+			icon: 'lucide:italic',
+			active: (e) => e.isActive('italic'),
+			run: (e) => e.chain().focus().toggleItalic().run()
+		},
+		{
+			id: 'bullets',
+			label: t('bulletList'),
+			icon: 'lucide:list',
+			active: (e) => e.isActive('bulletList'),
+			run: (e) => e.chain().focus().toggleBulletList().run()
+		}
+	];
+	const touchActive = $derived.by(() => {
+		void revision;
+		const live = editor;
+		return live === null
+			? touchTools.map(() => false)
+			: touchTools.map((tool) => tool.active(live));
+	});
+
+	function openTouchLinkEditor(): void {
+		const live = editor;
+		if (live === null) return;
+		const current = live.getAttributes('link')['href'];
+		touchLinkDraft = typeof current === 'string' ? current : '';
+	}
+
+	function applyTouchLink(): void {
+		const live = editor;
+		const raw = touchLinkDraft;
+		touchLinkDraft = null;
+		if (live === null || raw === null) return;
+		const href = raw.trim();
+		if (href === '') {
+			live.chain().focus().extendMarkRange('link').unsetLink().run();
+		} else {
+			const normalized = /^(https?:\/\/|mailto:|\/|#)/i.test(href) ? href : `https://${href}`;
+			live.chain().focus().extendMarkRange('link').setLink({ href: normalized }).run();
+		}
+	}
 
 	function openLinkEditor(): void {
 		const live = editor;
@@ -577,6 +652,110 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 		data-rich-markdown-editor
 	>
 		<div class="flex min-h-0 flex-1 flex-col text-sm" {@attach mount}></div>
+		{#if coarsePointer.current && focused && !inert}
+			<div
+				bind:this={touchBarEl}
+				role="toolbar"
+				aria-label={ariaLabel ?? t('bold')}
+				data-rich-touch-bar
+				class="mt-1 flex items-center gap-1 overflow-x-auto overscroll-x-contain border-t border-border/70 pt-1.5 pb-0.5 [scrollbar-width:none]"
+			>
+				{#if touchLinkDraft !== null}
+					<input
+						type="url"
+						inputmode="url"
+						enterkeyhint="done"
+						autocapitalize="none"
+						autocorrect="off"
+						spellcheck={false}
+						{@attach (el) => el.focus()}
+						value={touchLinkDraft}
+						oninput={(e) => (touchLinkDraft = e.currentTarget.value)}
+						placeholder={t('linkUrl')}
+						aria-label={t('link')}
+						class="h-8 min-w-0 flex-1 rounded-sm border border-input bg-background px-2 text-xs text-foreground outline-none focus-visible:border-ring"
+						onkeydown={(e) => {
+							if (e.key === 'Enter') {
+								e.preventDefault();
+								applyTouchLink();
+							} else if (e.key === 'Escape') {
+								e.preventDefault();
+								touchLinkDraft = null;
+								editor?.commands.focus();
+							}
+						}}
+					/>
+					<Button
+						variant="ghost"
+						size="icon"
+						class="size-8 shrink-0"
+						aria-label={t('save')}
+						onpointerdown={(e) => e.preventDefault()}
+						onmousedown={(e) => e.preventDefault()}
+						onclick={applyTouchLink}
+					>
+						<Icon name="lucide:check" class="size-4" />
+					</Button>
+					<Button
+						variant="ghost"
+						size="icon"
+						class="size-8 shrink-0"
+						aria-label={t('cancel')}
+						onpointerdown={(e) => e.preventDefault()}
+						onmousedown={(e) => e.preventDefault()}
+						onclick={() => {
+							touchLinkDraft = null;
+							editor?.commands.focus();
+						}}
+					>
+						<Icon name="lucide:x" class="size-4" />
+					</Button>
+				{:else}
+					{#each touchTools as tool, index (tool.id)}
+						<Button
+							variant={touchActive[index] ? 'secondary' : 'ghost'}
+							size="icon"
+							class="size-8 shrink-0"
+							aria-label={tool.label}
+							aria-pressed={touchActive[index]}
+							disabled={inert || editor === null}
+							onpointerdown={(e) => e.preventDefault()}
+							onmousedown={(e) => e.preventDefault()}
+							onclick={() => editor && tool.run(editor)}
+						>
+							<Icon name={tool.icon} class="size-4" />
+						</Button>
+					{/each}
+					<Button
+						variant={linkActive ? 'secondary' : 'ghost'}
+						size="icon"
+						class="size-8 shrink-0"
+						aria-label={t('link')}
+						aria-pressed={linkActive}
+						disabled={inert || editor === null}
+						onpointerdown={(e) => e.preventDefault()}
+						onmousedown={(e) => e.preventDefault()}
+						onclick={openTouchLinkEditor}
+					>
+						<Icon name="lucide:link" class="size-4" />
+					</Button>
+					{#if upload !== undefined}
+						<Button
+							variant="ghost"
+							size="icon"
+							class="size-8 shrink-0"
+							aria-label={t('addImage')}
+							disabled={inert || editor === null}
+							onpointerdown={(e) => e.preventDefault()}
+							onmousedown={(e) => e.preventDefault()}
+							onclick={() => picker?.click()}
+						>
+							<Icon name="lucide:image-plus" class="size-4" />
+						</Button>
+					{/if}
+				{/if}
+			</div>
+		{/if}
 		{#if upload !== undefined}
 			<input
 				bind:this={picker}
@@ -607,6 +786,11 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 				{#if bubbleLink.editing}
 					<input
 						type="url"
+						inputmode="url"
+						enterkeyhint="done"
+						autocapitalize="none"
+						autocorrect="off"
+						spellcheck={false}
 						value={bubbleLink.draft}
 						oninput={(e) => {
 							if (overlay.kind === 'bubble' && overlay.link.editing) {

@@ -23,8 +23,6 @@ import {
 import { verifyManifest } from '../verify/manifest-spec.ts';
 import { lintServiceVerifyCoverage, lintVerifySpec } from '../verify/spec-lint.ts';
 
-export type { VerifyReport };
-
 export type VerifyOptions = Readonly<{
 	readonly specFilter?: string | undefined;
 	readonly bounds?: Partial<VerificationBounds> | undefined;
@@ -91,11 +89,24 @@ export const verifyWorkspace = Effect.fn('fuselage.verifyWorkspace')(function* (
 		specTexts.set(v.path, yield* fs.readFileString(path.join(root, v.path)));
 	}
 
-	// Enforce export-coverage across the full union of sibling specs for each `+service.ts`
 	const specFilter = options.specFilter;
+	const selected =
+		specFilter === undefined
+			? allVerify
+			: allVerify.filter((file) => file.path.includes(specFilter));
+	// A run that selected nothing has verified nothing: it never passes
+	if (specFilter !== undefined && selected.length === 0)
+		errors.push({
+			code: 'verify/no-such-spec',
+			path: 'src/service',
+			message: `no spec's path contains '${specFilter}'; the workspace has ${allVerify.length}`
+		});
+
+	// Enforce export-coverage across the full union of sibling specs for each `+service.ts` a selected spec is beside
+	const selectedDirs = new Set(selected.map((file) => dirname(file.path)));
 	for (const svc of allServices) {
-		if (specFilter !== undefined && !svc.path.includes(specFilter)) continue;
 		const svcDir = dirname(svc.path);
+		if (specFilter !== undefined && !selectedDirs.has(svcDir)) continue;
 		const siblings = allVerify
 			.filter((v) => dirname(v.path) === svcDir)
 			.map((v) => ({ relPath: v.path, source: specTexts.get(v.path) ?? '' }));
@@ -105,11 +116,6 @@ export const verifyWorkspace = Effect.fn('fuselage.verifyWorkspace')(function* (
 	}
 
 	// AST-lint selected verify specs (including sibling-service import, bounded params, constant invariants & transitive purity)
-	const selected =
-		specFilter === undefined
-			? allVerify
-			: allVerify.filter((file) => file.path.includes(specFilter));
-
 	const runnableSpecs: string[] = [];
 	for (const spec of selected) {
 		const absFile = path.join(root, spec.path);

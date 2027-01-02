@@ -31,7 +31,6 @@ import {
 } from '../src/shell/agent/view.ts';
 import type { StudioChangeSet, ToolBehavior } from '@norbital-ai/host-api';
 import { NUDGE } from '../src/engine/agent/replies.ts';
-import { checkRounds } from '../src/engine/agent/turn-guard.kernel.ts';
 
 const row = (seq: number, o: Partial<AgentRow> = {}): AgentRow => ({
 	id: `m${seq}`,
@@ -335,16 +334,16 @@ describe('source edits on the panel', () => {
 			target: ''
 		});
 		expect(stepView('read_output', { call: 'c1' }).verb).toBe('Read the full result');
-		expect(stepView('task', { description: 'Review all', prompt: 'Review\nall' })).toMatchObject({
+		expect(
+			stepView('task', { action: 'start', description: 'Review all', prompt: 'Review\nall' })
+		).toMatchObject({
 			verb: 'Started a subagent',
 			target: 'Review all'
 		});
-		expect(stepView('task', { description: 'Go on', prompt: 'Go on', task_id: 'c' })).toMatchObject(
-			{
-				verb: 'Sent a message to a subagent',
-				target: 'Go on'
-			}
-		);
+		expect(stepView('task', { action: 'tell', prompt: 'Go on', task_id: 'c' })).toMatchObject({
+			verb: 'Sent a message to a subagent',
+			target: 'Go on'
+		});
 		expect(stepView('task', { action: 'read', task_id: 'c' }).verb).toBe('Checked a subagent');
 		expect(stepView('task', { action: 'stop', task_id: 'c' }).verb).toBe('Stopped a subagent');
 		expect(
@@ -610,11 +609,6 @@ describe('Studio outcomes outside the folded steps', () => {
 		});
 		expect(checkOf(broke)).toBeNull();
 		expect(failureOf(broke)).toBe('no graph in the package store');
-		expect(checkRounds({ failing: 7, rounds: 2, types: {} })).toBe(2);
-		expect(checkRounds({ types: { total: 0 } })).toBe(0);
-		expect(checkRounds({ error: 'The build did not start.' })).toBeUndefined();
-		// a red answer that does not say for how long counts as one that could not run
-		expect(checkRounds({ failing: 3 })).toBeUndefined();
 	});
 	it('a resumed turn quotes its open request, and names one without words instead of quoting ""', () => {
 		expect(NUDGE.resumed(' Fix the roster \n')).toContain('still open: "Fix the roster".');
@@ -953,6 +947,7 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 		// an MCP call asks by the tool it names
 		expect(scopeWords('mcp:google-docs.update_doc')).toBe('update doc');
 		expect(scopeWords('settings:set_agent')).toBe('Change Assistant settings');
+		expect(scopeWords('settings:set_alerts')).toBe('Change administrator alerts');
 		expect(scopeWords('browser:my_portal.test')).toBe('Change my_portal.test');
 		expect(scopeWords(undefined)).toBe('');
 

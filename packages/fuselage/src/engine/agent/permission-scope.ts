@@ -1,7 +1,7 @@
 // What a confirmable call needs the person's permission for, as scope keys a session grant ("allow similar") can cover.
+import { isJsonObject } from '@norbital-ai/store';
 import type { Json } from '../../decl/values.ts';
 import { sessionScoped } from '../../protocol/schema.ts';
-import { isObj } from './json.ts';
 
 /**
  * Derives the atomic permission-nature scopes required by a confirmable call.
@@ -9,25 +9,26 @@ import { isObj } from './json.ts';
  * so granting a compound batch also authorizes its individual callables later without leaking unrelated ones.
  */
 export function permissionScopesOf(name: string, input: Json): readonly string[] {
-	if (name === 'act' && isObj(input) && isObj(input['acts'])) {
+	if (name === 'act' && isJsonObject(input) && isJsonObject(input['acts'])) {
 		const callables = [...new Set(Object.keys(input['acts']))].sort();
 		if (callables.length > 0) return callables.map((c) => `act:${c}`);
 	}
-	if (name === 'run' && isObj(input) && typeof input['automation'] === 'string') {
+	if (name === 'run' && isJsonObject(input) && typeof input['automation'] === 'string') {
 		return [`run:${input['automation']}`];
 	}
-	if (name === 'decide' && isObj(input) && typeof input['decision'] === 'string') {
+	if (name === 'decide' && isJsonObject(input) && typeof input['decision'] === 'string') {
 		return [`decide:${input['decision']}`];
 	}
-	if (name === 'sync' && isObj(input))
+	if (name === 'sync' && isJsonObject(input))
 		return [`sync:${String(input['model'])}.${String(input['sync'])}`];
-	if (name === 'settings' && isObj(input) && typeof input['op'] === 'string')
+	if (name === 'settings' && isJsonObject(input) && typeof input['op'] === 'string')
 		return [`settings:${input['op']}`];
-	if (name === 'signed_in' && isObj(input)) {
+	if (name === 'signed_in' && isJsonObject(input)) {
 		const [, change] = Array.isArray(input['args']) ? input['args'] : [];
-		if (isObj(change) && typeof change['site'] === 'string') return [`browser:${change['site']}`];
+		if (isJsonObject(change) && typeof change['site'] === 'string')
+			return [`browser:${change['site']}`];
 	}
-	if (name === 'mcp' && isObj(input))
+	if (name === 'mcp' && isJsonObject(input))
 		return [`mcp:${String(input['server'])}.${String(input['tool'])}`];
 	return [`tool:${name}`];
 }

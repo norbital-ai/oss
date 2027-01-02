@@ -182,6 +182,7 @@ export function create_table_columns(options: TableColumnsOptions) {
 		orientation: 'horizontal',
 		live: true,
 		hysteresis: 6,
+		touch_delay: 300,
 		item_boxes: layoutBoxes,
 		scroll_inset_start: () => pinnedWidth,
 		auto_scroll_disabled: () => reorder.dragging !== null && pinnedSet.has(reorder.dragging),
@@ -467,6 +468,8 @@ export function create_table_columns(options: TableColumnsOptions) {
 		set_size,
 		set_resizing,
 		header,
+		/** Dedicated column drag-handle attachment (`touch-action: none`, immediate touch drag without hijacking header horizontal scroll). */
+		header_handle: (field: string) => reorder.handle(field),
 		actions_header,
 		scroll_port,
 		table_node

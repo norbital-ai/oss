@@ -17,7 +17,7 @@ export const McpLinkRequest = Schema.Union([
 	Schema.Struct({ op: Schema.Literal('refresh') })
 ]);
 export type McpLinkRequest = typeof McpLinkRequest.Type;
-/** One tool of a server: the definition the owner saw, or for a new one the server's own. */
+/** One tool of a server, as the server defines it now. */
 export const McpLinkTool = Schema.Struct({
 	name: Schema.String,
 	description: Schema.String,
@@ -25,8 +25,8 @@ export const McpLinkTool = Schema.Struct({
 	/** The server marks it as changing nothing. A claim, not a proof. */
 	read_only: Schema.Boolean,
 	/**
-	 * `seen`: as the owner saw it. `changed`: the server defines it differently now, and this is still the
-	 * definition that was seen. `new`: the owner has not seen it, so no model is offered it.
+	 * `seen`: as the owner approved it. `changed`: the server defines it differently since, `new`: the owner has not
+	 * approved it yet; both wait for `approve`, and no model is offered them before.
 	 */
 	state: Schema.Literals(['seen', 'changed', 'new'])
 });

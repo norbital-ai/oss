@@ -13,6 +13,7 @@
 	import Badge from '../primitives/badge/badge.svelte';
 	import Icon from '../primitives/icon/icon-wrapper.svelte';
 	import * as Popover from '../primitives/popover/index.js';
+	import { watchKeyboard } from '../primitives/sheet/keyboard.js';
 	import { cn, ui_text, ui_text_for } from '../primitives/utils.js';
 	import { Bound, Center, Frame, Imposter, Inline, Stack } from '../layout/index.js';
 	import NorbiusField from './norbius-field.svelte';
@@ -121,6 +122,9 @@
 	});
 
 	const t = ui_text();
+	$effect(() => {
+		watchKeyboard();
+	});
 	const badge = $derived.by(() => {
 		const e = environment?.trim() ?? '';
 		if (e === '' || e === 'production') return null;

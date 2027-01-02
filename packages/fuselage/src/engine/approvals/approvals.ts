@@ -1,7 +1,7 @@
 import { actor_id, actor_ref } from '../access/actor.ts';
 // Approval requests, the provisional-commit model: a routed create or update is committed at once and held by
 // its request; a routed delete commits only its request, holding its rows at their current revisions, and the approving
-// decision deletes them (reject and withdraw restore nothing). Each move of the state machine (machine.ts) is one guarded statement with every effect it has — the log
+// decision deletes them (reject and withdraw restore nothing). Each move of the state machine (machine.kernel.ts) is one guarded statement with every effect it has — the log
 // entry, the readable `approval_request` face, that row's write triggers and on rejection the rollback of every held
 // record to its checkpoint. The requester's save in ChangesRequested resubmits inside that write (`resubmit`).
 import { constraintIndex } from '../schema/plan.ts';
@@ -99,10 +99,10 @@ import { compileTimers } from '../runs/timers.ts';
 import { is_zone } from '../../decl/zones.ts';
 import { syncOutboxPiece } from '../sync/write.ts';
 import {
+	answerable,
 	firstEligibleGate,
 	gateSigners,
 	rolesOf,
-	sameFlow,
 	stepSatisfied,
 	unknownTeam
 } from './route.ts';
@@ -745,17 +745,14 @@ ON CONFLICT (once) DO NOTHING`
 			const quorumProblem = unsatisfiableQuorum(routeBase, a.requester, a.user);
 			if (quorumProblem !== undefined)
 				return yield* Effect.fail(FuselageError.make('invalid_spec', 'admission', quorumProblem));
-			// the same steps resume where changes were requested; changed steps restart at the first
-			const next: Step = { status: 'Pending', step: sameFlow(a.route, routeBase) ? a.step : 0 };
-			// truncate priorStepSigners to steps strictly below `next.step`, and always clear current-step gate signers
-			const keptPrior = (a.route.__fuselagePriorSigners ?? []).filter((p) => p.step < next.step);
+			// Always restart at step 0 and drop all prior signatures so earlier approvers review the revised proposal.
+			const next: Step = { status: 'Pending', step: 0 };
 			const route: StoredSnapshot = {
 				steps: routeBase.steps,
 				superseded_by: routeBase.superseded_by,
 				...(routeBase.distinct_approvers === undefined
 					? {}
-					: { distinct_approvers: routeBase.distinct_approvers }),
-				...(keptPrior.length === 0 ? {} : { __fuselagePriorSigners: keptPrior })
+					: { distinct_approvers: routeBase.distinct_approvers })
 			};
 			const b = act.bindings,
 				by = actor_ref(act.authority.actor);
@@ -867,7 +864,7 @@ ON CONFLICT (once) DO NOTHING`
 		// a retried withdraw of what its earlier attempt withdrew
 		if (move === 'withdraw' && a.status === 'Withdrawn' && roles.has('requester'))
 			return { kind: 'decided', request_id: a.id, status: a.status, skipped: [] };
-		const t = transition(a, a.route.steps.length, move, roles, reason);
+		const t = transition(a, a.route.steps.length, move, roles, reason, answerable(a));
 		if ('refused' in t)
 			return t.refused === 'forbidden'
 				? refused('forbidden', t.message)

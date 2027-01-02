@@ -512,10 +512,6 @@ export function project_manifest(m: LoadedManifest): unknown {
 		}
 	};
 }
-/** A loaded manifest the caller has already checked, decoded; a refusal throws `ManifestInvalid` (tests, fixtures). */
-export const engine_manifest = (m: LoadedManifest): EngineManifest =>
-	Result.getOrThrow(decode_projected_manifest(project_manifest(m)));
-
 // ── accessors: each derived once per decoded manifest ──
 const memo = <A>(derive: (m: EngineManifest) => A) => {
 	const cache = new WeakMap<EngineManifest, { readonly value: A }>();

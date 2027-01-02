@@ -3,6 +3,7 @@ import { expect, it } from '@effect/vitest';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { createRawSnippet, mount, tick, unmount } from 'svelte';
 import { Button, Surface } from '@norbital-ai/ui';
+import { bind_viewport } from '@norbital-ai/ui/behaviors';
 import { ConceptIcon } from '@norbital-ai/ui/brand';
 import { mount_edge } from '@norbital-ai/ui/effect';
 import { cdp, page } from 'vitest/browser';
@@ -109,12 +110,37 @@ it('keeps a compact desktop button and gives the same action a thumb-sized targe
 		// Only this query and the desktop fixture's touch detector can relay the switch.
 		expect(changes).toBeLessThanOrEqual(2);
 		expect(button.offsetWidth).toBeGreaterThanOrEqual(36);
-		expect(getComputedStyle(document.documentElement).touchAction).toBe('manipulation');
+		expect(getComputedStyle(document.documentElement).touchAction).toBe('pan-x pan-y');
+		// Non-interactive content also inherits pan-x pan-y from the base layer to block double-tap and browser pinch zoom,
+		// while explicit touch-none surfaces still override cleanly.
+		const plain = target.appendChild(document.createElement('p'));
+		plain.textContent = 'Double tap should not zoom';
+		const canvas = target.appendChild(document.createElement('div'));
+		canvas.className = 'touch-none';
+		expect(getComputedStyle(plain).touchAction).toBe('pan-x pan-y');
+		expect(getComputedStyle(canvas).touchAction).toBe('none');
 	} finally {
 		await touch(false);
 		await unmount(view);
 		target.remove();
 	}
+});
+
+it('locks Safari browser pinch-zoom gestures via bind_viewport and releases cleanly on unmount', () => {
+	const stop = bind_viewport()(document.documentElement);
+	try {
+		const start = new Event('gesturestart', { cancelable: true });
+		document.dispatchEvent(start);
+		expect(start.defaultPrevented).toBe(true);
+		const change = new Event('gesturechange', { cancelable: true });
+		document.dispatchEvent(change);
+		expect(change.defaultPrevented).toBe(true);
+	} finally {
+		stop?.();
+	}
+	const after = new Event('gesturestart', { cancelable: true });
+	document.dispatchEvent(after);
+	expect(after.defaultPrevented).toBe(false);
 });
 
 it('previews runtime theme edits live in Organization → Appearance, saves, caches, and resets cleanly', async () => {
@@ -175,6 +201,20 @@ it('previews runtime theme edits live in Organization → Appearance, saves, cac
 			darkScrim.remove();
 		}
 
+		// Switching Surface palette or Brand accent after a rich preset clears conflicting preset token overrides
+		await clickSelector('[data-theme-preset="forest"]');
+		await expect
+			.poll(() => document.getElementById(WORKSPACE_THEME_STYLE_ID)?.textContent ?? '')
+			.toContain('--primary:#166534;');
+		await clickSelector('[data-theme-palette="crisp"]');
+		await expect
+			.poll(() => document.getElementById(WORKSPACE_THEME_STYLE_ID)?.textContent ?? '')
+			.toContain('--background:#ffffff;');
+		await clickSelector('[data-theme-accent="rose"]');
+		await expect
+			.poll(() => document.getElementById(WORKSPACE_THEME_STYLE_ID)?.textContent ?? '')
+			.not.toContain('--primary:#166534;');
+
 		// Discard restores default cleanly
 		await clickSelector('[data-theme-discard]');
 		await expect.poll(() => document.getElementById(WORKSPACE_THEME_STYLE_ID)).toBeNull();
@@ -233,9 +273,18 @@ it('previews runtime theme edits live in Organization → Appearance, saves, cac
 	}
 });
 
-it('dispatches fuselage:theme when applyTheme toggles light/dark mode', () => {
+it('dispatches fuselage:theme and syncs a single meta theme-color across light/dark and workspace themes', () => {
 	const root = document.documentElement;
 	const wasDark = root.classList.contains('dark');
+	const metaLight = document.createElement('meta');
+	metaLight.name = 'theme-color';
+	metaLight.media = '(prefers-color-scheme: light)';
+	metaLight.content = '#fdfdfc';
+	const metaDark = document.createElement('meta');
+	metaDark.name = 'theme-color';
+	metaDark.media = '(prefers-color-scheme: dark)';
+	metaDark.content = '#08090a';
+	document.head.append(metaLight, metaDark);
 	let events = 0;
 	const onTheme = () => {
 		events++;
@@ -251,8 +300,24 @@ it('dispatches fuselage:theme when applyTheme toggles light/dark mode', () => {
 		expect(events).toBe(1);
 		applyTheme('light', false);
 		expect(events).toBe(2);
+
+		applyWorkspaceTheme(
+			{ light: { background: '#f0f5fa' }, dark: { background: '#08111b' } },
+			{ persist: false }
+		);
+		const metasLight = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
+		expect(metasLight.length).toBe(1);
+		expect(metasLight[0]?.hasAttribute('media')).toBe(false);
+		expect(metasLight[0]?.content).toBe('#f0f5fa');
+
+		applyTheme('dark', false);
+		const metasDark = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
+		expect(metasDark.length).toBe(1);
+		expect(metasDark[0]?.content).toBe('#08111b');
 	} finally {
 		window.removeEventListener('fuselage:theme', onTheme);
+		applyWorkspaceTheme(null, { persist: false });
+		for (const m of document.querySelectorAll('meta[name="theme-color"]')) m.remove();
 		root.classList.toggle('dark', wasDark);
 	}
 });

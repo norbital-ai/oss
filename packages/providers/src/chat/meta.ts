@@ -7,8 +7,8 @@ import { json } from './http.ts';
 import { hmac, signed } from './verify.ts';
 
 type Fetch = ChatHost['fetch'];
-/** Graph error codes for "too many calls", whatever HTTP status they arrive with. */
-const LIMITED = new Set([4, 32, 613]);
+/** Graph and Cloud API error codes for "too many calls", whatever HTTP status they arrive with. */
+const LIMITED = new Set([4, 32, 613, 80007, 130429, 131056]);
 
 export const appFields: readonly ChatField[] = [
 	{ name: 'appSecret', label: { en: 'App secret', zh: '应用密钥' }, secret: true },

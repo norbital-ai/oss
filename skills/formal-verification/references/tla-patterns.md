@@ -1,40 +1,19 @@
-# Colocated `+verify.tla.ts` patterns
+# Spec patterns
 
-## Spec layout & structure
+A spec module has three parts. `fuselage-contract` holds a minimal one in `starters/verify.md`.
 
-Place specs directly beside their service:
+1. **State:** top-level `let` variables holding plain values (booleans, small numbers, literal strings, flat arrays and records), never a `Map`, a `Set` or a class instance.
+2. **Actions:** exported functions whose parameters are finite literal unions or booleans. Each calls the real service function and stores its answer. One that cannot happen in a state returns without a change: a throw fails the spec.
+3. **Invariants:** exported functions with no parameters that answer a boolean about at least one state variable. Each is checked in every reachable state.
 
-- `src/service/<domain>/+verify.tla.ts` — primary spec importing `./+service.ts`
-- `src/service/<domain>/+<aspect>.verify.tla.ts` — additional specs sharing coverage of `./+service.ts`
-- `src/service/+<cross>.verify.tla.ts` — cross-service spec importing one or more `./<domain>/+service.ts` modules
+## Patterns
 
-A `tla-ts` module defines:
+- **State machine:** hold the lifecycle fields and a revision as state, drive them through the service's transitions, and assert what must never be reachable.
+- **Competing actors:** give two actors a stale snapshot each and interleave their commits against one shared revision. Assert that a stale write is always refused and that totals are conserved.
+- **Conservation:** hold amounts in a few small integers. Assert that the buckets add up to the total and none goes below zero, across every order of reserve, release, split, void and adjust.
+- **Stateful class:** keep its counters and flags as plain state, rebuild the real class from them inside a helper, and assert against its real methods.
 
-1. **Top-level `let` state variables** holding plain serializable values (booleans, small numbers, literal strings, flat arrays/records — no `Map`/`Set` or class instances in top-level `let`s).
-2. **Exported action functions** (`export function ...`) whose parameters are strictly finite literal unions (`0 | 1 | 2`, `'a' | 'b'`, `boolean`).
-3. **Exported boolean invariant functions** (`export function ...(): boolean`) taking zero arguments and referencing at least one mutable state variable (`verify/constant-invariant` is a hard error); TLC checks every invariant in every reachable state.
+## Keep the state space small
 
-## Essential patterns
-
-### 1. Direct state-machine & kernel verification
-
-Import your pure domain transition or calculation functions directly from `./+service.ts` (use `import type` for any types), store the domain fields in top-level `let` variables (`status`, `shipped`, `rev`), invoke every exported value function of `./+service.ts` across the sibling specs, and assert safety properties in exported zero-arg boolean invariants. See `starters/verify.md` in `fuselage-contract` for the canonical starter template.
-
-### 2. Concurrent multi-actor CAS / TOCTOU races
-
-Model two actors (`0 | 1`) reading stale snapshots (`readStage`, `readRev`) and interleaving commits against shared `rev`. Prove that stale writes are always rejected by optimistic concurrency control and totals/balances remain conserved.
-
-### 3. Conservation & ledger invariants
-
-Bound totals to small exact integers (`0 | 1 | 2 | 3` representing minor units or buckets). Prove `available + reserved + consumed === total` and every bucket `>= 0` across every sequence of reserve, release, split, void, and adjustment operations.
-
-### 4. Stateful class verification (replay pattern)
-
-When verifying a stateful pure class (e.g., `RateWindows`, `CallGuard`, `TurnState`), keep a small set of plain serializable counters/flags in top-level `let` variables, construct the real class deterministically inside a helper from those state variables, and assert invariants against the real class methods.
-
-## State-space budgeting
-
-- Keep parameter domains minimal (`2` actors, `0 | 1 | 2 | 3` quantities) — the small-scope hypothesis catches >98% of logic and concurrency bugs at size 2–3.
-- Guard actions so no-ops do not expand unbounded counters or trace arrays.
-- Use deterministic ASCII comparison (`a < b ? -1 : a > b ? 1 : 0`) instead of `localeCompare`.
-- Target `< 10,000` distinct states and `< 2 s` per spec.
+- Two actors and quantities of 0 to 3 find nearly every fault.
+- Guard an action that changes nothing, so that counters and traces do not grow.

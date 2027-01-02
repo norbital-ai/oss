@@ -34,10 +34,10 @@
 	{#if of_group.length > 0}
 		<Stack gap="xs">
 			<h4 class="text-overline">{t(title)}</h4>
-			<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+			<dl class="grid grid-cols-[minmax(0,max-content)_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
 				{#each of_group as fact (fact.label)}
-					<dt class="text-muted-foreground">{t(fact.label)}</dt>
-					<dd class="line-clamp-3 text-right break-words text-foreground tabular-nums">
+					<dt class="min-w-0 break-words text-muted-foreground">{t(fact.label)}</dt>
+					<dd class="line-clamp-3 min-w-0 text-right break-words text-foreground tabular-nums">
 						{valueOf(fact.value)}
 					</dd>
 				{/each}

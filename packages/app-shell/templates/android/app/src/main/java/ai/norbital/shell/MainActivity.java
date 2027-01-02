@@ -1,12 +1,15 @@
 package ai.norbital.shell;
 
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 import com.getcapacitor.Bridge;
@@ -39,6 +42,13 @@ public class MainActivity extends BridgeActivity {
         if (bridge == null) return;
         // Remove Capacitor's all-frame fallback and auxiliary Java interfaces. Modern plugin calls remain available.
         WebView webView = bridge.getWebView();
+        boolean nightMode = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        WindowInsetsControllerCompat insetsController = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        if (insetsController != null) {
+            insetsController.setAppearanceLightStatusBars(!nightMode);
+            insetsController.setAppearanceLightNavigationBars(!nightMode);
+        }
+        webView.setBackgroundColor(nightMode ? 0xFF08090A : 0xFFFDFDFC);
         webView.removeJavascriptInterface("androidBridge");
         webView.removeJavascriptInterface("CapacitorCookiesAndroidInterface");
         webView.removeJavascriptInterface("CapacitorHttpAndroidInterface");

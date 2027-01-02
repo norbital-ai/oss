@@ -24,7 +24,6 @@ import {
 	type Sources,
 	type Syntax
 } from './syntax.ts';
-export { isRecord, isSuppressed, unwrapExpr };
 import {
 	buildScriptEnv,
 	collapse,
@@ -117,7 +116,47 @@ const REGION_BOUNDARIES = new Set([
 	'Tooltip.Content',
 	'Tabs.Content'
 ]);
-const SELF_SIZED_CONTROLS = new Set(['Input', 'Combobox', 'TimeInput', 'Bound']);
+const SELF_SIZED_CONTROLS = new Set([
+	'Input',
+	'Combobox',
+	'TimeInput',
+	'Bound',
+	'Picker',
+	'DateInput',
+	'TimeRangeInput',
+	'MoneyInput',
+	'PhoneInput',
+	'PointInput',
+	'Textarea',
+	'TagsInput'
+]);
+const RAW_INPUT_ALLOWED_TYPES = new Set(['hidden', 'file', 'color', 'range']);
+const INTERACTIVE_FORM_CONTROLS = new Set([
+	'Input',
+	'Textarea',
+	'Combobox',
+	'Select',
+	'TimeInput',
+	'TimeRangeInput',
+	'DateInput',
+	'Picker',
+	'Editor',
+	'MoneyInput',
+	'PhoneInput',
+	'PointInput',
+	'TagsInput',
+	'Field',
+	'FieldControl'
+]);
+const HOVER_REVEAL_OPACITY =
+	/(?:^|[\s:'"`])(?:group-hover(?:\/[^\s:'"`]+)?:|hover:)opacity-100(?=$|[\s'"`])/;
+const HOVER_REVEAL_HIDDEN =
+	/(?:^|[\s:'"`])group-hover(?:\/[^\s:'"`]+)?:(?:flex|inline-flex|block|grid)(?=$|[\s'"`])/;
+const CLASS_OPACITY_ZERO = /(?:^|[\s:'"`])opacity-0(?=$|[\s'"`])/;
+const CLASS_HIDDEN = /(?:^|[\s:'"`])hidden(?=$|[\s'"`])/;
+const CLASS_HOVER_NONE = /\(hover:\s*none\)|hover:none/;
+const CLASS_TEXT_METRIC = /(?:^|[\s:'"`])text-metric(?=$|[\s'"`])/;
+const CLASS_TRUNCATE = /(?:^|[\s:'"`])truncate(?=$|[\s'"`])/;
 const CURRENCY_COLUMN_FIELD = 'currency';
 const MONEY_PAIR_COLUMN_FIELDS = new Set(['amount', 'value', 'total', 'balance', 'limit']);
 const TYPED_COLUMN_FIELDS = new Set([
@@ -250,6 +289,56 @@ export const staticAttr = (el: AnyElement, name: string): string | undefined => 
 	return isRecord(expr) && expr.type === 'Literal' && typeof expr.value === 'string'
 		? expr.value
 		: undefined;
+};
+
+const staticNumberAttr = (el: AnyElement, name: string): number | undefined => {
+	const text = staticAttr(el, name);
+	if (text !== undefined && text.trim() !== '') {
+		const n = Number(text);
+		return Number.isFinite(n) ? n : undefined;
+	}
+	const a = findAttr(el, name);
+	if (a === undefined || a.value === true || Array.isArray(a.value)) return undefined;
+	const expr: unknown = a.value.expression;
+	if (isRecord(expr) && expr.type === 'Literal' && typeof expr.value === 'number')
+		return expr.value;
+	if (
+		isRecord(expr) &&
+		expr.type === 'UnaryExpression' &&
+		expr.operator === '-' &&
+		isRecord(expr.argument) &&
+		expr.argument.type === 'Literal' &&
+		typeof expr.argument.value === 'number'
+	)
+		return -expr.argument.value;
+	return undefined;
+};
+
+const hasDescendantComponentIn = (
+	nodes: readonly FragmentNode[],
+	names: ReadonlySet<string>
+): boolean => {
+	for (const node of nodes) {
+		if (node.type === 'SnippetBlock') continue;
+		if (node.type === 'Component' && names.has(node.name)) return true;
+		if (
+			(node.type === 'Component' || node.type === 'RegularElement') &&
+			hasDescendantComponentIn(node.fragment.nodes, names)
+		)
+			return true;
+		if (node.type === 'IfBlock') {
+			if (hasDescendantComponentIn(node.consequent.nodes, names)) return true;
+			if (node.alternate !== null && hasDescendantComponentIn(node.alternate.nodes, names))
+				return true;
+		} else if (node.type === 'EachBlock') {
+			if (hasDescendantComponentIn(node.body.nodes, names)) return true;
+			if (node.fallback !== undefined && hasDescendantComponentIn(node.fallback.nodes, names))
+				return true;
+		} else if (node.type === 'KeyBlock') {
+			if (hasDescendantComponentIn(node.fragment.nodes, names)) return true;
+		}
+	}
+	return false;
 };
 
 const boolAttr = (el: AnyElement, name: string): boolean => {
@@ -1306,7 +1395,37 @@ function checkSvelteMarkup(
 							break;
 						}
 					}
+					if (CLASS_TEXT_METRIC.test(c.value) && CLASS_TRUNCATE.test(c.value))
+						emit(
+							'mobile-layout-collapse',
+							c.start,
+							'never truncate numeric text-metric figures; allow wrapping or single-column reflow instead',
+							elementLine
+						);
 				}
+				const combinedClasses = classes.map((c) => c.value).join(' ');
+				if (
+					combinedClasses !== '' &&
+					!boolAttr(node, 'data-hover-reveal') &&
+					!CLASS_HOVER_NONE.test(combinedClasses) &&
+					((CLASS_OPACITY_ZERO.test(combinedClasses) &&
+						HOVER_REVEAL_OPACITY.test(combinedClasses)) ||
+						(CLASS_HIDDEN.test(combinedClasses) && HOVER_REVEAL_HIDDEN.test(combinedClasses)))
+				)
+					emit(
+						'hover-only-affordance',
+						classes[0]?.start ?? node.start,
+						'hover-only reveal is unreachable on touch; add data-hover-reveal or keep a touch-visible affordance',
+						elementLine
+					);
+				const dblClick = findAttr(node, 'ondblclick');
+				if (dblClick !== undefined && findAttr(node, 'onclick') === undefined)
+					emit(
+						'hover-only-affordance',
+						dblClick.start,
+						'ondblclick alone is unreliable on touch; provide a tap (onclick) or button alternative',
+						elementLine
+					);
 				if (node.type === 'Component' && TIME_PAIR_CONTAINERS.has(node.name)) {
 					const pairedTimes = branchTimeInputs(node.fragment.nodes);
 					if (pairedTimes.length >= 2 && pairedTimes[1] !== undefined)
@@ -1319,7 +1438,26 @@ function checkSvelteMarkup(
 				}
 				if (node.type === 'RegularElement') {
 					if (node.name === 'select')
-						emit('raw-select', node.start, 'use <Combobox> or <Select> instead of raw <select>');
+						emit(
+							'raw-select',
+							node.start,
+							'use <Combobox>, or <SegmentedControl> for a few choices, instead of raw <select>'
+						);
+					if (node.name === 'textarea')
+						emit(
+							'raw-input',
+							node.start,
+							'use <Textarea> from @norbital-ai/ui instead of raw <textarea> so iOS 16px floor and touch sizing stay consistent'
+						);
+					if (node.name === 'input') {
+						const inputType = staticAttr(node, 'type')?.toLowerCase();
+						if (inputType === undefined || !RAW_INPUT_ALLOWED_TYPES.has(inputType))
+							emit(
+								'raw-input',
+								node.start,
+								'use <Input>, <Checkbox>, or <Editor> from @norbital-ai/ui instead of raw <input> so mobile keyboards and touch sizing stay consistent'
+							);
+					}
 					if ((node.name === 'b' || node.name === 'strong') && !ctx.inProse)
 						emit(
 							'typography-tokens',
@@ -1327,6 +1465,69 @@ function checkSvelteMarkup(
 							`avoid <${node.name}> outside prose/markdown; use typography roles or font-medium`
 						);
 				} else if (node.type === 'Component') {
+					if (node.name === 'Input') {
+						const inputType = staticAttr(node, 'type')?.toLowerCase();
+						const inputMode = staticAttr(node, 'inputmode')?.toLowerCase();
+						if (inputType === 'number' && findAttr(node, 'inputmode') === undefined)
+							emit(
+								'input-ergonomics',
+								node.start,
+								'set inputmode ("decimal" or "numeric") on <Input type="number"> or use <Editor> / <MoneyInput> for proper mobile keypads',
+								elementLine
+							);
+						if (inputType === 'search' && findAttr(node, 'enterkeyhint') === undefined)
+							emit(
+								'input-ergonomics',
+								node.start,
+								'set enterkeyhint="search" on <Input type="search"> so mobile keyboards label the action key',
+								elementLine
+							);
+						if (
+							(inputType === 'email' || inputType === 'url') &&
+							findAttr(node, 'autocapitalize') === undefined
+						)
+							emit(
+								'input-ergonomics',
+								node.start,
+								`set autocapitalize="none" on <Input type="${inputType}"> so mobile keyboards do not auto-capitalize`,
+								elementLine
+							);
+						const minVal = staticNumberAttr(node, 'min');
+						if (
+							(inputMode === 'decimal' || inputMode === 'numeric') &&
+							minVal !== undefined &&
+							minVal < 0
+						)
+							emit(
+								'input-ergonomics',
+								node.start,
+								'iOS decimal/numeric keypads omit "-"; use <Editor> / <MoneyInput> (built-in ± sign toggle) or signed text entry when min < 0',
+								elementLine
+							);
+					}
+					if (
+						node.name === 'Columns' &&
+						staticAttr(node, 'collapse') === 'none' &&
+						(staticNumberAttr(node, 'count') ?? 0) >= 3 &&
+						hasDescendantComponentIn(node.fragment.nodes, INTERACTIVE_FORM_CONTROLS)
+					)
+						emit(
+							'mobile-layout-collapse',
+							node.start,
+							'avoid collapse="none" on 3+ column <Columns> with form controls (crushes inputs on phones); use collapse="compact" or <Grid minimum="compact">',
+							elementLine
+						);
+					if (
+						node.name === 'Grid' &&
+						boolAttr(node, 'data-metrics') &&
+						hasDescendantComponentIn(node.fragment.nodes, INTERACTIVE_FORM_CONTROLS)
+					)
+						emit(
+							'mobile-layout-collapse',
+							node.start,
+							'do not put data-metrics on a <Grid> containing form controls; data-metrics shrinks tracks to 8rem on phones',
+							elementLine
+						);
 					if (node.name === 'Stack') {
 						const labels = directChildComponents(node.fragment.nodes, 'Label');
 						const controls = directChildComponentsIn(node.fragment.nodes, FORM_CONTROLS);

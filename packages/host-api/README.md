@@ -6,8 +6,8 @@ A release declares the version it speaks. A host checks it with `supports(versio
 
 Entries:
 
-- `@norbital-ai/host-api` — the versions and their registry types, `HostApi`, the facilities and ports a host supplies, boundary Schemas, errors, SQL wire helpers, the System 1 and Norbital Convert adapters, and the conformance kit
-- `@norbital-ai/host-api/node` — shared Node and Bun 1.5 port implementations (including `BunSqlDb`, `PgliteDb`, `node_guests`, and `wasm_guests`) and signed host operations
+- `@norbital-ai/host-api` — the versions and their registry types, `HostApi`, the facilities and ports a host supplies, boundary Schemas, errors, SQL wire helpers, the System 1 and Norbital Convert adapters, and the two readings every host shares: `zoned_cron` of a workspace's cron and `model_input` of a tool call's input
+- `@norbital-ai/host-api/node` — shared Node and Bun 1.5 port implementations (including `BunSqlDb`, `PgliteDb` and `node_guests`) and signed host operations; each of its files is an entry too (`/node/s3`, `/node/search`, `/node/images`)
 - `@norbital-ai/host-api/node/guest-hooks` — Node module-loader hooks for confined guest execution
 - `@norbital-ai/host-api/wasm-guests` — runtime-agnostic QuickJS-NG WebAssembly guest runner (`wasm_guests`) with zero Node/Bun imports, enforcing memory limits, stack limits, and CPU budgets across Bun, Node.js, Deno, Cloudflare Workers, and browsers
 

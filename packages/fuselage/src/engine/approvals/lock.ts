@@ -1,8 +1,8 @@
 import { actor_ref } from '../access/actor.ts';
 // The approval lock: while a request is Pending or ChangesRequested, the records it holds — its act's roots, the inline
 // children its provisional change touched, and any owned child created under a held record — change only through the
-// request: the current step's approvers (its teams' members and its users) in Pending, the requester in ChangesRequested
-// (whose save resubmits, approvals.ts `resubmit`). Every write path ends in one
+// request: locked for everyone in Pending, and open only to the exact requester in ChangesRequested (whose save
+// resubmits, approvals.ts `resubmit`). Every write path ends in one
 // commit statement, so the lock is pieces of that statement; an approval decision's own rollback is exempt.
 import { Effect, Schema } from 'effect';
 import type { EngineActor } from '../contracts.ts';
@@ -17,7 +17,7 @@ import { literal } from '@norbital-ai/store';
 import { RowApprovalSchema } from '../../protocol/approval-view.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { heldModelsSql, holdersSql } from './lock.sql.ts';
-import { eligible, gates_sql, open_sql, step_sql } from './sql.ts';
+import { ANSWERABLE, eligible, gates_sql, open_sql, step_sql } from './sql.ts';
 /** Physical relationship edges shared by lock admission, checkpoint extension and approval reachability. */
 const relationEdges = (m: EngineManifest, cat: Catalog) =>
 	relations(m).all.flatMap((rel) => {
@@ -71,10 +71,6 @@ export const checkpoint = (x: string) =>
 const held = (records: string, c: string, id: string) =>
 	`EXISTS (SELECT 1 FROM jsonb_array_elements(${records}) r WHERE r ->> 'collection' = ${c} AND r ->> 'id' = ${id})`;
 
-/** The actor's own team and member id, as `eligible` compares them (static identities have neither). */
-const own = (actor: EngineActor) =>
-	actor.kind === 'member' ? { team: actor.teams, id: actor.id } : { team: [], id: null };
-
 /**
  * The lock over `source` (the statement's `allp`): refuse any touched held record the actor may not change, and add the
  * affected cascade rows and owned children to an eligible actor's request checkpoint. Returns the hit requests' CTE.
@@ -90,27 +86,26 @@ export function lockPieces(
 	deferCheckpoint?: string,
 	previewBy?: string
 ): string {
-	const { team, id } = own(actor);
 	c.cte('ap_touch', touched(m, cat, c, source, excludeRequest !== undefined, erasing));
 	c.cte(
 		'ap_hit',
 		`SELECT a.id, a.state, a.step, a.route, a.requestor_user, a.records,
-		${eligible(c.p(team), id === null ? c.p(null) : c.shared('by', id), c.shared('actor', actor_ref(actor)), c.p(previewBy ?? null))} AS eligible
+		${eligible(c.shared('actor', actor_ref(actor)), c.p(previewBy ?? null))} AS eligible, ${ANSWERABLE} AS answerable
 	FROM fus_approvals a WHERE ${open_sql('a.state')}
 		${excludeRequest === undefined ? '' : `AND a.id <> ${c.p(excludeRequest)}::uuid`}
 		AND EXISTS (SELECT 1 FROM jsonb_array_elements(a.records) r JOIN ap_touch t ON t.c = r ->> 'collection' AND t.id = r ->> 'id')
 	ORDER BY a.id FOR UPDATE OF a`
 	);
-	// a request an automation raised is decided as it stands: nobody changes its records, and the answer says so
+	// a request whose requester cannot answer is decided as it stands: nobody changes its records, and the answer says so
 	c.assertWith(
-		"NOT EXISTS (SELECT 1 FROM ap_hit WHERE route ? '__fuselageReadGuards')",
+		'NOT EXISTS (SELECT 1 FROM ap_hit WHERE NOT answerable)',
 		'under_approval',
-		"(SELECT h.id::text || ' Under approval: the system raised this request. Approve or reject it; its record cannot be changed.' FROM ap_hit h WHERE h.route ? '__fuselageReadGuards' LIMIT 1)"
+		"(SELECT h.id::text || ' Under approval: whoever asked for this can no longer change it. Approve or reject it; until then its record cannot be changed.' FROM ap_hit h WHERE NOT h.answerable LIMIT 1)"
 	);
 	c.assertWith(
 		'NOT EXISTS (SELECT 1 FROM ap_hit WHERE NOT eligible)',
 		'held_by',
-		`(SELECT h.id::text || ' ' || CASE WHEN h.state = 'ChangesRequested'
+		`(SELECT h.id::text || ' ' || h.state || ' ' || CASE WHEN h.state = 'ChangesRequested'
 			THEN coalesce(u.name, u.email, '')
 			ELSE coalesce((SELECT string_agg(DISTINCT x, E'\\n') FROM jsonb_array_elements(${gates_sql(step_sql('h'))}) g CROSS JOIN LATERAL (
 				SELECT coalesce(t.name, s) AS x FROM jsonb_array_elements_text(g -> 'teams') s LEFT JOIN sys_team t ON t.id = s
@@ -147,16 +142,6 @@ export function lockPieces(
 			${deferCheckpoint === undefined ? '' : `AND a.id<>${c.p(deferCheckpoint)}::uuid`} AND ${GATED}`
 		);
 	} else c.cte('ap_held', 'SELECT * FROM ap_hit WHERE eligible');
-	// A reviewer can edit a held row without moving its step or appending a decision.
-	// Invalidate earlier views once per touched request. Resubmission advances its own revision.
-	if (excludeRequest === undefined)
-		capturePiece(
-			c,
-			'ap_edited',
-			'approval_request',
-			`UPDATE approval_request SET revision = revision + 1 WHERE id IN
-			(SELECT id FROM ap_hit WHERE eligible AND state = 'Pending') AND ${GATED}`
-		);
 	return 'ap_held';
 }
 
@@ -186,8 +171,7 @@ export const holders = Effect.fn('Approvals.holders')(function* (
 	previewBy?: string
 ) {
 	if (refs.length === 0) return [];
-	const { team, id } = own(actor);
-	return yield* db.rows(Holder, holdersSql(refs, team, id, actor_ref(actor), previewBy ?? null));
+	return yield* db.rows(Holder, holdersSql(refs, actor_ref(actor), previewBy ?? null));
 });
 
 const approvables = new WeakMap<EngineManifest, ReadonlySet<string>>();

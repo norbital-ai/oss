@@ -499,6 +499,11 @@ secrets({ erpUrl: { label: 'x' } });
 secrets({ ERP_URL: { label: 'x', default: 'https://x' } });
 // @ts-expect-error WS3 workspace AI model classes and defaults are host configuration
 workspace({ tz: 'UTC', locale: 'en', ai: { models: ['fast'], default: 'strong' } });
+// a renamed zone is declared by either name, and no zone by an offset
+workspace({ tz: 'Asia/Kolkata', locale: 'en' });
+workspace({ tz: 'Asia/Calcutta', locale: 'en' });
+// @ts-expect-error WS3b
+workspace({ tz: '+08:00', locale: 'en' });
 // @ts-expect-error WS4 an unknown app in the launcher order
 workspace({ tz: 'UTC', locale: 'en', apps: ['crm'] });
 // @ts-expect-error WS5 an unknown key
@@ -537,6 +542,23 @@ app({
 	// @ts-expect-error AP2 an unknown public policy
 	audience: { public: ['applicant'] },
 	pages: {}
+});
+const tablet = { title: 'x', description: 'x', icon: 'x', shell: 'kiosk' } as const;
+app({ ...tablet, policies: ['auditor'], pages: { overview: { title: 'x', icon: 'x' } } });
+app({ ...tablet, audience: { public: ['portal_visitor'] }, pages: { tickets: { title: 'x' } } });
+// @ts-expect-error AP4 a kiosk's page opens to the kiosk's own policies, so it declares none
+app({ ...tablet, policies: ['auditor'], pages: { overview: { title: 'x', policies: 'admin' } } });
+app({
+	...tablet,
+	policies: ['auditor'],
+	// @ts-expect-error AP5 nor a list of them
+	pages: { overview: { title: 'x', policies: ['auditor'] } }
+});
+app({
+	...tablet,
+	audience: { public: ['portal_visitor'] },
+	// @ts-expect-error AP6 nor on a kiosk anyone may open
+	pages: { tickets: { title: 'x', policies: ['portal_visitor'] } }
 });
 // @ts-expect-error AP3 the path names the app
 app('crm', { title: 'x', description: 'x', icon: 'x', policies: ['worker'], pages: {} });

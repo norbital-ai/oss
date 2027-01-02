@@ -88,6 +88,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 	import { axisInset, axisText, isDay, series, sourceState, type SourceRows } from './series.js';
 	import ReadGate from '../read/ReadGate.svelte';
 	import Glyph from '../primitives/icon/Glyph.svelte';
+	import { coarsePointer } from '../primitives/utils.js';
 	import { toast } from '../toast/toast.svelte.js';
 	import type { ReadState } from '../read/state.js';
 
@@ -158,6 +159,14 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 					: String(value)
 		}
 	});
+	const touchTooltipContext = $derived(
+		coarsePointer.current
+			? {
+					touchEvents: 'pan-y' as const,
+					hideDelay: 1200
+				}
+			: undefined
+	);
 	type PlotMeasure =
 		| { readonly status: 'pending' }
 		| { readonly status: 'measured'; readonly width: number; readonly height: number }
@@ -287,7 +296,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 						<button
 							type="button"
 							data-chart-copy
-							class="border-border text-muted-foreground hover:text-foreground inline-flex h-6 items-center gap-1 rounded border px-1.5 text-micro opacity-0 transition-opacity group-hover/chart:opacity-100 focus-visible:opacity-100"
+							class="hit-expand border-border text-muted-foreground hover:text-foreground active:bg-accent inline-flex h-6 items-center gap-1 rounded border px-1.5 text-micro opacity-0 transition-opacity group-hover/chart:opacity-100 focus-visible:opacity-100"
 							onclick={() => copyChartTsv(data)}
 						>
 							<Glyph name="copy" class="size-3" />
@@ -312,7 +321,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 							aria-pressed={active}
 							onclick={() => on_select({ x: key, row })}
 							class={[
-								'rounded-full border px-2 py-0.5 text-micro transition-colors',
+								'hit-expand rounded-full border px-2 py-0.5 text-micro transition-colors active:scale-[0.98]',
 								active
 									? 'border-brand bg-brand/15 text-brand-text font-medium'
 									: 'border-border text-muted-foreground hover:border-foreground/30 hover:text-foreground'
@@ -350,7 +359,15 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 								value="value"
 								label="key"
 								innerRadius={0.68}
-								props={{ svg: svgProps }}
+								tooltipContext={touchTooltipContext}
+								onArcClick={on_select
+									? (_event, details) => {
+											const clicked = details.data as { key?: string } | undefined;
+											const row = data.find((r) => String(r[x]) === String(clicked?.key ?? ''));
+											if (row) on_select({ x: String(row[x]), row });
+										}
+									: undefined}
+								props={{ svg: svgProps, tooltip }}
 							/>
 						</div>
 					{:else}
@@ -368,7 +385,8 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 										axisInset(data, x, ys, { flush: false, stack: false, locale: fuselage.locale })
 									)}
 									series={lines}
-									props={{ svg: svgProps, xAxis, yAxis: axis }}
+									tooltipContext={touchTooltipContext}
+									props={{ svg: svgProps, xAxis, yAxis: axis, tooltip }}
 									legend
 								/>
 							{:else if kind === 'bar'}<BarChart
@@ -393,6 +411,14 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 											)}
 									series={lines}
 									seriesLayout={stack ? 'stack' : 'group'}
+									tooltipContext={touchTooltipContext}
+									onBarClick={on_select
+										? (_event, details) => {
+												const clicked = details.data as ChartRow | undefined;
+												const row = data.find((r) => String(r[x]) === String(clicked?.[x] ?? ''));
+												if (row) on_select({ x: String(row[x]), row });
+											}
+										: undefined}
 									props={{
 										svg: svgProps,
 										xAxis: orientation === 'horizontal' ? spaced : xAxis,
@@ -411,6 +437,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 										axisInset(data, x, ys, { flush: true, stack: false, locale: fuselage.locale })
 									)}
 									series={lines}
+									tooltipContext={touchTooltipContext}
 									onPointClick={on_select
 										? (_event, details) => {
 												const clicked: ChartRow | undefined = details.data;
@@ -472,6 +499,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 									)}
 									series={lines}
 									seriesLayout={stack ? 'stack' : 'overlap'}
+									tooltipContext={touchTooltipContext}
 									props={{ svg: svgProps, xAxis, yAxis: axis, tooltip }}
 									legend
 								/>{/if}

@@ -45,14 +45,38 @@ export type McpServer = {
 	readonly label: string;
 	readonly scope: 'workspace' | 'personal';
 };
-/** One tool a turn is offered. */
-export type McpTool = McpServer & {
-	readonly name: string;
-	readonly description: string;
-	readonly input: Json;
-	/** The person confirms each call. */
-	readonly ask: boolean;
-};
+/**
+ * What a turn holds of the connected servers: each tool one lists, each that waits for its approval because it is new or
+ * the server changed it, or that the server did not answer. Both of these keep the server's place, so neither `tools[]`
+ * nor the reference follows them.
+ */
+export type McpTool = McpServer &
+	(
+		| {
+				readonly _tag: 'Listed';
+				readonly name: string;
+				readonly description: string;
+				readonly input: Json;
+				/** The person confirms each call. */
+				readonly ask: boolean;
+		  }
+		| { readonly _tag: 'Waiting'; readonly name: string; readonly state: 'new' | 'changed' }
+		| { readonly _tag: 'Silent' }
+	);
+export type ListedTool = Extract<McpTool, { readonly _tag: 'Listed' }>;
+export type WaitingTool = Extract<McpTool, { readonly _tag: 'Waiting' }>;
+export const isListed = (tool: McpTool): tool is ListedTool => tool._tag === 'Listed';
+/** Who approves the tools of a server that wait, and where. */
+export const approver = ({ scope }: McpServer): string =>
+	scope === 'personal'
+		? "the person approves it on the connection's Tools tab in My connections → MCP"
+		: "an administrator approves it on the connection's Tools tab in Settings → Connections → MCP";
+/** What a call of a tool that waits for its approval answers. */
+export const awaiting = (tool: WaitingTool): string =>
+	`'${tool.name}' of ${tool.server} ${tool.state === 'new' ? 'is new' : 'changed on its server since it was approved'} and waits for approval: it runs once ${approver(tool)}.`;
+/** What a call of a silent server answers. */
+export const silence = (server: string): string =>
+	`MCP server '${server}' is unavailable: it did not answer this turn.`;
 
 type LoadedServer = McpServer & {
 	readonly owner: string | null;
@@ -159,7 +183,7 @@ export const mcpConnections = Effect.fn('Mcp.connections')(function* (
 	const drivers = yield* Drivers;
 	const ask = (instance: string, server: string, op: McpLinkRequest) =>
 		drivers.request(instance, op).pipe(Port.call(`mcp:${server}.${op.op}`, wallMs));
-	/** A server's tools that are not turned off, as the server lists them now. */
+	/** A server's tools that are not turned off, as the server lists them now, and those that wait for approval. */
 	const listed = Effect.fnUntraced(function* ({
 		instance,
 		server,
@@ -171,42 +195,37 @@ export const mcpConnections = Effect.fn('Mcp.connections')(function* (
 			Effect.flatMap(Schema.decodeUnknownEffect(McpLinkTools))
 		);
 		return tools.flatMap((tool): McpTool[] => {
-			const rule = ruleOf(configured[tool.name], tool);
-			return rule === 'off'
-				? []
-				: [
-						{
-							instance,
-							server,
-							label,
-							scope,
-							name: tool.name,
-							description: tool.description,
-							input: tool.input,
-							ask: rule === 'ask'
-						}
-					];
+			const chosen = configured[tool.name],
+				rule = ruleOf(chosen, tool),
+				of = { instance, server, label, scope, name: tool.name };
+			if (tool.state !== 'seen' && chosen !== 'off')
+				return [{ _tag: 'Waiting', ...of, state: tool.state }];
+			if (rule === 'off') return [];
+			const { description, input } = tool;
+			return [{ _tag: 'Listed', ...of, description, input, ask: rule === 'ask' }];
 		});
 	});
 	const tools = Effect.fn('Mcp.tools')(function* (authority: Authority) {
 		const lists = yield* Effect.forEach(
 			yield* connectedFor(db, authority),
 			(server) =>
-				// a server that does not answer is left out of this turn, with its failure logged
 				listed(server).pipe(
 					Effect.tapCause(Effect.logWarning),
-					Effect.orElseSucceed((): McpTool[] => [])
+					Effect.orElseSucceed((): McpTool[] => {
+						const { instance, label, scope } = server;
+						return [{ _tag: 'Silent', instance, server: server.server, label, scope }];
+					})
 				),
 			{ concurrency: 4 }
 		);
-		return lists.flat().filter((tool) => !tool.ask || !unattended(authority));
+		return lists.flat().filter((tool) => !isListed(tool) || !tool.ask || !unattended(authority));
 	});
 	/**
 	 * Calls a tool for `authority`. The row is read again: a grant, a choice, `AgentSettings.personal_mcp`,
 	 * or the connection itself may have changed since the tool was offered.
 	 */
 	const call = Effect.fn('Mcp.call')(function* (
-		tool: McpTool,
+		tool: ListedTool,
 		input: { readonly [key: string]: Json },
 		authority: Authority
 	): Effect.fn.Return<typeof McpLinkAnswer.Type, PortFailure | Fenced | EngineError> {
@@ -247,7 +266,8 @@ export const mcpConnections = Effect.fn('Mcp.connections')(function* (
 			)
 		);
 		const asked = toolAsked(offered, op);
-		// the compiler holds the request's shape, so this is a tool the server no longer offers, or its administrator turned off
+		// the compiler holds the request's shape, so this is a tool the server no longer offers or has changed, or its
+		// administrator turned off
 		if (typeof asked === 'string') return yield* unavailable(server.server, asked);
 		if (asked.tool.ask)
 			return yield* unavailable(
@@ -266,14 +286,19 @@ const ToolRequest = Schema.Struct({
 });
 /** The one of a server's tools a `ctx.request` names, with its input; why there is none otherwise. */
 export const toolAsked = (
-	offered: readonly McpTool[],
+	held: readonly McpTool[],
 	op: Json
-): { readonly tool: McpTool; readonly input: { readonly [key: string]: Json } } | string => {
+): { readonly tool: ListedTool; readonly input: { readonly [key: string]: Json } } | string => {
 	const asked = Schema.decodeUnknownOption(ToolRequest)(op, { onExcessProperty: 'error' }),
-		tool = Option.isNone(asked) ? undefined : offered.find(({ name }) => name === asked.value.tool);
-	return Option.isNone(asked) || tool === undefined
-		? `An MCP server's request is { tool, input? }, the tool one of: ${offered.map(({ name }) => name).join(', ') || 'none it offers'}.`
-		: { tool, input: asked.value.input ?? {} };
+		tool = held.find(
+			(one) => one._tag !== 'Silent' && Option.isSome(asked) && one.name === asked.value.tool
+		);
+	if (Option.isSome(asked) && tool?._tag === 'Listed')
+		return { tool, input: asked.value.input ?? {} };
+	if (tool?._tag === 'Waiting') return awaiting(tool);
+	const offered = held.filter(isListed).map(({ name }) => name),
+		waiting = held.flatMap((one) => (one._tag === 'Waiting' ? [one.name] : []));
+	return `An MCP server's request is { tool, input? }, the tool one of: ${offered.join(', ') || 'none it offers'}.${waiting.length === 0 ? '' : ` Waiting for approval: ${waiting.join(', ')}.`}`;
 };
 const Failed = Schema.Struct({ isError: Schema.Literal(true) });
 const Part = Schema.Struct({ text: Schema.String });
@@ -290,7 +315,7 @@ const failureIn = (result: Json): string => {
 	);
 };
 /** A tool's reply as a request answers it: what the tool says failed fails the request. */
-export const toolAnswer = (_tool: McpTool, reply: McpLinkAnswer): CrossAnswer =>
+export const toolAnswer = (_tool: ListedTool, reply: McpLinkAnswer): CrossAnswer =>
 	Schema.is(Failed)(reply.result)
 		? { ok: false, error: { kind: 'upstream', message: failureIn(reply.result) } }
 		: { ok: true, value: reply.result };

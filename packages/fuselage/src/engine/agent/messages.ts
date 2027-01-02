@@ -17,6 +17,7 @@ import {
 	messageChange,
 	openJobSql,
 	orphanedJobsSql,
+	tellJobCommit,
 	transcriptPageSql,
 	wholeTranscriptSql
 } from './messages.sql.ts';
@@ -91,26 +92,46 @@ export const makeAgentStore = (deps: StoreDeps) => {
 			meta
 		});
 
-	/** Records a job under no conversation, saying what it will say if its host dies: `jobsDied` then delivers it. */
-	const openJob = (conversation: string, as: As | null, job: string, label: string) =>
-		db
-			.returning(Schema.Struct({ id: Schema.String }), openJobSql(conversation, as, job, label))
-			.pipe(Effect.map(([row]) => row?.id));
-
-	/** Ends a job's record: its `late` answer is delivered; one the turn already took is dropped, `true` if it was there. */
-	const closeJob = Effect.fn('Agents.closeJob')(function* (
+	/**
+	 * Records a job under no conversation, saying what it will say if its host dies: `jobsDied` then delivers it, or
+	 * `runJobsDied` the ends of the `runs` it followed.
+	 */
+	const openJob = (
 		conversation: string,
-		record: string,
-		late: JobLine | undefined
+		as: As | null,
+		job: string,
+		label: string,
+		runs: readonly string[]
+	) =>
+		db
+			.returning(
+				Schema.Struct({ id: Schema.String }),
+				openJobSql(conversation, as, job, label, runs)
+			)
+			.pipe(Effect.map(([row]) => row?.id));
+	const dropJob = (record: string) => Effect.asVoid(db.write(dropJobSql(record)));
+
+	/** A finished job's line, as a row of the `turn` that took it. */
+	const tellJob = Effect.fn('Agents.tellJob')(function* (
+		conversation: string,
+		turn: string,
+		{ text, meta, record }: JobLine
 	) {
-		if (late === undefined) {
-			const dropped = yield* db.returning(Schema.Struct({ id: Schema.String }), dropJobSql(record));
-			return dropped.length > 0;
-		}
-		const { chain, source } = lateJobCommit(record, late);
-		const rows = yield* messageStatement(chain, source);
-		if (rows.length > 0) yield* kick(conversation);
-		return false;
+		const row = { conversation, turn, role: 'system' as const, content: { text }, text, meta };
+		if (record === undefined) return yield* Effect.asVoid(insert(row));
+		const { chain, source } = tellJobCommit(record, row);
+		yield* messageStatement(chain, source);
+	});
+	/** A finished job's line that no step will take, as input its conversation has yet to hear. */
+	const queueJob = Effect.fn('Agents.queueJob')(function* (
+		conversation: string,
+		as: As | null,
+		line: JobLine
+	) {
+		if (line.record === undefined)
+			return yield* Effect.asVoid(queuedNote(conversation, as, line.text, line.meta));
+		const { chain, source } = lateJobCommit(line.record, line);
+		yield* messageStatement(chain, source);
 	});
 
 	const jobsDied = Effect.gen(function* () {
@@ -132,7 +153,9 @@ export const makeAgentStore = (deps: StoreDeps) => {
 		insert,
 		queuedNote,
 		openJob,
-		closeJob,
+		dropJob,
+		tellJob,
+		queueJob,
 		jobsDied
 	};
 };

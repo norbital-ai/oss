@@ -30,10 +30,10 @@ For hosts and tools:
 
 - `@norbital-ai/fuselage/host-api`: this release's `HOST_API`, the one value a host takes from a release.
 - `@norbital-ai/fuselage/engine`, `/artifact`, `/protocol`: the engine, the release reader and the wire contracts.
-- `@norbital-ai/fuselage/docs`: the API reference and the skills in [`skills/`](../../skills), as data.
+- `@norbital-ai/fuselage/docs`: where the package keeps the API reference and the skills in [`skills/`](../../skills) as data.
 - `@norbital-ai/fuselage/tooling`: internals `fuselage-cli` builds on; not an API.
 
-The package carries no compiler, command, test kit or guest runner.
+The package carries no compiler, command or guest runner.
 
 ## Read more
 

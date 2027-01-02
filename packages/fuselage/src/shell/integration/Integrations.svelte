@@ -901,9 +901,7 @@
 										{#snippet editor(field)}
 											{#if new_definition.driver === 'mcp'}
 												<McpSettings
-													client={null}
 													scope="workspace"
-													show_tools={false}
 													policies={settings.policies}
 													{on_inspect_policy}
 													{field}

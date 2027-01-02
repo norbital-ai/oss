@@ -1,6 +1,7 @@
 // System 1 adapters a host binds as its `sys_1` (`System1Port`): a decisions API over HTTP (OpenRouter's wire or OpenAI's)
 // and a chat model's structured output, with the checks both sides share: the inline-image budget and the answer's fit
 // to the offered criteria. Provider refusals and HTTP errors fail as facility failures.
+import { isJsonList } from '@norbital-ai/store';
 import { Effect, Predicate, Schema, Stream } from 'effect';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import {
@@ -18,9 +19,8 @@ import { Port, provide_http, type HttpOptions } from './port.ts';
 import type { Json } from '@norbital-ai/store';
 type Question = DecisionRequest['questions'][string];
 type Entry = Question['instructions'];
-const isList = (v: Json): v is readonly Json[] => Array.isArray(v);
 const isObj = (v: Json): v is { readonly [k: string]: Json } =>
-	v !== null && typeof v === 'object' && !isList(v);
+	v !== null && typeof v === 'object' && !isJsonList(v);
 const Probability = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const DecisionImage = Schema.Struct({
 	type: Schema.Literal('image_url'),
@@ -97,7 +97,7 @@ export const DECISION_CALL_MS = DECISION_LIMITS.call_ms;
 const walkJson = (v: Json, leaf: (x: Json) => Json | undefined): Json => {
 	const r = leaf(v);
 	if (r !== undefined) return r;
-	if (isList(v)) return v.map((x) => walkJson(x, leaf));
+	if (isJsonList(v)) return v.map((x) => walkJson(x, leaf));
 	return isObj(v)
 		? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walkJson(x, leaf)]))
 		: v;

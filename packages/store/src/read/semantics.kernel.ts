@@ -4,6 +4,7 @@
 // (`NOT COALESCE(…, false)`). What only the database can tell is `undefined`. Given the rows memory holds (`World`),
 // the same test crosses relationships under the reader's scope at each level, and `answer` is a whole read: its rows in
 // their order, past a cursor, to a limit. (`semantics.verify.tla.ts`, `semantics.read.verify.tla.ts`.)
+import { isJsonList, isJsonObject } from '../values-pure.ts';
 import type { Arg, Cmp, Pred, Var } from '../ir.ts';
 import type { Json } from '../values-pure.ts';
 import { resolveScopeArms } from './predicate.kernel.ts';
@@ -91,9 +92,6 @@ export type Asked = {
  */
 export type Standing = 'exact' | 'memory' | 'database';
 
-const isObject = (value: Json | undefined): value is { readonly [key: string]: Json } =>
-	typeof value === 'object' && value !== null && !Array.isArray(value);
-const isList = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
 const listed = (args: Extract<Pred, { t: 'in' }>['args']): args is readonly Json[] =>
 	Array.isArray(args);
 
@@ -136,14 +134,15 @@ export function matchLike(pattern: string, input: string): boolean {
 /** jsonb `@>`: objects by key, arrays by any element, scalars by equality; a top-level array holds a bare scalar. */
 export function contains(a: Json | undefined, b: Json, top = false): boolean {
 	if (a === null || a === undefined) return !top && a === null && b === null;
-	if (isList(a)) {
-		if (!isList(b))
+	if (isJsonList(a)) {
+		if (!isJsonList(b))
 			return top && (b === null || typeof b !== 'object') && a.some((value) => value === b);
 		return b.every((x) => a.some((y) => contains(y, x)));
 	}
 	if (typeof a === 'object')
 		return (
-			isObject(b) && Object.entries(b).every(([k, x]) => Object.hasOwn(a, k) && contains(a[k], x))
+			isJsonObject(b) &&
+			Object.entries(b).every(([k, x]) => Object.hasOwn(a, k) && contains(a[k], x))
 		);
 	return a === b;
 }
@@ -167,7 +166,9 @@ function read(env: JudgeEnv, model: string, row: StoredRow, name: string): Json 
 				? row[descriptor.column]
 				: env.stored.field(descriptor, row);
 	if (dot < 0) return value ?? null;
-	return isObject(value) && value['model'] === name.slice(dot + 1) ? (value['id'] ?? null) : null;
+	return isJsonObject(value) && value['model'] === name.slice(dot + 1)
+		? (value['id'] ?? null)
+		: null;
 }
 function info(env: JudgeEnv, c: string, name: string): JudgedField {
 	const f = env.models.get(c)?.fields.get(name);
@@ -315,18 +316,19 @@ function test(
 			return value !== undefined && value < now - BigInt(p.seconds) * 1_000_000_000n;
 		}
 		case 'in': {
-			if (!listed(p.args) && p.args._tag === 'Member') return undefined;
 			const f = info(env, c, p.field);
 			const a = read(env, c, row, p.field);
 			const list = listed(p.args) ? p.args : fixed(env, p.args);
 			const found =
 				a !== null &&
-				(isList(list) ? list : list === null ? [] : [list]).some((x) => cmp(env, f, 'eq', a, x));
+				(isJsonList(list) ? list : list === null ? [] : [list]).some((x) =>
+					cmp(env, f, 'eq', a, x)
+				);
 			return p.negated ? !found : found;
 		}
 		case 'has': {
 			const arr = read(env, c, row, p.field);
-			if (arr !== null && !isList(arr)) throw env.invalid('a list predicate needs an array');
+			if (arr !== null && !isJsonList(arr)) throw env.invalid('a list predicate needs an array');
 			return arr !== null && arr.includes(p.arg);
 		}
 		case 'period': {
@@ -381,7 +383,11 @@ function test(
 		case 'geo': {
 			const value = read(env, c, row, p.field);
 			if (value === null) return false;
-			if (!isObject(value) || typeof value['lat'] !== 'number' || typeof value['lng'] !== 'number')
+			if (
+				!isJsonObject(value) ||
+				typeof value['lat'] !== 'number' ||
+				typeof value['lng'] !== 'number'
+			)
 				throw env.invalid('a geo predicate needs a point');
 			const v = { lat: value['lat'], lng: value['lng'] };
 			if (p.near !== undefined) return haversine(v, p.near[0]) <= p.near[1];
@@ -585,9 +591,6 @@ export function standing(models: JudgedModels, model: string, p: Pred): Standing
 		case 'period':
 		case 'bound':
 			return 'memory';
-		case 'in':
-			if (!listed(p.args) && p.args._tag === 'Member') return 'database';
-			return p.field.includes('.') ? 'memory' : 'exact';
 		case 'cmp':
 			return (p.op !== 'eq' &&
 				p.op !== 'ne' &&
@@ -596,6 +599,7 @@ export function standing(models: JudgedModels, model: string, p: Pred): Standing
 				(p.arg._tag === 'Field' && p.arg.field.includes('.'))
 				? 'memory'
 				: 'exact';
+		case 'in':
 		case 'null':
 		case 'like':
 		case 'text':

@@ -30,6 +30,79 @@ and goes full screen from its header.
 		sheetRevision += 1;
 	};
 
+	type SheetOrigin = {
+		readonly el: HTMLElement;
+		readonly rect: DOMRect;
+		readonly radius: string;
+		readonly at: number;
+	};
+
+	const ORIGIN_SELECTOR =
+		'[data-record-card], [data-board-card], [data-calendar-event], [data-list-row], [role="row"], tr, button, a';
+	const MORPH_EASING = 'cubic-bezier(0.2, 0, 0, 1)';
+	let lastOrigin: SheetOrigin | null = null;
+	let hadUserInteraction = false;
+	let originListenerBound = false;
+
+	const ensureOriginListener = (): void => {
+		if (originListenerBound || typeof document === 'undefined' || 'happyDOM' in globalThis) return;
+		originListenerBound = true;
+		const markInteracted = () => {
+			hadUserInteraction = true;
+		};
+		document.addEventListener('pointerdown', markInteracted, { capture: true, passive: true });
+		document.addEventListener('keydown', markInteracted, { capture: true, passive: true });
+		document.addEventListener(
+			'click',
+			(event) => {
+				hadUserInteraction = true;
+				if (!(event.target instanceof Element)) return;
+				if (event.target.closest('[data-sheet-side]') !== null) return;
+				const candidate = event.target.closest<HTMLElement>(ORIGIN_SELECTOR);
+				if (candidate === null) return;
+				const rect = candidate.getBoundingClientRect();
+				if (rect.width < 24 || rect.height < 20) return;
+				lastOrigin = {
+					el: candidate,
+					rect,
+					radius: getComputedStyle(candidate).borderTopLeftRadius || '8px',
+					at: performance.now()
+				};
+			},
+			{ capture: true, passive: true }
+		);
+	};
+
+	const consumeOrigin = (): SheetOrigin | null => {
+		if (lastOrigin === null) return null;
+		const hit = lastOrigin;
+		lastOrigin = null;
+		if (performance.now() - hit.at > 400) return null;
+		if (
+			hit.rect.bottom <= 0 ||
+			hit.rect.top >= innerHeight ||
+			hit.rect.right <= 0 ||
+			hit.rect.left >= innerWidth
+		)
+			return null;
+		return hit;
+	};
+
+	const liveOriginRect = (origin: SheetOrigin | null): { rect: DOMRect; radius: string } | null => {
+		if (origin === null || !origin.el.isConnected) return null;
+		const rect = origin.el.getBoundingClientRect();
+		if (
+			rect.width < 24 ||
+			rect.height < 20 ||
+			rect.bottom <= 0 ||
+			rect.top >= innerHeight ||
+			rect.right <= 0 ||
+			rect.left >= innerWidth
+		)
+			return null;
+		return { rect, radius: getComputedStyle(origin.el).borderTopLeftRadius || origin.radius };
+	};
+
 	/** The props of `Sheet`: `open`, the side, the title or header, actions and body. */
 	export type SheetProps = {
 		/** Whether it shows; bindable. */
@@ -55,15 +128,22 @@ and goes full screen from its header.
 		/** Classes on the panel. */
 		class?: string;
 		/**
-		 * What its dragged width and full-screen state are remembered under, in this browser: a record's sheet passes its
-		 * model, so every record of that model opens as the last one was left. Default: `title`, else one shared name.
+		 * Stable root component key under which this sheet's dragged width and full-screen state are
+		 * persisted in this browser (for example the active page/route key `page:<app>/<page>` so
+		 * tunneling through child records keeps one steady width and direct URL loads restore it
+		 * immediately). Default: `title`, else one shared name.
 		 */
 		memory?: string;
+		/**
+		 * Skip the entry animation and paint immediately in final position (used when booting/reloading
+		 * directly onto a URL that already has a sheet open so refresh never shows a sequential reveal).
+		 */
+		instant?: boolean;
 	};
 </script>
 
 <script lang="ts">
-	import { onDestroy, setContext } from 'svelte';
+	import { flushSync, onDestroy, setContext } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import {
 		bind_drag,
@@ -90,7 +170,8 @@ and goes full screen from its header.
 		footer,
 		children,
 		class: className,
-		memory
+		memory,
+		instant = false
 	}: SheetProps = $props();
 	type Presence =
 		| { readonly kind: 'closed' }
@@ -135,6 +216,56 @@ and goes full screen from its header.
 	};
 	// a record view inside closes the sheet once its task ends (an approval decision)
 	setContext(Symbol.for('ui.sheet.close'), close);
+	const right = $derived(side === 'right');
+	const top = $derived(sheetRevision >= 0 && openSheets.at(-1) === me);
+	const wide = new MediaQuery('min-width: 48rem');
+	const still = new MediaQuery('(prefers-reduced-motion: reduce)');
+	// its width and full-screen state, as this browser last left a sheet of this name: reactive to `memory` so
+	// tunneling between representations inside one persistent sheet glides to each model's own saved preference
+	const memoryKey = $derived(`ui.sheet.${memory ?? title ?? 'sheet'}`);
+	const saved = new PersistedState<{ width: number | null; full: boolean }>(() => memoryKey, {
+		width: null,
+		full: false
+	});
+	const savedWidth = $derived(
+		typeof saved.current.width === 'number' && saved.current.width > 0 ? saved.current.width : null
+	);
+	const full = $derived(saved.current.full === true);
+	let dragWidth = $state<number | null>(null);
+	const width = $derived(dragWidth ?? savedWidth);
+	const setFull = (next: boolean) => {
+		if (saved.current.full !== next) saved.current = { ...saved.current, full: next };
+	};
+	let scrim = $state<HTMLElement | null>(null);
+	let activeFullClip: Animation | null = null;
+	let activeHeaderGlide: Animation | null = null;
+	let openOrigin: SheetOrigin | null = null;
+	let suppressSlideIn = $state(false);
+	let pendingDirectMorph = false;
+	ensureOriginListener();
+
+	function armOpen(initialMount: boolean): void {
+		const origin = consumeOrigin();
+		openOrigin = origin;
+		const skipEntry = instant || (initialMount && origin === null && !hadUserInteraction);
+		const willMorphDirect =
+			!skipEntry &&
+			full &&
+			origin !== null &&
+			!still.current &&
+			typeof window !== 'undefined' &&
+			!('happyDOM' in window);
+		suppressSlideIn = skipEntry || willMorphDirect;
+		pendingDirectMorph = willMorphDirect;
+	}
+
+	function cleanupFullTransition(): void {
+		activeFullClip?.cancel();
+		activeFullClip = null;
+		activeHeaderGlide?.cancel();
+		activeHeaderGlide = null;
+	}
+
 	function cancelLeaving() {
 		leaveGen += 1;
 		if (presence.kind === 'leaving') {
@@ -142,12 +273,20 @@ and goes full screen from its header.
 		}
 		pendingNotify = false;
 	}
-	onDestroy(cancelLeaving);
+	onDestroy(() => {
+		cancelLeaving();
+		cleanupFullTransition();
+	});
+	// Handle sheets mounted already `open` (e.g. RecordSheet mounting for `?record=…`) before `attachPanel` runs.
+	if (open) armOpen(true);
 	watch(
 		() => open,
 		(isOpen) => {
 			if (!isOpen) return void leave();
+			const wasClosed = presence.kind !== 'open';
 			cancelLeaving();
+			height = null;
+			if (wasClosed) armOpen(false);
 			presence = { kind: 'open' };
 			watchKeyboard();
 			pushSheet(me);
@@ -156,14 +295,47 @@ and goes full screen from its header.
 		}
 	);
 
-	const right = $derived(side === 'right');
-	const top = $derived(sheetRevision >= 0 && openSheets.at(-1) === me);
-	const wide = new MediaQuery('min-width: 48rem');
-	const still = new MediaQuery('(prefers-reduced-motion: reduce)');
-	/** A phone's sheet rises from the bottom; a wide screen's slides in from its edge. */
-	const shift = () => ({ x: wide.current ? (right ? 16 : -16) : 0, y: wide.current ? 0 : 16 });
-	let scrim = $state<HTMLElement | null>(null);
-	/** A phone's sheet drops away; a wide screen's slides out to its edge. In a DOM without WAAPI it closes at once. */
+	// Direct card/row → full-screen morph: expands directly out of the tapped card's rect and
+	// corners with zero text stretch, matching the website card-to-page transition feel.
+	function attachPanel(node: HTMLElement): () => void {
+		panel = node;
+		if (pendingDirectMorph && openOrigin !== null && typeof node.animate === 'function') {
+			pendingDirectMorph = false;
+			const origin = openOrigin;
+			const after = node.getBoundingClientRect();
+			if (after.width > 0 && after.height > 0) {
+				const dx = origin.rect.left - after.left;
+				const dy = origin.rect.top - after.top;
+				const clipR = Math.max(0, after.width - origin.rect.width);
+				const clipB = Math.max(0, after.height - origin.rect.height);
+				const anim = node.animate(
+					[
+						{
+							transform: `translate3d(${dx}px, ${dy}px, 0)`,
+							clipPath: `inset(0px ${clipR}px ${clipB}px 0px round ${origin.radius})`,
+							opacity: 1
+						},
+						{
+							transform: 'translate3d(0, 0, 0)',
+							clipPath: 'inset(0px 0px 0px 0px round 0px)',
+							opacity: 1
+						}
+					],
+					{ duration: 240, easing: MORPH_EASING }
+				);
+				activeFullClip = anim;
+				const done = () => {
+					if (activeFullClip === anim) activeFullClip = null;
+				};
+				void anim.finished.then(done, done);
+			}
+		}
+		return () => {
+			if (panel === node) panel = null;
+		};
+	}
+
+	/** A phone's sheet slides completely off-screen (`translateY(100%)`); a wide screen's slides out to its edge. In a DOM without WAAPI it closes at once. */
 	async function leave() {
 		if (presence.kind !== 'open') return;
 		const notify = pendingNotify;
@@ -171,19 +343,55 @@ and goes full screen from its header.
 		const gen = ++leaveGen;
 		const finish = () => {
 			if (gen !== leaveGen) return;
+			height = null;
 			presence = { kind: 'closed' };
 			if (notify) on_open_change?.(false);
 		};
-		const { x, y } = shift();
-		const frames = [
-			{ opacity: 1, transform: 'translate3d(0, 0, 0)' },
-			{ opacity: 0, transform: `translate3d(${x}px, ${y}px, 0)` }
-		];
+		const originTarget = full && panel !== null ? liveOriginRect(openOrigin) : null;
+		let frames: Keyframe[];
+		let leaveDuration = wide.current ? 150 : 170;
+		let leaveEasing = wide.current
+			? 'cubic-bezier(0.22, 1, 0.36, 1)'
+			: 'cubic-bezier(0.32, 0.72, 0, 1)';
+		if (originTarget !== null && panel !== null) {
+			const now = panel.getBoundingClientRect();
+			const dx = originTarget.rect.left - now.left;
+			const dy = originTarget.rect.top - now.top;
+			const clipR = Math.max(0, now.width - originTarget.rect.width);
+			const clipB = Math.max(0, now.height - originTarget.rect.height);
+			frames = [
+				{
+					offset: 0,
+					transform: 'translate3d(0, 0, 0)',
+					clipPath: 'inset(0px 0px 0px 0px round 0px)',
+					opacity: 1
+				},
+				{
+					offset: 0.78,
+					opacity: 1
+				},
+				{
+					offset: 1,
+					transform: `translate3d(${dx}px, ${dy}px, 0)`,
+					clipPath: `inset(0px ${clipR}px ${clipB}px 0px round ${originTarget.radius})`,
+					opacity: 0
+				}
+			];
+			leaveDuration = 210;
+			leaveEasing = MORPH_EASING;
+		} else {
+			frames = wide.current
+				? [
+						{ opacity: 1, transform: 'translate3d(0, 0, 0)' },
+						{ opacity: 0, transform: `translate3d(${right ? 16 : -16}px, 0, 0)` }
+					]
+				: [{ transform: 'translate3d(0, 0, 0)' }, { transform: 'translate3d(0, 100%, 0)' }];
+		}
 		// both hold their last frame until the sheet is removed: an ended animation snaps back to its start, and the scrim
 		// (ending first) flashed back to full dim behind the leaving panel
 		const options = {
-			duration: still.current ? 0 : 160,
-			easing: 'cubic-bezier(0.23, 1, 0.32, 1)',
+			duration: still.current ? 0 : leaveDuration,
+			easing: leaveEasing,
 			fill: 'forwards' as const
 		};
 		const moves =
@@ -201,22 +409,94 @@ and goes full screen from its header.
 		await Promise.allSettled(animations.map((a) => a.finished));
 		finish();
 	}
-	// its width and full-screen state, as this browser last left a sheet of this name: reactive to `memory` so
-	// tunneling between representations inside one persistent sheet glides to each model's own saved preference
-	const memoryKey = $derived(`ui.sheet.${memory ?? title ?? 'sheet'}`);
-	const saved = new PersistedState<{ width: number | null; full: boolean }>(() => memoryKey, {
-		width: null,
-		full: false
-	});
-	const savedWidth = $derived(
-		typeof saved.current.width === 'number' && saved.current.width > 0 ? saved.current.width : null
-	);
-	const full = $derived(saved.current.full === true);
-	let dragWidth = $state<number | null>(null);
-	const width = $derived(dragWidth ?? savedWidth);
-	const setFull = (next: boolean) => {
-		if (saved.current.full !== next) saved.current = { ...saved.current, full: next };
-	};
+	/**
+	 * Expands or collapses the sheet between drawer/side-panel and full-screen mode on the GPU
+	 * compositor (`clip-path` + `transform`, zero per-frame layout reflow, zero white flash, zero
+	 * text stretching, `240ms cubic-bezier(0.2, 0, 0, 1)`):
+	 * - Expanding: clips the full-screen surface to the previous drawer/side-panel rect and opens it
+	 *   out smoothly while keeping the sticky footer (`bottom: 0`) and desktop right edge (`right: 0`)
+	 *   pixel-locked, and gliding the header smoothly along the moving edge.
+	 * - Collapsing: glides gently into the restored drawer/side-panel position (`180ms`).
+	 */
+	function transitionFull(next: boolean, clearHeight = false): void {
+		if (saved.current.full === next && (!clearHeight || height === null)) return;
+		const el = panel;
+		const instant =
+			el === null ||
+			!el.isConnected ||
+			still.current ||
+			(typeof window !== 'undefined' && 'happyDOM' in window) ||
+			document.hidden ||
+			typeof el.animate !== 'function';
+		if (instant) {
+			setFull(next);
+			if (clearHeight) height = null;
+			return;
+		}
+		cleanupFullTransition();
+		const before = el.getBoundingClientRect();
+		const beforeRadius = getComputedStyle(el).borderTopLeftRadius || '0px';
+		flushSync(() => {
+			setFull(next);
+			if (clearHeight) height = null;
+		});
+		const after = el.getBoundingClientRect();
+		const afterRadius = getComputedStyle(el).borderTopLeftRadius || '0px';
+		if (after.width <= 0 || after.height <= 0) return;
+
+		if (next) {
+			const insetTop = Math.max(0, before.top - after.top);
+			const insetRight = Math.max(0, after.right - before.right);
+			const insetBottom = Math.max(0, after.bottom - before.bottom);
+			const insetLeft = Math.max(0, before.left - after.left);
+			const anim = el.animate(
+				[
+					{
+						clipPath: `inset(${insetTop}px ${insetRight}px ${insetBottom}px ${insetLeft}px round ${beforeRadius} ${beforeRadius} 0px 0px)`
+					},
+					{ clipPath: `inset(0px 0px 0px 0px round ${afterRadius})` }
+				],
+				{ duration: 240, easing: MORPH_EASING }
+			);
+			activeFullClip = anim;
+			const settle = () => {
+				if (activeFullClip === anim) activeFullClip = null;
+			};
+			void anim.finished.then(settle, settle);
+
+			// Ride the sheet header smoothly along the moving top/left edge so it never hides behind clip-path.
+			const hdr = el.querySelector<HTMLElement>(':scope > header');
+			if (hdr !== null && typeof hdr.animate === 'function' && (insetTop > 2 || insetLeft > 2)) {
+				const hAnim = hdr.animate(
+					[
+						{ transform: `translate3d(${insetLeft}px, ${insetTop}px, 0)` },
+						{ transform: 'translate3d(0, 0, 0)' }
+					],
+					{ duration: 240, easing: MORPH_EASING }
+				);
+				activeHeaderGlide = hAnim;
+				const settleHdr = () => {
+					if (activeHeaderGlide === hAnim) activeHeaderGlide = null;
+				};
+				void hAnim.finished.then(settleHdr, settleHdr);
+			}
+		} else {
+			const dx = wide.current && right ? Math.max(-24, Math.min(0, before.left - after.left)) : 0;
+			const dy = !wide.current ? Math.max(-24, Math.min(0, before.top - after.top)) : 0;
+			const anim = el.animate(
+				[
+					{ transform: `translate3d(${dx}px, ${dy}px, 0)`, opacity: 0.96 },
+					{ transform: 'translate3d(0, 0, 0)', opacity: 1 }
+				],
+				{ duration: 180, easing: MORPH_EASING }
+			);
+			activeFullClip = anim;
+			const settle = () => {
+				if (activeFullClip === anim) activeFullClip = null;
+			};
+			void anim.finished.then(settle, settle);
+		}
+	}
 	watch(
 		() => memoryKey,
 		() => {
@@ -226,6 +506,7 @@ and goes full screen from its header.
 	);
 	let height = $state<number | null>(null);
 	let panel = $state<HTMLElement | null>(null);
+	let latchNear = $state(false);
 	// a right sheet never covers the workspace sidebar: the shell publishes its width as `--shell-sidebar-width`
 	function sidebar(): number {
 		if (panel === null) return 0;
@@ -235,26 +516,47 @@ and goes full screen from its header.
 			? n * parseFloat(getComputedStyle(document.documentElement).fontSize)
 			: n;
 	}
-	const clamp = (w: number) =>
-		Math.round(Math.min(Math.max(w, 300), innerWidth * 0.9, innerWidth - sidebar()));
+	const availableWidth = () => Math.max(300, innerWidth - sidebar());
+	const desktopLatchAt = () => Math.round(availableWidth() * 0.84);
+	const canDesktopLatch = () => wide.current && right && !full && availableWidth() >= 480;
+	const clamp = (w: number) => Math.round(Math.min(Math.max(w, 300), availableWidth()));
 	const keep = (w: number) => {
+		if (full) return;
 		const next = clamp(w);
 		dragWidth = null;
+		latchNear = false;
 		saved.current = { ...saved.current, width: next };
 	};
+	let prevDragW = 0;
 	const resizer = create_resize({
 		value: () => panel?.offsetWidth ?? width ?? 640,
 		on_change: (next) => {
+			const widening = next > prevDragW;
+			prevDragW = next;
+			if (widening && canDesktopLatch() && next >= desktopLatchAt()) {
+				// Latch straight into full-screen mode without clobbering the pre-latch saved width.
+				resizer.stop();
+				dragWidth = null;
+				latchNear = false;
+				transitionFull(true);
+				return;
+			}
 			dragWidth = next;
+			latchNear = widening && canDesktopLatch() && next >= desktopLatchAt() - 48;
 		},
 		on_commit: (final) => keep(final),
 		on_dragging: (dragging) => {
-			if (!dragging) dragWidth = null;
+			if (dragging) {
+				prevDragW = panel?.offsetWidth ?? width ?? 640;
+			} else {
+				dragWidth = null;
+				latchNear = false;
+			}
 		},
 		axis: 'horizontal',
 		invert: true,
 		min: 300,
-		max: () => Math.min(innerWidth * 0.9, innerWidth - sidebar()),
+		max: () => availableWidth(),
 		step: 24,
 		label: t('resize')
 	});
@@ -268,41 +570,66 @@ and goes full screen from its header.
 			close();
 		}
 	});
-	// the phone drawer's grabber and header: a drag sets its height, up to the whole screen (held near the top it takes
-	// the screen, below a quarter of it the drawer closes); a tap on the grabber (its click, unless it dragged) expands it
+	// the phone drawer's grabber and header: dragging upward past the height latch threshold snaps straight into
+	// full-screen mode; dragging below a quarter or flinging down closes it; tapping the grabber toggles full screen
 	let dragged = false;
 	let dragHeightStart = 0;
+	let latchedInDrag = false;
 	const dragVelocity = create_velocity_tracker();
+	const mobileLatchAt = (startH: number) =>
+		Math.min(innerHeight - 36, Math.max(Math.round(innerHeight * 0.86), startH + 28));
 	const drawerDrag = bind_drag({
 		threshold: 4,
+		axis: 'y',
 		disabled: () => wide.current || panel === null,
 		on_start: (e) => {
 			if (e.target instanceof Element && e.target.closest('header button, header a')) return false;
 			if (panel === null) return false;
 			dragHeightStart = panel.offsetHeight;
+			height = dragHeightStart;
 			dragVelocity.reset();
 			dragVelocity.add(e.clientY, e.timeStamp);
 			dragged = true;
+			latchedInDrag = false;
+			latchNear = false;
 			setFull(false);
 			return true;
 		},
 		on_move: ({ dy, y, event }) => {
+			if (latchedInDrag) return;
 			dragVelocity.add(y, event.timeStamp);
-			height = Math.round(Math.min(Math.max(dragHeightStart - dy, 120), innerHeight));
+			const nextHeight = Math.round(Math.min(Math.max(dragHeightStart - dy, 80), innerHeight));
+			const threshold = mobileLatchAt(dragHeightStart);
+			if (dy < 0 && nextHeight >= threshold) {
+				latchedInDrag = true;
+				latchNear = false;
+				if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function')
+					navigator.vibrate(10);
+				transitionFull(true, true);
+				return;
+			}
+			height = nextHeight;
+			latchNear = dy < 0 && nextHeight >= threshold - 36;
 		},
 		on_end: (_e, canceled) => {
+			latchNear = false;
+			if (latchedInDrag) {
+				latchedInDrag = false;
+				return;
+			}
 			const vel = dragVelocity.velocity();
-			if (canceled) {
+			const current = height;
+			if (canceled || current === null) {
 				height = null;
 				return;
 			}
-			if (height === null) return;
-			if (height < innerHeight / 4 || vel > 0.45) {
-				height = null;
+			// Positive velocity is downward (shrinking height); project momentum 140ms forward.
+			const projected = current - vel * 140;
+			if (current < innerHeight / 4 || vel > 0.45 || projected < innerHeight * 0.22) {
+				// Keep current dragged height while leave() animates translateY(100%) off-screen cleanly.
 				close();
-			} else if (height > innerHeight - 64 || vel < -0.55) {
-				height = null;
-				setFull(true);
+			} else if (current > innerHeight - 64 || vel < -0.55 || projected > innerHeight * 0.94) {
+				transitionFull(true, true);
 			}
 		}
 	});
@@ -320,14 +647,15 @@ and goes full screen from its header.
 			data-sheet-top={top || undefined}
 			style="z-index:{40 + depth}"
 			class={cn(
-				'fixed inset-0 animate-in touch-none bg-black/40 fade-in-0 animation-duration-150 ease-out motion-reduce:animate-none md:hidden',
+				'fixed inset-0 touch-none bg-black/40 motion-reduce:animate-none md:hidden',
+				!suppressSlideIn && 'animate-in fade-in-0 animation-duration-150 ease-out',
 				presence.kind === 'leaving' && 'pointer-events-none'
 			)}
 			onclick={close}
 		></div>
 	{/if}
 	<div
-		bind:this={panel}
+		{@attach attachPanel}
 		{@attach dismiss.surface}
 		role="dialog"
 		aria-modal="false"
@@ -335,6 +663,7 @@ and goes full screen from its header.
 		data-sheet-side={side}
 		data-sheet-top={top || undefined}
 		data-sheet-depth={depth}
+		data-sheet-sized={(!full && height !== null) || undefined}
 		data-fullscreen={full || undefined}
 		style={[
 			`z-index:${40 + depth}`,
@@ -343,10 +672,12 @@ and goes full screen from its header.
 		].join(';') || undefined}
 		class={cn(
 			// a phone: one bottom drawer for every side, its top corners a squircle; expanded, the whole screen
-			'bg-popover text-popover-foreground fixed inset-x-0 bottom-[var(--keyboard-inset,0px)] z-40 flex max-h-[calc(100dvh-var(--keyboard-inset,0px))] min-w-0 animate-in flex-col rounded-t-lg border-t pb-[env(safe-area-inset-bottom)] shadow-deep fade-in-0 slide-in-from-bottom-4 animation-duration-200 ease-spring-snappy motion-reduce:animate-none [corner-shape:squircle]',
+			'@container bg-popover text-popover-foreground fixed inset-x-0 bottom-[var(--keyboard-inset,0px)] z-40 flex max-h-[calc(100dvh-var(--keyboard-inset,0px))] min-w-0 flex-col rounded-t-lg border-t pb-[var(--safe-bottom,env(safe-area-inset-bottom,0px))] shadow-deep motion-reduce:animate-none [corner-shape:squircle]',
+			!suppressSlideIn &&
+				'animate-in fade-in-0 slide-in-from-bottom-full animation-duration-180 ease-spring-snappy',
 			presence.kind === 'leaving' && 'pointer-events-none',
 			full
-				? 'h-[calc(100dvh-var(--keyboard-inset,0px))] rounded-none border-t-0 pt-[env(safe-area-inset-top)] md:pt-0'
+				? 'h-[calc(100dvh-var(--keyboard-inset,0px))] rounded-none border-t-0 pt-[env(safe-area-inset-top,0px)] md:pt-0'
 				: 'h-[var(--sheet-h,min(90dvh,48rem))]',
 			'md:max-h-full md:rounded-none md:border-t-0 md:pb-0 md:inset-y-0 md:h-full md:slide-in-from-bottom-0',
 			right
@@ -354,51 +685,67 @@ and goes full screen from its header.
 					? // a full sheet is the page in the layout: it keeps the sidebar and tracks its width with the same transition
 						'md:right-0 md:left-[var(--shell-sidebar-width,0px)] md:w-auto md:transition-[left] md:duration-200 md:ease-linear'
 					: cn(
-							'md:right-0 md:left-auto md:w-[var(--sheet-w,min(40rem,90vw))] md:max-w-[min(90vw,calc(100vw-var(--shell-sidebar-width,0px)))] md:border-l md:slide-in-from-right-4',
+							'md:right-0 md:left-auto md:w-[var(--sheet-w,min(40rem,90vw))] md:max-w-[min(90vw,calc(100vw-var(--shell-sidebar-width,0px)))] md:border-l',
+							!suppressSlideIn && 'md:slide-in-from-right-6',
 							!resizer.dragging &&
-								'md:transition-[width] md:duration-200 md:ease-[cubic-bezier(0.45,0,0.55,1)] motion-reduce:transition-none'
+								'md:transition-[width] md:duration-200 md:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none'
 						)
-				: 'md:right-auto md:left-0 md:w-[min(40rem,90vw)] md:border-r md:slide-in-from-left-4',
+				: cn(
+						'md:right-auto md:left-0 md:w-[min(40rem,90vw)] md:border-r',
+						!suppressSlideIn && 'md:slide-in-from-left-6'
+					),
 			className
 		)}
 	>
 		<!-- a phone's drawer: its grabber, the full width of its top edge so a thumb finds it, is dragged to resize it and
-		     tapped to expand it; expanded, the drawer is square and takes the whole screen -->
-		<button
-			type="button"
-			data-sheet-grabber
-			aria-label={t('resize')}
-			class={cn(
-				'group/grab absolute inset-x-0 z-10 flex h-5 cursor-row-resize touch-none items-center justify-center [--hit-target:0px] outline-none md:hidden',
-				full ? 'top-[env(safe-area-inset-top)]' : 'top-0'
-			)}
-			{@attach drawerDrag}
-			onclick={() => {
-				if (!dragged) {
-					setFull(!full);
-					height = null;
-				}
-				dragged = false;
-			}}
-		>
-			<span class="bg-muted-foreground/40 group-focus-visible/grab:bg-ring h-1 w-9 rounded-full"
-			></span>
-		</button>
+		     tapped to expand it; expanded to full screen, the grabber is hidden so the full-screen sheet reads as a page -->
+		{#if !full}
+			<button
+				type="button"
+				data-sheet-grabber
+				aria-label={t('resize')}
+				class="hit-expand group/grab absolute inset-x-0 top-0 z-10 flex h-8 cursor-row-resize touch-none items-center justify-center [--hit-target:0px] outline-none md:hidden"
+				{@attach drawerDrag}
+				onclick={() => {
+					if (!dragged) {
+						transitionFull(true, true);
+					}
+					dragged = false;
+				}}
+			>
+				<span
+					data-latch-near={latchNear || undefined}
+					class={cn(
+						'h-1 rounded-full transition-[width,background-color] duration-120 ease-out group-focus-visible/grab:bg-ring',
+						latchNear ? 'w-12 bg-brand' : 'w-9 bg-muted-foreground/40'
+					)}
+				></span>
+			</button>
+		{/if}
 		{#if right && !full}
-			<!-- the resize handle: a pill on the left edge (wide screens), dragged or moved with the arrow keys -->
+			<!-- the resize handle: a pill on the left edge (wide screens only, hidden in full screen) -->
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 			<div
 				{...resizer.handle_attrs()}
 				data-sheet-resize
+				data-latch-near={latchNear || undefined}
 				class="group/resize absolute inset-y-0 -left-2 z-10 hidden w-4 cursor-ew-resize touch-none items-center justify-center outline-none md:flex"
 			>
 				<span
-					class="bg-border group-hover/resize:bg-input group-focus-visible/resize:bg-ring h-12 w-1.5 rounded-full transition-colors duration-150"
+					class={cn(
+						'rounded-full transition-[height,width,background-color] duration-120 ease-out group-focus-visible/resize:bg-ring',
+						latchNear
+							? 'h-16 w-2 bg-brand shadow-sm'
+							: 'h-12 w-1.5 bg-muted-foreground/35 group-hover/resize:bg-muted-foreground/65'
+					)}
 				></span>
 			</div>
 		{/if}
 		<header
-			class="flex shrink-0 touch-none flex-col border-b px-4 pt-5 pb-2 md:touch-auto md:py-3"
+			class={cn(
+				'flex shrink-0 touch-none flex-col border-b px-4 pb-2 md:touch-auto md:py-3',
+				full ? 'pt-2' : 'pt-8'
+			)}
 			{@attach drawerDrag}
 		>
 			{#if eyebrow && !header}<span
@@ -407,7 +754,7 @@ and goes full screen from its header.
 				>
 					{eyebrow}
 				</span>{/if}
-			<div class="flex flex-nowrap items-center gap-x-2">
+			<div class="relative z-20 flex flex-nowrap items-center gap-x-2">
 				{@render leading?.()}
 				<div class="min-w-0 flex-1 overflow-hidden">
 					{#if header}{@render header()}{:else if claimed}{@render claimed()}{:else if title}<h2
@@ -426,8 +773,8 @@ and goes full screen from its header.
 						aria-pressed={full}
 						aria-label={full ? t('exitFullScreen') : t('fullScreen')}
 						title={full ? t('exitFullScreen') : t('fullScreen')}
-						onclick={() => setFull(!full)}
-						class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring/40 grid size-8 max-sm:size-11 shrink-0 place-items-center rounded-md focus-visible:ring-2 focus-visible:outline-none"
+						onclick={() => transitionFull(!full, true)}
+						class="text-muted-foreground hover:bg-muted hover:text-foreground active:bg-accent focus-visible:ring-ring/40 grid size-11 shrink-0 place-items-center rounded-md focus-visible:ring-2 focus-visible:outline-none md:size-8"
 					>
 						<svg
 							viewBox="0 0 24 24"
@@ -453,7 +800,10 @@ and goes full screen from its header.
 					data-sheet-close
 					aria-label={t('close')}
 					onclick={close}
-					class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring/40 hidden size-8 md:grid shrink-0 place-items-center rounded-md focus-visible:ring-2 focus-visible:outline-none"
+					class={cn(
+						'text-muted-foreground hover:bg-muted hover:text-foreground active:bg-accent focus-visible:ring-ring/40 shrink-0 place-items-center rounded-md focus-visible:ring-2 focus-visible:outline-none',
+						full ? 'grid size-11 md:size-8' : 'hidden size-8 md:grid'
+					)}
 				>
 					<svg
 						viewBox="0 0 24 24"

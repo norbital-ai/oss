@@ -1,7 +1,7 @@
 import { Effect } from 'effect';
 import { TestClock } from 'effect/testing';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
-import { SESSION_MEMO_MS } from '../src/engine/identity/session.ts';
+import { MEMO_MS } from '../src/engine/db/held.ts';
 import { describe, expect, it } from '@effect/vitest';
 import {
 	admitMove,
@@ -773,7 +773,7 @@ describe('engine/identity: remembered member rows', () => {
 			yield* as.member(db, 'bootstrap', 'u1');
 			yield* as.member(db, 'bootstrap', 'u1');
 			expect(reads).toBe(1);
-			yield* TestClock.adjust(SESSION_MEMO_MS);
+			yield* TestClock.adjust(MEMO_MS);
 			yield* as.member(db, 'bootstrap', 'u1');
 			expect(reads).toBe(2);
 			// a statement writing people reads it again at once
@@ -810,7 +810,7 @@ describe('engine/identity: remembered member rows', () => {
 			yield* db.write({ text: 'UPDATE sys_team SET name = $1', params: ['Ops'] });
 			yield* teamGraph(db);
 			expect(reads).toBe(2);
-			yield* TestClock.adjust(SESSION_MEMO_MS);
+			yield* TestClock.adjust(MEMO_MS);
 			yield* teamGraph(db);
 			expect(reads).toBe(3);
 		})
@@ -827,15 +827,17 @@ describe('engine/access: rate windows', () => {
 		expect(parse_rate('1/15min')).toEqual({ limit: 1, windowMs: 900_000 });
 	});
 
-	it('evicts the oldest bucket when full; a bucket restarts from its persisted count', () => {
+	it('forgets the limit that ends soonest when full of open ones; a bucket restarts from its persisted count', () => {
 		const w = new RateWindows(2);
 		const c = (bucket: string) => [{ rule: 'act', bucket, limit: 1, windowMs: 60_000 }];
+		const hour = [{ rule: 'agent', bucket: 'a', limit: 1, windowMs: 3_600_000 }];
+		w.charge(hour, 0);
 		w.charge(c('a'), 0);
 		w.charge(c('b'), 0);
-		w.charge(c('c'), 0);
-		expect(w.charge(c('a'), 0).ok).toBe(true); // evicted: memory forgot it
+		expect(w.charge(hour, 0)).toEqual({ ok: false, retryAfter: 3_600 }); // the oldest, kept
+		expect(w.charge(c('a'), 0).ok).toBe(true); // its minute made room for b's
 		const fresh = new RateWindows(2);
-		fresh.load([{ rule: 'act', bucket: 'b', start: 0, n: 1 }], 0);
+		fresh.load([{ rule: 'act', bucket: 'b', end: 60_000, n: 1 }], 0);
 		expect(fresh.charge(c('b'), 0).ok).toBe(false);
 	});
 

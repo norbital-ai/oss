@@ -14,7 +14,10 @@ export class ProviderRefused extends Schema.TaggedError<ProviderRefused>()('Prov
 	code: Schema.optional(Schema.String),
 	permanent: Schema.Boolean
 }) {}
-/** The provider could not be reached, or answered something that is not its result; worth retrying (after `retry_after_ms`, when it said). */
+/**
+ * The provider could not be reached, or answered something that is not its result; worth retrying (after `retry_after_ms`,
+ * when it said). A send is not: only a limit (a `status` of 429) proves that the provider took nothing (`abi.ts`).
+ */
 export class ProviderUnavailable extends Schema.TaggedError<ProviderUnavailable>()(
 	'ProviderUnavailable',
 	{
@@ -49,11 +52,11 @@ export type ProviderFailure =
 /** A `Retry-After` header's delay in seconds as milliseconds; absent, zero or a date gives none. */
 export const retry_after_ms = (header: string | null | undefined): number | undefined =>
 	parseRetryAfterMs(header);
-/** The connection a call needs is not open (never paired, or closed). */
-export const notConnected = (what: string): ProviderUnavailable =>
-	new ProviderUnavailable({ message: `${what} is not connected` });
+/** The connection a call needs is not open (never paired, or closed): the provider was not asked, so a send may repeat. */
+export const notConnected = (what: string): ProviderRefused =>
+	new ProviderRefused({ message: `${what} is not connected`, permanent: false });
 
-/** A provider API's failed answer: a 4xx other than 429 refuses for good; anything else is unavailable, retried. */
+/** A provider API's failed answer: a 4xx other than 429 refuses for good; anything else is unavailable. */
 export const answerFailure = (
 	message: string,
 	status: number,

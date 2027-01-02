@@ -1,5 +1,6 @@
 // What an inference must answer and the check every submission passes: a declared kind or a JSON Schema for the
 // structure, CEL `rules` for the logic. Each problem names the part to edit, so the model can repair its answer.
+import { isJsonList, isJsonObject } from '@norbital-ai/store';
 import { Validator } from '@cfworker/json-schema';
 import { FacilityFailure } from '@norbital-ai/host-api';
 import { compile, context, evaluate } from '@norbital-ai/store/formula';
@@ -8,7 +9,6 @@ import { Effect, Predicate } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import { decodeInput } from '../callables/decode.ts';
 import { isPlainText, type InferArgs } from './infer-args.ts';
-import { isList, isObj } from './json.ts';
 
 /** A rule the answer must hold beside its shape: CEL over the answer's top-level properties, and what to say when it fails. */
 type Rule = NonNullable<InferArgs['rules']>[number];
@@ -28,7 +28,7 @@ const NUMERAL = /^-?\d+(\.\d+)?$/;
 /** A model's quoted scalar (`"true"`, `"95"`) read as the kind's own value; anything else is left for the decode to refuse. */
 function unquoted(kind: Kind, value: Json): Json {
 	if (kind.many === true)
-		return isList(value) ? value.map((item) => unquoted(item_kind(kind), item)) : value;
+		return isJsonList(value) ? value.map((item) => unquoted(item_kind(kind), item)) : value;
 	if (typeof value === 'string') {
 		const word = value.trim();
 		if (kind.kind === 'bool')
@@ -37,7 +37,7 @@ function unquoted(kind: Kind, value: Json): Json {
 			return NUMERAL.test(word) ? Number(word) : value;
 	}
 	if (kind.kind === 'json') return kind.shape === undefined ? value : unquoted(kind.shape, value);
-	if (!isObj(value)) return value;
+	if (!isJsonObject(value)) return value;
 	const of = (key: string): Kind | undefined => {
 		if (kind.kind === 'object') return kind.fields[key] ?? kind.rest;
 		if (kind.kind === 'record') return kind.of;
@@ -80,10 +80,10 @@ const ofSchema = Effect.fnUntraced(function* (
 		catch: (error) =>
 			FacilityFailure.invalid(error instanceof Error ? error.message : String(error))
 	});
-	const properties = isObj(schema) ? schema['properties'] : undefined;
+	const properties = isJsonObject(schema) ? schema['properties'] : undefined;
 	return {
 		shape: schema,
-		fields: isObj(properties) ? Object.keys(properties) : [],
+		fields: isJsonObject(properties) ? Object.keys(properties) : [],
 		read: (value) => {
 			const leaves = validator.validate(value).errors.filter((e) => !CONTAINERS.has(e.keyword));
 			return {
@@ -105,7 +105,8 @@ const ofKind = (kind: Kind): Structure => ({
 		const written = unquoted(kind, answer);
 		const decoded = decodeInput({ output: kind }, { output: written });
 		return {
-			value: decoded.ok && isObj(decoded.value) ? (decoded.value['output'] ?? null) : written,
+			value:
+				decoded.ok && isJsonObject(decoded.value) ? (decoded.value['output'] ?? null) : written,
 			written,
 			problems: decoded.problems.map(
 				(p) => `${p.path.replace(/^output\.?/, '/') || '/'}: ${p.message}`
@@ -135,7 +136,7 @@ const ruleChecker = Effect.fnUntraced(function* (
 			: Effect.succeed({ rule, program });
 	});
 	return (value: Json): Effect.Effect<string[]> => {
-		const answer: { readonly [field: string]: Json } = isObj(value) ? value : {};
+		const answer: { readonly [field: string]: Json } = isJsonObject(value) ? value : {};
 		const values = Object.fromEntries(fields.map((field) => [field, answer[field] ?? null]));
 		return Effect.filter(programs, ({ rule, program }) =>
 			Effect.try({

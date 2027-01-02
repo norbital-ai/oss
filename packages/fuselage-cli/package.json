@@ -1,16 +1,12 @@
 {
 	"name": "@norbital-ai/fuselage-cli",
-	"version": "0.0.163",
-	"description": "Fuselage's tooling: the compiler, the `fuselage` command (check, verify, build, dev, seed, platform, templates), formal verification helpers and the platform test kit.",
+	"version": "0.0.165",
+	"description": "Fuselage's tooling: the compiler, the `fuselage` command (check, verify, build, dev, seed, platform, templates), and formal verification helpers.",
 	"type": "module",
 	"sideEffects": false,
 	"license": "AGPL-3.0-only",
 	"exports": {
 		"./test/offline": "./test-offline.mjs",
-		"./test": {
-			"types": "./build/test/index.d.ts",
-			"default": "./build/test/index.js"
-		},
 		"./verify": {
 			"types": "./build/verify/index.d.ts",
 			"default": "./build/verify/index.js"

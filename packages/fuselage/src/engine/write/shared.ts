@@ -1,6 +1,13 @@
 // Shared leaf types and pure helpers for the write planner: keys, refusals, callback answers, tree shaping, and rules.
 import { Effect, Predicate } from 'effect';
-import { canonical, type Catalog, type Pred, type SelectIR } from '@norbital-ai/store';
+import {
+	canonical,
+	type Catalog,
+	type Pred,
+	type SelectIR,
+	isJsonList,
+	isJsonObject
+} from '@norbital-ai/store';
 import type { ApprovalRoute } from '../../protocol/approval-flow.ts';
 import type { Json } from '../../decl/values.ts';
 import type { ApprovalVerbSchema } from '../../protocol/approval-view.ts';
@@ -34,9 +41,6 @@ import type { CommitApproval, CommitResubmit, CommitSync, Write } from './commit
 import type { Item } from './flatten.ts';
 import type { ImportPlan } from './import.ts';
 import type { Fingerprint } from './sql.ts';
-
-export const jsonArray = (value: Json | undefined): value is readonly Json[] =>
-	Array.isArray(value);
 
 /** The generated verbs: `import` and `erase` included. */
 export type Verb = 'create' | 'update' | 'delete' | 'upsert' | 'import' | 'erase';
@@ -313,7 +317,7 @@ export const writeTree = (cat: Catalog, model: string, row: RowData | null): Row
 						return [];
 					const relation = cat.models.get(model)?.many.get(name);
 					if (relation === undefined) return [[name, value]];
-					if (!jsonArray(value))
+					if (!isJsonList(value))
 						throw FuselageError.make(
 							'internal',
 							'decode',
@@ -485,13 +489,10 @@ export const carried = (r: ActRequest, item: Item) =>
 	item.change.path.includes(APPROVED);
 /** A create transform reads its row's id; the id it answers is the act's own, never a value. */
 export const withoutId = (row: Json | undefined) => {
-	if (!record(row)) return row;
+	if (!isJsonObject(row)) return row;
 	const { id: _id, ...rest } = row;
 	return rest;
 };
-/** A JSON object, narrowed so its values stay JSON. */
-export const record = (value: Json | undefined): value is { readonly [key: string]: Json } =>
-	typeof value === 'object' && value !== null && !Array.isArray(value);
 export type CarriedWrite =
 	| { readonly model: string; readonly op: 'create'; readonly index: number; readonly row: Json }
 	| {
@@ -519,7 +520,7 @@ export const answerOf = (
 	  }
 	| string => {
 	try {
-		const whole = record(output) ? output : undefined;
+		const whole = isJsonObject(output) ? output : undefined;
 		if (verb === 'delete' && output !== null && (whole === undefined || 'sets' in whole))
 			return 'a delete callback returns nothing, or only with and on_approved';
 		if (
@@ -537,9 +538,9 @@ export const answerOf = (
 		for (const key of ['with', 'on_approved'] as const) {
 			const declared = whole?.[key];
 			if (declared === undefined) continue;
-			if (!record(declared)) return `${key} maps a model to its creates and updates`;
+			if (!isJsonObject(declared)) return `${key} maps a model to its creates and updates`;
 			for (const [model, spec] of Object.entries(declared)) {
-				if (!record(spec)) return `${key}.${model} holds create and update lists`;
+				if (!isJsonObject(spec)) return `${key}.${model} holds create and update lists`;
 				const { create = [], update = [], ...rest } = spec;
 				if (Object.keys(rest).length > 0 || !Array.isArray(create) || !Array.isArray(update))
 					return `${key}.${model} holds create and update lists`;
@@ -554,15 +555,15 @@ export const answerOf = (
 				for (const [index, change] of update.entries()) {
 					const at = `${key}.${model}.update[${index}]`;
 					if (
-						!record(change) ||
+						!isJsonObject(change) ||
 						Object.keys(change).some((field) => field !== 'target' && field !== 'set')
 					)
 						return `${at} is { target, set }`;
 					const target = writeTarget(m, model, change['target']);
 					const set = change['set'];
-					if (!record(set)) return `${at}.set must be an object`;
+					if (!isJsonObject(set)) return `${at}.set must be an object`;
 					const normalized = writeFields(m, model, set, 'update');
-					if (!record(normalized)) return `${at}.set must be an object`;
+					if (!isJsonObject(normalized)) return `${at}.set must be an object`;
 					groups[key].push({ model, op: 'update', index, target, set: normalized });
 				}
 			}

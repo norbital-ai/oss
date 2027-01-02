@@ -4,5 +4,5 @@ import { describePlatformTlaSpecs } from '../../fuselage-cli/src/verify/index.ts
 describePlatformTlaSpecs({
 	label: 'Host-API',
 	testFileUrl: import.meta.url,
-	minSpecs: 6
+	minSpecs: 13
 });

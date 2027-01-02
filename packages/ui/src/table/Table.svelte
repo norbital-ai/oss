@@ -66,6 +66,10 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		edit?: true;
 		/** `'end'` right-aligns in tabular figures; numeric kinds already do. */
 		align?: 'start' | 'end';
+		/** `false` hides the inline column-header filter popover (for custom cells derived from other fields). */
+		filterable?: boolean;
+		/** `false` disables click-to-sort on the column header. */
+		sortable?: boolean;
 	};
 	type ColumnDefinition<R, K, F extends keyof K & string> = ColumnOptions & {
 		/** The row field the column shows. */
@@ -244,7 +248,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	import Tooltip from '../primitives/tooltip/tooltip.svelte';
 	import { virtual_grid } from '../primitives/virtual/virtual.svelte.js';
 	import { computeColumnWindow } from './column-window.kernel.js';
-	import { narrowViewport, ui_text } from '../primitives/utils.js';
+	import { coarsePointer, narrowViewport, ui_text } from '../primitives/utils.js';
 	import {
 		edgesFrom,
 		enum_text,
@@ -314,7 +318,14 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	import Value from '../cell/Value.svelte';
 	import Overflow from '../cell/Overflow.svelte';
 	import ApprovalAccent from '../approval/ApprovalAccent.svelte';
-	import { approvalOf, approvalText, changeText, type RowChange } from '../approval/row.js';
+	import {
+		approvalOf,
+		approvalText,
+		changeText,
+		frozen,
+		lockText,
+		type RowChange
+	} from '../approval/row.js';
 	import { use_held_changes } from '../approval/changed.svelte.js';
 	import {
 		diffEditDraftCell,
@@ -1135,7 +1146,22 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 			])
 		)
 	);
-	const hasActions = $derived(actions.length > 0 || (kind === 'local' && !!on_change && !!remove));
+	const canReorderRows = $derived(
+		kind === 'model' &&
+			model !== '' &&
+			reorder_by !== undefined &&
+			reorder_by !== '' &&
+			activeGroupBy === null &&
+			exposed?.grants?.update !== 'denied' &&
+			exposed?.grants?.update !== 'unsupported' &&
+			(exposed?.update?.columns.includes(reorder_by) ?? false) &&
+			exposed?.readonly_fields?.[reorder_by] === undefined
+	);
+	const hasActions = $derived(
+		actions.length > 0 ||
+			(kind === 'local' && !!on_change && !!remove) ||
+			(canReorderRows && coarsePointer.current)
+	);
 	const editDraftFullOf = (row: ReadRow): LocalDraft | null =>
 		recordRow(row) ? (editDraftsFull.get(String(row.id)) ?? null) : null;
 	const editDraftOf = (row: ReadRow): LocalDraftMeta | null =>
@@ -1420,22 +1446,67 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 				)
 		);
 	}
-	/** A row's actions as its menu shows them: the author's, then a local editable grid's Remove. */
-	const rowMenu = (row: ReadRow) => [
-		...actions.map((a) => ({ label: a.label, run: () => rowAct(a, row) })),
-		...(kind === 'local' && on_change && remove
-			? [
-					{
-						label: msg(text, 'table.remove'),
-						run: () => {
-							if (tableSource._tag !== 'local') return;
-							const index = tableSource.rows.indexOf(row);
-							if (index >= 0) on_change(tableSource.rows.filter((_, i) => i !== index));
+	function moveRowBy(row: ReadRow, delta: -1 | 1): void {
+		if (!canReorderRows || !recordRow(row)) return;
+		const id = String(row.id);
+		const idx = reorderRowIds.indexOf(id);
+		const nextIdx = idx + delta;
+		if (idx < 0 || nextIdx < 0 || nextIdx >= reorderRowIds.length) return;
+		const targetId = reorderRowIds[nextIdx];
+		if (targetId === undefined || isRowReorderDisabled(id) || isRowReorderDisabled(targetId))
+			return;
+		const nextOrder = [...reorderRowIds];
+		nextOrder.splice(idx, 1);
+		nextOrder.splice(nextIdx, 0, id);
+		commitRowReorder(idx, nextIdx, nextOrder);
+	}
+	function inlineInputMode(
+		field: string
+	): 'decimal' | 'numeric' | 'email' | 'url' | 'tel' | undefined {
+		const k = kindOf(field);
+		if (k === undefined) return undefined;
+		if (k.kind === 'int') return 'numeric';
+		if (k.kind === 'decimal' || k.kind === 'money' || k.kind === 'number') return 'decimal';
+		if (k.kind === 'text') {
+			if (k.format === 'email') return 'email';
+			if (k.format === 'url') return 'url';
+			if (k.format === 'phone') return 'tel';
+		}
+		return undefined;
+	}
+	/** A row's actions as its menu shows them: touch reorder moves, the author's, then a local editable grid's Remove. */
+	const rowMenu = (row: ReadRow) => {
+		const reorderItems: { label: string; run: () => void }[] = [];
+		if (canReorderRows && coarsePointer.current && recordRow(row)) {
+			const id = String(row.id);
+			const idx = reorderRowIds.indexOf(id);
+			const prevId = idx > 0 ? reorderRowIds[idx - 1] : undefined;
+			const nextId =
+				idx >= 0 && idx < reorderRowIds.length - 1 ? reorderRowIds[idx + 1] : undefined;
+			if (prevId !== undefined && !isRowReorderDisabled(id) && !isRowReorderDisabled(prevId)) {
+				reorderItems.push({ label: msg(text, 'view.up'), run: () => moveRowBy(row, -1) });
+			}
+			if (nextId !== undefined && !isRowReorderDisabled(id) && !isRowReorderDisabled(nextId)) {
+				reorderItems.push({ label: msg(text, 'view.down'), run: () => moveRowBy(row, 1) });
+			}
+		}
+		return [
+			...reorderItems,
+			...actions.map((a) => ({ label: a.label, run: () => rowAct(a, row) })),
+			...(kind === 'local' && on_change && remove
+				? [
+						{
+							label: msg(text, 'table.remove'),
+							run: () => {
+								if (tableSource._tag !== 'local') return;
+								const index = tableSource.rows.indexOf(row);
+								if (index >= 0) on_change(tableSource.rows.filter((_, i) => i !== index));
+							}
 						}
-					}
-				]
-			: [])
-	];
+					]
+				: [])
+		];
+	};
 	function rowAct(a: RowAction<RowIn<S>>, row: RowIn<S>) {
 		const asked =
 			a.confirm === undefined
@@ -1609,6 +1680,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		}
 	});
 	const focusInput = (el: HTMLInputElement) => {
+		if (coarsePointer.current) return;
 		queueMicrotask(() => {
 			if (!el.isConnected) return;
 			el.focus({ preventScroll: true });
@@ -1685,7 +1757,9 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 			)
 		)
 			return msg(text, 'record.locked');
-		if (approvalOf(row)?.pending_delete === true) return msg(text, 'table.pendingDelete');
+		const held = approvalOf(row);
+		if (held?.pending_delete === true) return msg(text, 'table.pendingDelete');
+		if (held?.status === 'Pending') return lockText(text, held);
 		return null;
 	}
 	const isInlineEditable = (row: ReadRow, field: string) => inlineEditReason(row, field) === null;
@@ -2614,7 +2688,14 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	const isEditableTarget = (target: EventTarget | null) =>
 		target instanceof Element &&
 		target.closest('input, textarea, select, [contenteditable]') !== null;
-	const sortableSet = $derived(new Set(sorts));
+	const sortableSet = $derived(
+		new Set(
+			sorts.filter((f) => {
+				const column = colByField.get(f);
+				return column === undefined || colOf(column).sortable !== false;
+			})
+		)
+	);
 	const sortDirOf = (f: string): 'asc' | 'desc' | null =>
 		vs.order.find((k) => k.field === f && k.near === undefined)?.dir ?? null;
 	function toggleSort(f: string) {
@@ -2631,6 +2712,8 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	/** Whether a column header offers an inline filter popover (`▼`). */
 	function canFilterColumn(f: string): boolean {
 		if (!canFilter || embedded) return false;
+		const column = colByField.get(f);
+		if (column !== undefined && colOf(column).filterable === false) return false;
 		if (childOf(catalog, source, f) !== undefined) return true;
 		const resolved = resolve(catalog, source, f);
 		if (resolved === null) return false;
@@ -3071,17 +3154,6 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	});
 
 	// ── optional row drag-reordering (`reorder_by`) ──
-	const canReorderRows = $derived(
-		kind === 'model' &&
-			model !== '' &&
-			reorder_by !== undefined &&
-			reorder_by !== '' &&
-			activeGroupBy === null &&
-			exposed?.grants?.update !== 'denied' &&
-			exposed?.grants?.update !== 'unsupported' &&
-			(exposed?.update?.columns.includes(reorder_by) ?? false) &&
-			exposed?.readonly_fields?.[reorder_by] === undefined
-	);
 	const reorderAction = async_action<
 		{ readonly modelName: string; readonly batch: readonly StagedBatchItem[] },
 		import('../client/contract.js').Outcome,
@@ -3116,7 +3188,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 			)
 		)
 			return true;
-		if (approvalOf(row)?.pending_delete === true) return true;
+		if (frozen(row)) return true;
 		return false;
 	}
 	function parseNumericValue(v: unknown): number | null {
@@ -3201,7 +3273,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 			)
 		)
 			return false;
-		if (approvalOf(row)?.pending_delete === true) return false;
+		if (frozen(row)) return false;
 		return true;
 	}
 	function handleFileDrop(e: DragEvent, row: ReadRow, field: string) {
@@ -3298,7 +3370,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 					{...props}
 					type="button"
 					data-column-info={colOf(c).field}
-					class="text-muted-foreground grid size-6 shrink-0 place-items-center"
+					class="hit-expand [--hit-target:0px] text-muted-foreground grid size-6 shrink-0 place-items-center"
 					aria-label={colLabel(c)}
 				>
 					<Glyph name="info" class="size-3.5" />
@@ -3445,6 +3517,9 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 								{catalog}
 								config={toolbar}
 								selected={[...selected]}
+								waiting={shownRows.filter(
+									(row) => recordRow(row) && selected.has(row.id) && frozen(row)
+								).length}
 								on_settled={clearSelection}
 							/>
 						{/if}
@@ -3585,7 +3660,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 					{/if}
 					{#if stagedCount > 0}
 						<span
-							class="inline-flex items-center gap-1 font-medium text-warning tabular-nums"
+							class="text-tone-warning-text inline-flex items-center gap-1 font-medium tabular-nums"
 							data-dirty-count
 						>
 							<span class="bg-warning size-1.5 rounded-full" aria-hidden="true"></span>
@@ -4171,7 +4246,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 																		? 'table.collapseAllRows'
 																		: 'table.expandAllRows'
 																)}
-																class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring -ml-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors after:absolute after:inset-y-0 after:left-0 after:w-9 after:content-[''] focus-visible:ring-2"
+																class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring -ml-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors [--hit-target:0px] after:absolute after:inset-y-0 after:left-0 after:w-9 after:content-[''] focus-visible:ring-2"
 																onclick={(e) => {
 																	e.stopPropagation();
 																	toggleAllDetails();
@@ -4975,6 +5050,15 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 																	if (!isCellFocused || multiple) {
 																		cellRange.start(gridCoord);
 																		e.currentTarget.focus({ preventScroll: true });
+																	} else if (
+																		coarsePointer.current &&
+																		inlineEditEnabled &&
+																		kind === 'model' &&
+																		!col.cell &&
+																		!isCellReadonly
+																	) {
+																		cellRange.start(gridCoord);
+																		startInlineEdit(i, ci);
 																	}
 																}
 															} else if (!selecting && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
@@ -5047,7 +5131,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 																!isSelected &&
 																!isSlot &&
 																!isCellInRange &&
-																'bg-[color-mix(in_oklab,var(--color-destructive)_10%,var(--color-card))]! text-tone-danger-text! ring-1 ring-inset ring-tone-danger-border line-through [&_[data-readonly]]:text-inherit!',
+																'bg-[color-mix(in_oklab,var(--color-destructive)_10%,var(--color-card))]! text-tone-destructive-text! ring-1 ring-inset ring-tone-destructive-border line-through [&_[data-readonly]]:text-inherit!',
 															isCellInRange &&
 																!isSlot &&
 																!isCellReadonly &&
@@ -5074,6 +5158,11 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 															isCellFocused && !isSlot && isRangeMulti && 'z-[2]',
 															numeric(col.field) && 'text-right font-mono tabular-nums',
 															ci === 0 && 'text-[13px] font-medium',
+															ci === 0 &&
+																opens &&
+																inlineEditEnabled &&
+																!isSlot &&
+																'[@media(hover:none)]:pr-16!',
 															embedded && 'align-middle',
 															row_trailing &&
 																ci === ordered.length - 1 &&
@@ -5096,6 +5185,9 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 															<input
 																{@attach inlineEdit.input}
 																type="text"
+																inputmode={inlineInputMode(col.field)}
+																enterkeyhint="next"
+																autocomplete="off"
 																value={inlineEdit.draft}
 																aria-label={colLabel(c)}
 																aria-invalid={!liveCheck.ok ? 'true' : undefined}
@@ -5125,6 +5217,8 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 																class="h-8 w-full min-w-0 bg-transparent outline-none"
 																aria-label={colLabel(c)}
 																type={typeof value === 'number' ? 'number' : 'text'}
+																inputmode={typeof value === 'number' ? 'decimal' : undefined}
+																step={typeof value === 'number' ? 'any' : undefined}
 																value={String(value ?? '')}
 																onchange={(e) => edit(row, col.field, e.currentTarget.value)}
 															/>
@@ -5164,6 +5258,10 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 																		data-cell-popover={col.field}
 																		data-inline-editor={col.field}
 																		on_open_auto_focus={(event) => {
+																			if (coarsePointer.current) {
+																				event.preventDefault();
+																				return;
+																			}
 																			const input =
 																				popoverPanelEl?.querySelector<HTMLInputElement>(
 																					'[data-cell-combobox-search]'
@@ -5188,7 +5286,11 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 																					/>
 																					<input
 																						{@attach focusInput}
-																						type="text"
+																						type="search"
+																						inputmode="search"
+																						enterkeyhint="search"
+																						autocomplete="off"
+																						autocorrect="off"
 																						value={activeEdit.query}
 																						placeholder={msg(text, 'table.searchField', {
 																							field: colLabel(c)
@@ -5383,7 +5485,10 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 																					text,
 																					dOpen ? 'table.collapseRow' : 'table.expandRow'
 																				)}
-																				class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring -ml-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors after:absolute after:inset-y-0 after:left-0 after:w-9 after:content-[''] focus-visible:ring-2"
+																				class={[
+																					"text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring -ml-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors [--hit-target:0px] after:absolute after:inset-y-0 after:left-0 after:content-[''] focus-visible:ring-2",
+																					canReorderRows ? 'after:w-7' : 'after:w-9'
+																				]}
 																				onclick={(e) => {
 																					e.stopPropagation();
 																					toggleDetail(dKey);
@@ -5424,7 +5529,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 																					data-row-reorder={row.id}
 																					aria-label={msg(text, 'table.reorderRow')}
 																					title={msg(text, 'table.reorderHint')}
-																					class="text-muted-foreground/60 hover:text-foreground -ml-1.5 mr-1 inline-flex size-4 shrink-0 cursor-grab items-center justify-center rounded-sm align-middle opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 active:cursor-grabbing [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
+																					class="hit-expand hit-expand-start [--hit-target:0px] relative z-[1] text-muted-foreground/60 hover:text-foreground -ml-1.5 mr-1 inline-flex size-4 shrink-0 cursor-grab items-center justify-center rounded-sm align-middle opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 active:cursor-grabbing [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
 																					onclick={(e) => e.stopPropagation()}
 																					onkeydown={(e) => {
 																						if (reorderAttrs !== null) {
@@ -5473,7 +5578,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 																				data-row-reorder={row.id}
 																				aria-label={msg(text, 'table.reorderRow')}
 																				title={msg(text, 'table.reorderHint')}
-																				class="text-muted-foreground/60 hover:text-foreground -ml-1.5 mr-1 inline-flex size-4 shrink-0 cursor-grab items-center justify-center rounded-sm align-middle opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 active:cursor-grabbing [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
+																				class="hit-expand hit-expand-start [--hit-target:0px] relative z-[1] text-muted-foreground/60 hover:text-foreground -ml-1.5 mr-1 inline-flex size-4 shrink-0 cursor-grab items-center justify-center rounded-sm align-middle opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 active:cursor-grabbing [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
 																				onclick={(e) => e.stopPropagation()}
 																				onkeydown={(e) => {
 																					if (reorderAttrs !== null) {
@@ -5519,7 +5624,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 																		type="button"
 																		data-row-open
 																		aria-label={`${msg(text, 'table.open')} ${fullText(row, col.field, shownRow(row))}`}
-																		class="border-border bg-card text-muted-foreground hover:text-foreground hover:border-foreground/30 inline-flex h-5 cursor-pointer items-center gap-1 rounded border px-1.5 text-micro font-medium"
+																		class="hit-expand hit-expand-end [--hit-target:0px] border-border bg-card text-muted-foreground hover:text-foreground hover:border-foreground/30 inline-flex h-5 cursor-pointer items-center gap-1 rounded border px-1.5 text-micro font-medium"
 																		onclick={(e) => {
 																			e.stopPropagation();
 																			open(row);
@@ -5588,26 +5693,30 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 															]}
 															data-row-select
 														>
-															<input
-																type="checkbox"
-																class="accent-brand border-border-control bg-card m-0 size-3.5 cursor-pointer rounded-[3.5px]"
-																aria-label={msg(text, 'table.select')}
-																checked={selected.has(row.id)}
-																onclick={(e) => {
-																	if (e.shiftKey) {
-																		e.preventDefault();
-																		toggleRowCheck(row.id, !selected.has(row.id), true);
-																	}
-																}}
-																onchange={(e) =>
-																	toggleRowCheck(row.id, e.currentTarget.checked, false)}
-															/>
+															<label
+																class="flex size-full min-h-9 min-w-9 cursor-pointer items-center justify-center"
+															>
+																<input
+																	type="checkbox"
+																	class="accent-brand border-border-control bg-card m-0 size-3.5 cursor-pointer rounded-[3.5px]"
+																	aria-label={msg(text, 'table.select')}
+																	checked={selected.has(row.id)}
+																	onclick={(e) => {
+																		if (e.shiftKey) {
+																			e.preventDefault();
+																			toggleRowCheck(row.id, !selected.has(row.id), true);
+																		}
+																	}}
+																	onchange={(e) =>
+																		toggleRowCheck(row.id, e.currentTarget.checked, false)}
+																/>
+															</label>
 														</div>
 													{/if}
 													{#if row_trailing}
 														<div
 															class={[
-																'absolute top-1/2 -translate-y-1/2 bg-[var(--row-bg)] transition-opacity',
+																'absolute top-1/2 flex -translate-y-1/2 flex-nowrap items-center bg-[var(--row-bg)] transition-opacity',
 																selectable ? 'right-9' : 'right-0',
 																revealed === key
 																	? 'pointer-events-auto opacity-100'
@@ -5894,7 +6003,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 									{#if row_trailing}
 										<div
 											class={[
-												'absolute top-1/2 right-2 -translate-y-1/2 transition-opacity',
+												'bg-card absolute top-1/2 right-2 -translate-y-1/2 rounded-sm transition-opacity [@media(hover:none)]:static [@media(hover:none)]:shrink-0 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100',
 												revealed === key
 													? 'pointer-events-auto opacity-100'
 													: 'pointer-events-none opacity-0'

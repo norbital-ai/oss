@@ -779,4 +779,117 @@ describe('Table SelectionBar Ask Norbius for rows and cell ranges', () => {
 			expect(target.querySelectorAll('tbody td[data-cell-selected]').length).toBe(2);
 		})
 	);
+
+	it.live(
+		'columns with filterable: false and sortable: false hide header filter popovers and ignore header sort clicks',
+		() =>
+			Effect.gen(function* () {
+				const { target } = yield* browser(() =>
+					mountModelTable({
+						model: 'deals',
+						catalog,
+						rows,
+						props: {
+							columns: [
+								'name',
+								{ field: 'stage', label: 'Derived stage', filterable: false, sortable: false }
+							]
+						}
+					})
+				);
+
+				expect(target.querySelector('[data-column-filter="name"]')).not.toBeNull();
+				expect(target.querySelector('[data-column-filter="stage"]')).toBeNull();
+
+				const stageHeader = element<HTMLElement>(target, 'th[data-column="stage"]');
+				stageHeader.click();
+				yield* browser(settle);
+				expect(stageHeader.getAttribute('aria-sort')).toBeNull();
+			})
+	);
 });
+
+it.live('offers no change of a row that waits for approval, and does of one sent back', () =>
+	Effect.gen(function* () {
+		const catalog: NonNullable<KindsHost['catalog']> = {
+			steps: {
+				record_label: 'record.name',
+				label: ['name'],
+				fields: {
+					name: { kind: 'text' },
+					position: { kind: 'int' },
+					receipt: { kind: 'file', accept: ['application/pdf'], max: '10MiB', optional: true }
+				},
+				update: { columns: ['name', 'position', 'receipt'] },
+				grants: { create: 'allow', update: 'allow', delete: 'allow' }
+			}
+		};
+		const under = (status: 'Pending' | 'ChangesRequested') => ({
+			request_id: 'r1',
+			revision: 1,
+			status,
+			step: 0,
+			steps: [{ name: 'Review', teams: ['ops'], users: [], required: 1 }],
+			requester: 'Ada'
+		});
+		const { target, acts } = yield* browser(() =>
+			mountModelTable({
+				model: 'steps',
+				catalog,
+				rows: [
+					{ id: 'free', revision: 1, name: 'Free', position: 1, receipt: null },
+					{
+						id: 'waits',
+						revision: 1,
+						name: 'Waits',
+						position: 2,
+						receipt: null,
+						$approval: under('Pending')
+					},
+					{
+						id: 'back',
+						revision: 1,
+						name: 'Sent back',
+						position: 3,
+						receipt: null,
+						$approval: under('ChangesRequested')
+					}
+				],
+				props: {
+					columns: ['name', 'position', 'receipt'],
+					reorder_by: 'position',
+					inline_edit: true,
+					toolbar: { title: false, search: false, filter: false, export: false, new: false }
+				},
+				upload: () => Effect.succeed({ id: 'f1', name: 'a.pdf', mime: 'application/pdf', size: 1 })
+			})
+		);
+		const offered = [0, 1, 2].map((at) => {
+			const row = required(target.querySelectorAll<HTMLElement>('[data-table-wide] tbody tr')[at]);
+			const cell = element<HTMLElement>(row, '[data-column-cell="name"]');
+			return {
+				edit: cell.dataset['cellReadonly'] === undefined,
+				move: row.querySelector('[data-row-reorder]') !== null,
+				why: cell.getAttribute('title')
+			};
+		});
+		expect(offered).toEqual([
+			{ edit: true, move: true, why: null },
+			{
+				edit: false,
+				move: false,
+				why: 'Under approval: nobody may change it while it waits for Review.'
+			},
+			{ edit: true, move: true, why: null }
+		]);
+		const drop = new Event('drop', { bubbles: true, cancelable: true });
+		Object.defineProperty(drop, 'dataTransfer', {
+			value: { files: [new File(['%PDF-1.4'], 'a.pdf', { type: 'application/pdf' })] }
+		});
+		required(
+			target.querySelectorAll<HTMLElement>('tbody td[data-column-cell="receipt"]')[1]
+		).dispatchEvent(drop);
+		yield* browser(settle);
+		expect(acts).toEqual([]);
+	})
+);

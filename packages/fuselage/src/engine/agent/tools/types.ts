@@ -137,7 +137,8 @@ export type ToolContext = {
 	/** The host's search over the caller's working tree; nothing back, the engine scans it itself. */
 	search?: ((request: SearchRequest) => Promise<SearchAnswer | undefined>) | undefined;
 	skills: { readonly [name: string]: Skill };
-	agents: readonly string[];
+	/** The active envoys, one of which a sub-agent may be. */
+	envoys: readonly { readonly id: string; readonly name: string }[];
 	receipts: Receipt[];
 	/** Whom the conversation serves: its fixed tool list. */
 	audience: Audience;
@@ -156,13 +157,12 @@ export type ToolContext = {
 	/** The steps of this turn that looked closer (`ffmpeg`) at each input. */
 	looks: Map<string, Set<string>>;
 	jobs: Jobs;
-	inlineMs?: number | undefined;
 	/** Resolved concrete model ID for OpenCode model-policy tool routing (`workspace_patch` vs `workspace_edit`+`workspace_write`). */
 	model?: string | undefined;
 	/** The host's typing port for Code Mode linting and pre-code type queries. */
 	typeService?: TypingPort | undefined;
 	setPlan(body: string): Effect.Effect<void, EngineError>;
-	/** A sub-agent's question for its delegating agent: its turn ends on it, and the delegating agent's `task` with its `task_id` resumes it. */
+	/** A sub-agent's question for its delegating agent: its turn ends on it, and the delegating agent's `task` `tell` resumes it. */
 	ask(question: AgentQuestion): boolean;
 	/** An instance's history, newest first before `before`. */
 	messages(o: {
@@ -184,13 +184,17 @@ export type ToolContext = {
 	/** The AI models the host lists: what an administrator's Assistant settings may pick (System 1's are `deciders`). */
 	aiModels: Effect.Effect<{ readonly models: ModelListing; readonly deciders: ModelListing }>;
 	subagent: {
-		/** Starts a sub-agent of `agent` on `prompt`, or with `task` sends that one `prompt`: its id and whether it was already working, or why not. */
-		task(o: {
+		/** Starts a sub-agent of `agent` on `prompt`: its id, or why not. */
+		start(o: {
 			description: string;
 			prompt: string;
 			agent: string;
-			task?: string | undefined;
-		}): Effect.Effect<{ id: string; running: boolean } | { error: string }, EngineError>;
+		}): Effect.Effect<{ id: string } | { error: string }, EngineError>;
+		/** Sends a sub-agent `prompt`, which a running one takes at its next step: whether it was already working, or why not. */
+		tell(
+			task: string,
+			prompt: string
+		): Effect.Effect<{ running: boolean } | { error: string }, EngineError>;
 		read(task: string): Effect.Effect<Json, EngineError>;
 		/** This conversation's sub-agents, newest first: each one's id, title and status. */
 		list(): Effect.Effect<Json, EngineError>;
@@ -314,32 +318,36 @@ export const SettingsInput = Schema.Struct({
 	input: Schema.optionalKey(ToolJson)
 });
 
-/** Norbius's memory: keep notes (one under an existing title replaces it), drop them by title, or look them up (the newest, asked for nothing). */
-const MemoryTitle = Schema.Struct({ scope: MemoryScope, title: MemoryText.title });
+/** `MemoryText`, its longest lengths on the text as it is sent: the JSON Schema of a trimmed one does not show them. */
+const MemoryTitle = {
+	scope: MemoryScope,
+	title: Schema.String.check(Schema.isMaxLength(120)).pipe(Schema.decodeTo(MemoryText.title))
+};
+const MemoryWords = Schema.String.check(Schema.isMaxLength(2000)).pipe(
+	Schema.decodeTo(MemoryText.text)
+);
 /** A date (`YYYY-MM-DD`, the whole day in the workspace's zone) or an instant. */
 const MemoryWhen = Schema.String.check(
-	Schema.isPattern(/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?$/)
-);
+	Schema.isPattern(/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?$/, {
+		expected: 'a YYYY-MM-DD date or an ISO instant'
+	})
+).annotate({ description: 'YYYY-MM-DD or an ISO instant' });
 const MemoryRange = Schema.Struct({
 	from: Schema.optionalKey(MemoryWhen),
 	to: Schema.optionalKey(MemoryWhen)
 });
-export const MemoryInput = Schema.Union([
-	Schema.Struct({
-		save: Schema.Array(Schema.Struct({ scope: MemoryScope, ...MemoryText })).check(
-			Schema.isMinLength(1),
-			Schema.isMaxLength(10)
-		)
-	}),
-	Schema.Struct({
-		forget: Schema.Array(MemoryTitle).check(Schema.isMinLength(1), Schema.isMaxLength(10))
-	}),
-	Schema.Struct({
-		search: Schema.optionalKey(Schema.NonEmptyString),
-		created: Schema.optionalKey(MemoryRange),
-		updated: Schema.optionalKey(MemoryRange)
-	})
-]);
+/** Norbius's memory: keep notes (one under an existing title replaces it), drop them by title, or look them up (the newest, asked for nothing). */
+export const MemoryInput = Schema.Struct({
+	save: Schema.optionalKey(
+		Schema.Array(Schema.Struct({ ...MemoryTitle, text: MemoryWords })).check(Schema.isMaxLength(10))
+	),
+	forget: Schema.optionalKey(
+		Schema.Array(Schema.Struct(MemoryTitle)).check(Schema.isMaxLength(10))
+	),
+	search: Schema.optionalKey(Schema.String),
+	created: Schema.optionalKey(MemoryRange),
+	updated: Schema.optionalKey(MemoryRange)
+});
 
 export const Decide = Schema.Struct({
 	revision: Schema.Int,

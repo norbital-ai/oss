@@ -342,8 +342,14 @@ const truncated = (max: number) =>
 			})
 		)
 	);
+const FORBIDDEN_TOP_SEGMENTS = new Set(['.git', '.norbital', 'node_modules']);
 const safePath = Schema.NonEmptyString.check(
-	Schema.makeFilter((p: string) => !p.startsWith('/') && !p.split(/[/\\]/).includes('..'))
+	Schema.makeFilter((p: string) => {
+		if (p.startsWith('/') || p.includes('\\') || p.includes('\0')) return false;
+		const parts = p.split('/');
+		if (parts.some((part) => part === '' || part === '.' || part === '..')) return false;
+		return !FORBIDDEN_TOP_SEGMENTS.has(parts[0] ?? '');
+	})
 );
 const selectedRevision = Schema.optionalKey(
 	Schema.Struct({ change: nonempty, revision: nonempty })
@@ -954,7 +960,6 @@ export {
 	canAct,
 	isPreChecked,
 	type StudioAction,
-	type StudioActorKind,
 	type StudioChangeGateView,
 	type StudioLifecycleState
 } from './studio-gate.kernel.ts';

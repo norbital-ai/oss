@@ -513,7 +513,7 @@
 								<button
 									type="button"
 									data-notice-cta
-									class="inline-flex cursor-pointer items-center gap-1 rounded-xs font-medium text-primary hover:underline focus-visible:underline focus-visible:outline-none"
+									class="hit-expand inline-flex cursor-pointer items-center gap-1 rounded-xs font-medium text-primary hover:underline focus-visible:underline focus-visible:outline-none"
 									onclick={() => {
 										mark_read(group.unread);
 										followTarget(target);
@@ -537,7 +537,7 @@
 										type="button"
 										data-notice-expand
 										aria-expanded={isExpanded}
-										class="cursor-pointer rounded-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline focus-visible:outline-none"
+										class="hit-expand cursor-pointer rounded-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline focus-visible:outline-none"
 										onclick={() => toggleExpand(rowKey, group)}
 									>
 										{isExpanded ? t('Show less') : t('Show more')}
@@ -565,7 +565,7 @@
 					? t('{count} unread notifications').replace('{count}', String(unread))
 					: t('Notifications')}
 				class={cn(
-					'relative grid size-8 place-items-center rounded-md p-0 hover:bg-accent data-[state=open]:bg-accent',
+					'relative grid size-8 place-items-center rounded-md p-0 hover:bg-accent active:bg-accent data-[state=open]:bg-accent',
 					header && 'size-11'
 				)}
 			>
@@ -591,7 +591,7 @@
 		align={header || expanded ? 'end' : 'start'}
 		side_offset={8}
 		collision_padding={8}
-		class="flex h-[min(28rem,calc(100dvh-6rem))] w-[32rem] max-w-[calc(100vw-1rem)] flex-col overflow-hidden p-0"
+		class="flex h-[min(28rem,calc(100dvh-var(--keyboard-inset,0px)-6rem))] w-[32rem] max-w-[calc(100vw-1rem)] flex-col overflow-hidden p-0"
 		on_open_auto_focus={(event) => {
 			const first = rowKeys[0];
 			if (first === undefined) return;

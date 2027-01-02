@@ -4,5 +4,5 @@ import { describePlatformTlaSpecs } from '../../fuselage-cli/src/verify/index.ts
 describePlatformTlaSpecs({
 	label: 'Fuselage-Server',
 	testFileUrl: import.meta.url,
-	minSpecs: 2
+	minSpecs: 4
 });

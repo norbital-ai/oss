@@ -10,7 +10,9 @@ import { flushSync, mount, tick, unmount, type ComponentProps } from 'svelte';
 import type { KindsHost } from '../../ui/src/kinds/context.ts';
 import { scriptedFuselage } from '../../ui/tests/scripted-fuselage.ts';
 import type { Json } from '../src/decl/values.ts';
+import { ANSWERED } from '../src/engine/agent/replies.ts';
 import type { CardApproval } from '../src/shell/api-types.ts';
+import { SHELL_ZH } from '../src/shell/i18n-zh.ts';
 import ConfirmCardHost from './support/confirm-card-host.svelte';
 import { reactive } from './support/reactive.svelte.ts';
 import { required } from './support/required.ts';
@@ -51,7 +53,9 @@ type Answer = { readonly approve: boolean; readonly approval: CardApproval | und
 
 async function show(
 	acts: { readonly [callable: string]: Json },
-	representations: ComponentProps<typeof ConfirmCardHost>['representations'] = {}
+	representations: ComponentProps<typeof ConfirmCardHost>['representations'] = {},
+	problem: string | null = null,
+	t = (key: string) => key
 ) {
 	const fixture = await scriptedFuselage({
 		catalog,
@@ -80,9 +84,9 @@ async function show(
 		call: { name: 'act', input: { acts }, scope: 'act:jobs.create' },
 		approved: false,
 		busy: false,
-		problem: null,
+		problem,
 		answer: (approve: boolean, approval?: CardApproval) => void answers.push({ approve, approval }),
-		t: (key: string) => key,
+		t,
 		representations
 	});
 	const view = mount(ConfirmCardHost, { target, props });
@@ -179,6 +183,16 @@ it('approves nothing while a form has a problem, and brings that form back in si
 	await type('title', 'Paint again');
 	await press('Approve');
 	expect(answers.at(-1)?.approval?.edits).toEqual({ 'jobs.create': [{ title: 'Paint again' }] });
+});
+
+it('says in the language of the person that the card was answered elsewhere', async () => {
+	const { target } = await show(
+		{ 'jobs.create': [{ title: 'Paint' }] },
+		{},
+		ANSWERED,
+		(key) => SHELL_ZH[key] ?? key
+	);
+	expect(target.querySelector('[role=alert]')?.textContent?.trim()).toBe('此请求已有人答复。');
 });
 
 it('starts several forms closed and approves an unopened one as it was written', async () => {

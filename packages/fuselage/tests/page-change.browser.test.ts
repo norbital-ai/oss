@@ -15,6 +15,7 @@ import { clients } from './support/client-page.ts';
 import Dissolving from './support/dissolve-harness.svelte';
 import NamedPage from './support/named-page.svelte';
 import TabsHarness from './support/tabs-harness.svelte';
+import TabsSheet from './support/tabs-sheet.svelte';
 import { reactive } from './support/reactive.svelte.ts';
 import './support/shell.css';
 
@@ -105,17 +106,19 @@ class FakeSource {
 }
 /** What the next boots wait for. */
 let booting: Promise<void> | undefined;
-/** The viewer's own row once a test names their language, and the views that read it. */
-let language: string | undefined;
+/** The viewer's own row once a test names their language (`null`: they saved none), and the views that read it. */
+let language: string | null | undefined;
 const personalViews: string[] = [];
-const personal = (locale: string): Json => ({
+const personal = (locale: string | null): Json => ({
 	sys_user: {
-		rows: [{ id: 'u1', revision: 1, name: 'Ada', preferences: { locale } }],
+		rows: [{ id: 'u1', revision: 1, name: 'Ada', preferences: locale === null ? {} : { locale } }],
 		next: null,
 		total: 1
 	},
 	sys_workspace: { rows: [], next: null, total: 0 }
 });
+/** What the shell wrote. */
+const acts: unknown[] = [];
 /** Pages whose read waits, with the answer it gets on `release`. */
 const waiting = new Map<string, (() => void)[]>();
 const release = (name: string) => {
@@ -130,6 +133,12 @@ const fetchFixture: typeof globalThis.fetch = async (input, init) => {
 		await booting;
 		return Response.json({ value: boot });
 	}
+	if (path === `${BASE}${PATHS.act}`) {
+		acts.push(JSON.parse(await new Response(init?.body).text()));
+		const output = { 'sys_user.update': null },
+			records = [{ model: 'sys_user', id: 'u1', revision: 2 }];
+		return Response.json({ outcome: { kind: 'committed', output, records }, v: 1 });
+	}
 	if (path !== `${BASE}${PATHS.live}`) return Response.json({ value: null });
 	const body = Schema.decodeUnknownSync(Schema.fromJsonString(LiveBody))(
 		await new Response(init?.body).text()
@@ -141,7 +150,7 @@ const fetchFixture: typeof globalThis.fetch = async (input, init) => {
 			read.m === 'inbox'
 				? { rows: [], unread: 0, requests: [] }
 				: own
-					? personal(language ?? 'en')
+					? personal(language ?? null)
 					: { rows: [], next: null, total: 0 };
 		const answer = () => source?.push({ t: 'answer', view, v: 1, value });
 		const held = [...waiting].find(([name]) => JSON.stringify(read).includes(`"${name}"`));
@@ -170,6 +179,7 @@ afterEach(async () => {
 	clients.length = 0;
 	language = undefined;
 	personalViews.length = 0;
+	acts.length = 0;
 	localStorage.removeItem('fuselage.locale');
 	swap(original.EventSource);
 	document.head.querySelector('meta[name="fuselage-base"]')?.remove();
@@ -316,6 +326,36 @@ it.each([0, 1, 3, 6, 12])(
 	}
 );
 
+it.each([false, true])(
+	'a sheet opened under a row of tabs lies over them, and its button takes the click (strip: %s)',
+	async (strip) => {
+		const { innerHeight: height, innerWidth: width } = window;
+		await page.viewport(1360, 900);
+		const target = document.createElement('div');
+		document.body.replaceChildren(target);
+		let connected = 0;
+		const view = mount(TabsSheet, { target, props: { strip, on_connect: () => connected++ } });
+		try {
+			const sheet = () => document.querySelector<HTMLElement>('[role=dialog]');
+			await expect.element(page.getByRole('button', { name: 'Connect' })).toBeVisible();
+			await expect.poll(() => sheet()?.getAnimations().length).toBe(0);
+			const over = sheet()?.getBoundingClientRect();
+			const covered = [...target.querySelectorAll<HTMLElement>('[role=tab]')].flatMap((tab) => {
+				const { height, left, top, width } = tab.getBoundingClientRect(),
+					[x, y] = [left + width / 2, top + height / 2];
+				return over !== undefined && x > over.left ? [document.elementFromPoint(x, y)] : [];
+			});
+			expect(covered.length).toBeGreaterThan(0);
+			expect(covered.map((at) => sheet()?.contains(at))).toEqual(covered.map(() => true));
+			await page.getByRole('button', { name: 'Connect' }).click();
+			expect(connected).toBe(1);
+		} finally {
+			await unmount(view);
+			await page.viewport(width, height);
+		}
+	}
+);
+
 it('a skeleton fades where it stood over content that is there at once, and one nobody saw goes at once', async () => {
 	const harness = async (seen: boolean) => {
 		const target = document.createElement('div');
@@ -363,3 +403,45 @@ it('another language is shown without loading the app again: the same page, its 
 	expect(document.querySelectorAll('[data-layout="app-media-header"]')).toHaveLength(1);
 	expect(loads).toBe(1);
 });
+
+it.each([
+	{ place: 'the account menu', saved: null },
+	{ place: 'the settings page', saved: null },
+	{ place: 'the account menu', saved: 'en' }
+])(
+	'picking the language already shown in $place, with $saved saved, saves what is not yet saved and redraws nothing',
+	async ({ place, saved }) => {
+		language = saved;
+		await mountShell();
+		await expect.poll(() => personalViews.length).toBeGreaterThan(0);
+		if (place === 'the account menu') {
+			await page.getByRole('button', { name: 'Open account menu' }).click();
+			await page.getByRole('button', { name: 'Switch language' }).click();
+		} else {
+			history.pushState(null, '', `${BASE}/personal/settings/preferences`);
+			dispatchEvent(new PopStateEvent('popstate'));
+		}
+		const shown = page.getByRole('radio', { name: 'English' });
+		await expect.element(shown).toHaveAttribute('aria-checked', 'true');
+		const shell = document.querySelector('[data-testid="workspace-nav"], nav');
+		await shown.click();
+		if (saved === null)
+			await expect
+				.poll(() => acts)
+				.toEqual([
+					expect.objectContaining({
+						acts: {
+							'sys_user.update': [
+								{ target: { id: 'u1', revision: 1 }, set: { preferences: { locale: 'en' } } }
+							]
+						}
+					})
+				]);
+		await frame();
+		await frame();
+		if (saved !== null) expect(acts).toEqual([]);
+		else await expect.poll(() => localStorage.getItem('fuselage.locale')).toBe('en');
+		expect(shell?.isConnected).toBe(true);
+		expect(document.documentElement.lang).toBe('en');
+	}
+);

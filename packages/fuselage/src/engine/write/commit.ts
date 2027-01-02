@@ -7,7 +7,7 @@ import { UUID_PATTERN } from '@norbital-ai/store/kind';
 import type { ApprovalSnapshot } from '../../protocol/approval-flow.ts';
 import { FuselageError, from_store } from '../../protocol/errors.ts';
 import type { DbBatch, Lock, Sql } from '@norbital-ai/host-api';
-import type { TenantDbShape } from '../db/tenant-db.ts';
+import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
 import { capturePiece, captureRows } from '../db/captured.ts';
 import { storedCaptures, storedImageSql } from '../db/stored.ts';
 import { readGuardBaseline } from '../approvals/read-guards.sql.ts';
@@ -33,7 +33,8 @@ export { CommitAnswer } from './result.ts';
 const decodeCommitAnswers = Schema.decodeUnknownEffect(Schema.Array(CommitAnswer));
 import { utf8Bytes, type EngineActor, type QueuedRun, type RowData } from '../contracts.ts';
 import { relations, type EngineManifest } from '../manifest.ts';
-import { Live, Wake, Links } from '../services.ts';
+import { Drivers } from '../ports.ts';
+import { Live, Wake } from '../services.ts';
 import { toOwnSql } from '../access/pred.ts';
 import type { Where } from '@norbital-ai/store/kind';
 import {
@@ -55,6 +56,7 @@ import {
 	queue_effects,
 	type Writer
 } from '../runs/queue.ts';
+import { settleWake } from '../runs/deadlines.ts';
 import {
 	compileTimers,
 	settledTimerDueSql,
@@ -1680,20 +1682,26 @@ export const committed: (
 		CommitAnswer,
 		'captured' | 'next_due' | 'changed_instances' | 'timer_disarmed' | 'settled_due'
 	>
-) => Effect.Effect<number, never, Live | Wake | Links> = Effect.fn('Fuselage.committed')(function* (
+) => Effect.Effect<number, never, Live | Wake | Drivers | TenantDb> = Effect.fn(
+	'Fuselage.committed'
+)(function* (
 	answer: Pick<
 		CommitAnswer,
 		'captured' | 'next_due' | 'changed_instances' | 'timer_disarmed' | 'settled_due'
 	>
 ) {
 	const live = yield* Live;
-	if (answer.timer_disarmed === true) yield* (yield* Wake).settle(answer.settled_due ?? null);
+	if (answer.timer_disarmed === true)
+		yield* settleWake(yield* Wake, yield* TenantDb, answer.settled_due ?? null);
 	else if (answer.next_due !== null) yield* (yield* Wake).at(answer.next_due);
 	if (answer.changed_instances.length > 0) {
-		const links = yield* Links;
-		yield* Effect.forEach(answer.changed_instances, (instance) => links.changed(instance), {
-			discard: true
-		});
+		const drivers = yield* Drivers;
+		yield* Effect.forEach(
+			answer.changed_instances,
+			(instance) =>
+				drivers.changed(instance).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore),
+			{ discard: true }
+		);
 	}
 	return live.publish(answer.captured);
 });

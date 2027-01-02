@@ -18,20 +18,20 @@ import {
 	EMBEDDING_COLUMN,
 	I18N_COLUMN,
 	index_column,
-	type Catalog
+	type Catalog,
+	isJsonObject
 } from '@norbital-ai/store';
 import { read_engine } from '../query/engine.ts';
 import { compile } from '@norbital-ai/store';
 import { withDefaults, type Item } from './flatten.ts';
 import { database_value } from '@norbital-ai/store';
 import { k, type ActRows, type WriteEngine } from './shared.ts';
-import { isObj } from '../agent/json.ts';
 import {
 	checkProspectiveDependencies,
 	partitionCrossRoots,
 	resolveProspectiveOverlayRow
 } from './prospective.kernel.ts';
-import { namedReadSql, overlaidSql } from './prospective.sql.ts';
+import { overlaidSql } from './prospective.sql.ts';
 
 /**
  * A write callback's bridge: an `as_of: 'write'` root overlays `act` on stored rows: the calling key's rows as they stand
@@ -202,13 +202,7 @@ export function prospectiveBridge(
 			// The reader compiles the same query and retains its ordinary decoding and row delivery.
 			if (nativeRead.page._tag !== 'Limit' || nativeRead.page.limit !== 0) {
 				const statement = yield* Effect.try({
-					try: () => {
-						return withSources(
-							nativeRead.cte === undefined
-								? compiled.sql
-								: namedReadSql(nativeRead.cte, compiled.sql)
-						);
-					},
+					try: () => withSources(compiled.sql),
 					catch: (error) =>
 						error instanceof FuselageError
 							? error
@@ -301,7 +295,9 @@ export function prospectiveBridge(
 						answers.push(stored);
 						continue;
 					}
-					const value: { [root: string]: Json } = isObj(stored.value) ? { ...stored.value } : {};
+					const value: { [root: string]: Json } = isJsonObject(stored.value)
+						? { ...stored.value }
+						: {};
 					let failed: CrossAnswer | undefined;
 					for (const root of prospective) {
 						if (root.read.kind !== 'read')

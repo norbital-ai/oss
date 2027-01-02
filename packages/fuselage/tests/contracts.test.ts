@@ -6,7 +6,7 @@ import { TestClock } from 'effect/testing';
 import { describe, expect } from 'vitest';
 import { discover } from '../../fuselage-cli/src/compiler/discover.ts';
 import { load } from '../../fuselage-cli/src/compiler/load.ts';
-import { engine_manifest } from '../src/engine/manifest.ts';
+import { engine_manifest } from './support/engine-manifest.ts';
 import { FacilityFailure, Port, Unavailable } from '@norbital-ai/host-api';
 import { install } from '../src/decl/runtime/guest.ts';
 

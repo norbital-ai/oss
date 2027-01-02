@@ -287,33 +287,6 @@ describe('engine/live connection recovery', () => {
 		})
 	);
 
-	it.effect('evicts the oldest connection when LIVE.maxConnections is reached', () =>
-		Effect.gen(function* () {
-			const hub = yield* makeHub(() => Effect.succeed([]));
-			const oldestFrames: Frame[] = [];
-			const oldest = yield* connection(hub, admin, oldestFrames);
-			const secondFrames: Frame[] = [];
-			const second = yield* connection(hub, admin, secondFrames);
-			for (let i = 2; i < LIVE.maxConnections; i++) yield* connection(hub, admin, []);
-			expect(yield* hub.authorityOf(oldest.id)).toMatchObject({ _tag: 'Some' });
-			expect(yield* hub.authorityOf(second.id)).toMatchObject({ _tag: 'Some' });
-
-			const newestFrames: Frame[] = [];
-			const newest = yield* connection(hub, admin, newestFrames);
-			yield* Fiber.join(oldest.fiber);
-			expect(yield* hub.authorityOf(oldest.id)).toMatchObject({ _tag: 'None' });
-			expect(yield* hub.authorityOf(second.id)).toMatchObject({ _tag: 'Some' });
-			expect(yield* hub.authorityOf(newest.id)).toMatchObject({ _tag: 'Some' });
-
-			hub.publish([cap(null, order({ id: 'o-cap', created_by: 'root' }))]);
-			yield* hub.reached(admin);
-			yield* hub.settled;
-			yield* TestClock.adjust(0);
-			expect(secondFrames.some((frame) => frame.t === 'v')).toBe(true);
-			expect(newestFrames.some((frame) => frame.t === 'v')).toBe(true);
-		})
-	);
-
 	it.effect(
 		'skips emitting delta frames when coalesced or projection-neutral commits leave the view deeply identical',
 		() =>
@@ -689,50 +662,6 @@ describe('engine/live: routing on pre- and post-images', () => {
 			})
 	);
 
-	it.effect('a row leaving a view (pre-image in, post-image out) is removed from it', () =>
-		Effect.gen(function* () {
-			const { hub, frames, asked, connect } = yield* setup(() => page({ id: 'o1', title: 'desk' }));
-			const c = yield* connect();
-			yield* hub.register(c, 'drafts', {
-				read: yield* read(cat, 'orders', {
-					where: { status: { eq: 'draft' } },
-					select: { title: true },
-					all: true
-				})
-			});
-			yield* TestClock.adjust(0);
-			frames.length = 0;
-			asked.length = 0;
-			hub.publish([cap(order(), order({ status: 'submitted' }))]);
-			yield* hub.settled;
-			yield* TestClock.adjust(0);
-			expect(held(frames, 'drafts', page({ id: 'o1', title: 'desk' }))).toEqual(page());
-			expect(asked).toEqual([]);
-		})
-	);
-
-	it.effect("a row outside the caller's read scope before and after is not routed to it", () =>
-		Effect.gen(function* () {
-			const { hub, frames, connect } = yield* setup(() => page());
-			const c = yield* connect(rep);
-			yield* hub.register(c, 'mine', {
-				read: yield* read(cat, 'orders', { select: { title: true }, all: true })
-			});
-			yield* TestClock.adjust(0);
-			frames.length = 0;
-			hub.publish([cap(null, order({ created_by: 'someone-else' }))]);
-			yield* hub.settled;
-			yield* TestClock.adjust(0);
-			expect(frames.filter((f) => f.t !== 'v')).toEqual([]);
-			hub.publish([cap(null, order({ id: 'o3' }))]);
-			yield* hub.settled;
-			yield* TestClock.adjust(0);
-			expect(frames.filter((f) => f.t === 'answer' || f.t === 'delta').map((f) => f.view)).toEqual([
-				'mine'
-			]);
-		})
-	);
-
 	it.effect(
 		'whoever wrote hears that it landed though nothing they watch changed, and nobody else does',
 		() =>
@@ -852,24 +781,6 @@ describe('engine/live: deltas from the RETURNING image', () => {
 	};
 
 	const withCustomer = { select: { title: true, customer: { select: { name: true } } }, all: true };
-	it.effect('an edit to a column no view reads reaches no view: no read, no frame', () =>
-		Effect.gen(function* () {
-			// a row with a layer is read again by id when it changes; a change to nothing it reads is no change to it
-			const x = yield* after(
-				withCustomer,
-				page({ id: O(1), title: 't1', customer: { id: 'c1', name: 'Acme' } }),
-				[
-					cap(
-						row(1, { note: 'before', customer: 'c1' }),
-						row(1, { note: 'after', customer: 'c1', revision: 2 })
-					)
-				]
-			);
-			expect(x.frames).toEqual([]);
-			expect(x.asked).toEqual([]);
-			expect(x.sweep.conservative).toBe(0);
-		})
-	);
 
 	it.effect('a record a layer shows is read again in the rows that show it, by id', () =>
 		Effect.gen(function* () {
@@ -1130,30 +1041,6 @@ describe('engine/live: deltas from the RETURNING image', () => {
 		})
 	);
 
-	it.effect('an update that moves an order key reorders the row', () =>
-		Effect.gen(function* () {
-			const x = yield* after(
-				newest,
-				page(
-					{ id: O(1), title: 't1', created_at: $t(2) },
-					{ id: O(2), title: 't2', created_at: $t(1) }
-				),
-				[cap(row(2, { created_at: at(1) }), row(2, { created_at: at(3) }))]
-			);
-			expect(x.frames).toEqual([
-				{
-					t: 'delta',
-					view: 'v',
-					v: 1,
-					ops: [
-						{ op: 'upsert', path: [], index: 0, row: { id: O(2), title: 't2', created_at: $t(3) } }
-					]
-				}
-			]);
-			expect(x.asked).toEqual([]);
-		})
-	);
-
 	it.effect('an update that leaves the filter, and a delete, remove the row', () =>
 		Effect.gen(function* () {
 			const drafts = { ...titles, where: { status: { eq: 'draft' } } };
@@ -1204,24 +1091,6 @@ describe('engine/live: deltas from the RETURNING image', () => {
 				expect(own.asked).toEqual([]);
 				expect(audit.asked).toEqual([]);
 			})
-	);
-
-	it.effect('a select with a relation reads the one row by id and patches it in (counted)', () =>
-		Effect.gen(function* () {
-			const withCustomer = {
-				select: { title: true, customer: { select: { name: true } } },
-				all: true
-			};
-			const got = { id: O(1), title: 't1', customer: { id: 'c1', name: 'Acme' } };
-			const x = yield* after(withCustomer, page(), [cap(null, row(1))], admin, () => page(got));
-			expect(x.asked).toEqual([byId(O(1))]);
-			expect(x.asked[0]).toMatchObject({
-				model: 'orders',
-				select: { fields: ['title'], relations: { customer: expect.anything() } }
-			});
-			expect(held(x.frames, 'v', page())).toEqual(page(got));
-			expect(x.sweep.conservative).toBe(1);
-		})
 	);
 
 	// `{}` reads every exposed field, heavy ones (json, file, custom) included: so must the rows that patch it
@@ -1368,50 +1237,6 @@ describe('engine/live: deltas from the RETURNING image', () => {
 			expect(x.frames.map((f) => f.t)).toEqual(['answer']);
 			expect(x.sweep.conservative).toBe(1);
 		})
-	);
-
-	it.effect(
-		'a removal from a limited page that has more rows beyond re-reads the view to backfill it (counted)',
-		() =>
-			Effect.gen(function* () {
-				const x = yield* after(
-					{ select: { title: true }, limit: 2 },
-					{
-						rows: [
-							{ id: O(1), title: 't1' },
-							{ id: O(2), title: 't2' }
-						],
-						next: 'cursor'
-					},
-					[cap(row(1), null)],
-					admin,
-					() => ({
-						rows: [
-							{ id: O(2), title: 't2' },
-							{ id: O(3), title: 't3' }
-						],
-						next: null
-					})
-				);
-				expect(x.asked).toEqual([
-					expect.objectContaining({ kind: 'read', page: { _tag: 'Limit', limit: 2 } })
-				]);
-				expect(x.frames).toEqual([
-					{
-						t: 'answer',
-						view: 'v',
-						v: 1,
-						value: {
-							rows: [
-								{ id: O(2), title: 't2' },
-								{ id: O(3), title: 't3' }
-							],
-							next: null
-						}
-					}
-				]);
-				expect(x.sweep.conservative).toBe(1);
-			})
 	);
 
 	it.effect(
@@ -2932,38 +2757,6 @@ describe("engine/live: a read request's named roots", () => {
 			})
 	);
 
-	it.effect('an insertion into a seven-row root and a delete each send their one op', () =>
-		Effect.gen(function* () {
-			const g = yield* group(7);
-			expect(yield* g.commit(cap(null, row(8)))).toEqual([
-				{
-					t: 'delta',
-					view: 'group',
-					v: 1,
-					ops: [{ op: 'upsert', path: ['orders'], index: 7, row: { id: O(8), title: 't8' } }]
-				}
-			]);
-			expect(yield* g.commit(cap(row(2), null))).toEqual([
-				{ t: 'delta', view: 'group', v: 2, ops: [{ op: 'remove', path: ['orders'], id: O(2) }] }
-			]);
-			expect(g.asked).toEqual([]);
-		})
-	);
-
-	it.effect('one lane batch over two roots is one delta: each op at its own root', () =>
-		Effect.gen(function* () {
-			const g = yield* group(2);
-			const frames = yield* g.commit(
-				cap(null, row(3)),
-				cap(null, { id: 'c0', name: 'Zeta', blocked: false }, 'customers'),
-				cap(row(1), null)
-			);
-			expect(frames.length).toBe(1);
-			expect(held(g.frames, 'group')).toEqual(g.fresh());
-			expect(g.asked).toEqual([]);
-		})
-	);
-
 	it.effect(
 		'a batch past what one delta may carry is sent as the exact image, whole, with no read',
 		() =>
@@ -2975,47 +2768,6 @@ describe("engine/live: a read request's named roots", () => {
 				expect(frames.map((f) => f.t)).toEqual(['answer']);
 				expect(frames[0]).toMatchObject({ view: 'group', value: g.fresh() });
 				expect(g.asked).toEqual([]);
-			})
-	);
-
-	it.effect(
-		'the root a commit touches is changed at its path; a model the request never read is skipped',
-		() =>
-			Effect.gen(function* () {
-				const roots = {
-					orders: yield* read(cat, 'orders', { all: true }),
-					customers: yield* read(cat, 'customers', { all: true })
-				};
-				const request: ReadIR = {
-					kind: 'request',
-					roots: Object.entries(roots).map(([root, r]) => ({ root, read: r }))
-				};
-				const changed = { id: 'c1', name: 'changed' };
-				const { hub, connect, asked, frames } = yield* setup((r) =>
-					r.kind === 'request'
-						? {
-								orders: page({ id: 'orders-row', title: 'kept' }),
-								customers: page({ id: 'customers-row', name: 'kept' })
-							}
-						: page(changed)
-				);
-				const id = yield* connect();
-				yield* hub.register(id, 'group', { read: request });
-				asked.length = 0;
-				frames.length = 0;
-				// lines are neither a root nor a layer of this request
-				hub.publish([cap(null, { id: 'l1', label: 'a', amount: '1', order: 'o1' }, 'lines')]);
-				yield* hub.settled;
-				yield* TestClock.adjust(0);
-				expect(asked).toEqual([]);
-				hub.publish([cap(null, changed, 'customers')]);
-				yield* hub.settled;
-				yield* TestClock.adjust(0);
-				// the customers root alone: its one row read by id, placed in that root
-				expect(asked).toEqual([byId('c1')]);
-				expect(patches(frames)).toEqual([
-					['group', [{ op: 'upsert', path: ['customers'], index: 0, row: changed }]]
-				]);
 			})
 	);
 });

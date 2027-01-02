@@ -14,8 +14,6 @@ const UNITS = { s: 1, min: 60, h: 3_600, d: 86_400 };
 const secondsByUnit = new Map(Object.entries(UNITS));
 /** A whole duration in seconds, minutes, hours or days: the authoring grammar of schedules and clock defaults. */
 export type Duration = `${bigint}${keyof typeof UNITS}`;
-/** A signed duration from a clock instant. An empty offset is zero. */
-export type Offset = `${'+' | '-'}${Duration}` | '';
 /** Parses a nonnegative duration literal into seconds. */
 export function duration_seconds(value: string, fractional = false): number | undefined {
 	const match = /^(\d+(\.\d+)?)([a-z]+)$/.exec(value);

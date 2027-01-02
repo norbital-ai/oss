@@ -4,6 +4,7 @@
 // `PolicySummary[]` with exact resolved limits (`workspace` vs `default` vs `platform`).
 import { Option, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
+import { MEMBER_RATE_DEFAULTS, VISITOR_RATE_DEFAULTS } from '../../engine/access/authority.ts';
 import { manifestAccess } from '../../engine/access/manifest-access.ts';
 import type { EngineManifest, GrantData, LimitData } from '../../engine/manifest.ts';
 import type {
@@ -11,23 +12,6 @@ import type {
 	PolicyLimitView,
 	PolicySummary
 } from '../../protocol/shell-schemas.ts';
-
-/** Engine member defaults (`engine/access/authority.ts` `DEFAULTS`). */
-export const MEMBER_RATE_DEFAULTS: readonly Omit<PolicyLimitView, 'source'>[] = [
-	{ key: 'act', rate: '600/min', per: 'actor' },
-	{ key: 'read', rate: '3000/min', per: 'actor' },
-	{ key: 'upload', rate: '120/min', per: 'actor' },
-	{ key: 'convert', rate: '30/min', per: 'actor' },
-	{ key: 'agent', rate: '100/h', per: 'actor' }
-];
-
-/** Engine visitor defaults (`engine/access/authority.ts` `VISITOR_DEFAULTS`). */
-export const VISITOR_RATE_DEFAULTS: readonly Omit<PolicyLimitView, 'source'>[] = [
-	{ key: 'act', rate: '120/h', per: 'ip' },
-	{ key: 'register', rate: '20/h', per: 'ip' },
-	{ key: 'upload', rate: '20/h', per: 'ip' },
-	{ key: 'read', rate: '600/min', per: 'ip' }
-];
 
 /** Fixed platform quota per `(automation, actor)` (`engine/callables/index.ts` `START_LIMIT`). */
 export const START_RATE_LIMIT: PolicyLimitView = {

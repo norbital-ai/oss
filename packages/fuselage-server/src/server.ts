@@ -3,8 +3,8 @@
 // of its host file (`norbital.host.ts`). This process owns admission, the deadline and cron clocks, the static pages and
 // the HTTP listener around the `ActiveWorkspace` the release answers.
 import { BlockList, isIP } from 'node:net';
-import { readdir } from 'node:fs/promises';
-import { join, relative, resolve } from 'node:path';
+import { readdir, readFile, realpath, stat } from 'node:fs/promises';
+import { join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
 	ByteSize,
@@ -70,6 +70,89 @@ import {
 } from '@norbital-ai/host-api/node';
 import { MCP_CLIENT_METADATA_PATH, mcp_client_document } from '@norbital-ai/providers';
 import { envelope } from './envelope.ts';
+
+const isBlockedDraftPath = (rel: string): boolean => {
+	if (rel.length === 0 || rel.includes('\0') || rel.includes('\\')) return true;
+	const parts = rel.split('/');
+	return (
+		parts.some(
+			(part) =>
+				part === '' ||
+				part === '.' ||
+				part === '..' ||
+				part.startsWith('.') ||
+				part === 'node_modules'
+		) || parts.at(-1) === 'norbital.host.ts'
+	);
+};
+
+/** Draft workspace reader with canonical root containment and dotfile / host-config exclusion. Exported for its test. */
+export const draft_port = (draftDir: string): import('@norbital-ai/host-api').WorkspacePort => {
+	const root = resolve(draftDir);
+	const walk = async (
+		dir: string,
+		realRoot: string,
+		acc: string[],
+		seenDirs: Set<string>
+	): Promise<void> => {
+		const realDir = await realpath(dir).catch(() => null);
+		if (
+			realDir === null ||
+			(realDir !== realRoot && !realDir.startsWith(`${realRoot}${sep}`)) ||
+			seenDirs.has(realDir)
+		)
+			return;
+		seenDirs.add(realDir);
+		const entries = await readdir(dir, { withFileTypes: true });
+		for (const entry of entries) {
+			if (
+				entry.name.startsWith('.') ||
+				entry.name === 'node_modules' ||
+				entry.name === 'norbital.host.ts'
+			)
+				continue;
+			const full = join(dir, entry.name);
+			if (entry.isSymbolicLink()) {
+				const actual = await realpath(full).catch(() => null);
+				if (actual === null || !actual.startsWith(`${realRoot}${sep}`)) continue;
+				const canonicalRel = actual.slice(realRoot.length + sep.length).replaceAll(sep, '/');
+				if (isBlockedDraftPath(canonicalRel)) continue;
+				const info = await stat(actual).catch(() => null);
+				if (info === null) continue;
+				if (info.isDirectory()) await walk(full, realRoot, acc, seenDirs);
+				else if (info.isFile()) acc.push(relative(root, full).replaceAll(sep, '/'));
+			} else if (entry.isDirectory()) {
+				await walk(full, realRoot, acc, seenDirs);
+			} else if (entry.isFile()) {
+				acc.push(relative(root, full).replaceAll(sep, '/'));
+			}
+		}
+	};
+	return {
+		files: async () => {
+			const realRoot = await realpath(root).catch(() => null);
+			if (realRoot === null) return [];
+			const acc: string[] = [];
+			await walk(root, realRoot, acc, new Set());
+			return acc.sort();
+		},
+		read: async (rel: string) => {
+			const clean = rel.replace(/^\/+/, '');
+			if (isBlockedDraftPath(clean)) return null;
+			const realRoot = await realpath(root).catch(() => null);
+			if (realRoot === null) return null;
+			const target = resolve(realRoot, clean);
+			if (!target.startsWith(`${realRoot}${sep}`)) return null;
+			const actual = await realpath(target).catch(() => null);
+			if (actual === null || !actual.startsWith(`${realRoot}${sep}`)) return null;
+			const canonicalRel = actual.slice(realRoot.length + sep.length).replaceAll(sep, '/');
+			if (isBlockedDraftPath(canonicalRel)) return null;
+			const info = await stat(actual).catch(() => null);
+			if (info === null || !info.isFile()) return null;
+			return readFile(actual, 'utf8').catch(() => null);
+		}
+	};
+};
 
 export type ServeOptions = {
 	/** The workspace directory: its `norbital.host.ts` serves it unless `hostFile` names another; its installed
@@ -175,11 +258,6 @@ const client_address = (
 	return address;
 };
 
-export class Server extends Context.Service<
-	Server,
-	{ readonly url: string; readonly workspace: ActiveWorkspace }
->()('fuselage-server/Server') {}
-
 const STATUS: { readonly [code: string]: number } = {
 	invalid_input: 400,
 	forbidden: 403,
@@ -250,8 +328,7 @@ const defaultHttpServer = (
 
 /** The process scope owns the host file's resources, admission, the served release and the HTTP listener. */
 export const ServerLive = (options: ServeOptions) =>
-	Layer.effect(
-		Server,
+	Layer.effectDiscard(
 		Effect.gen(function* () {
 			const log = options.log ?? ((line: string) => console.log(`[fuselage] ${line}`));
 			const fs = yield* FileSystem.FileSystem;
@@ -365,8 +442,19 @@ export const ServerLive = (options: ServeOptions) =>
 									)
 								),
 							fetch: is_off(outbound)
-								? globalThis.fetch
-								: public_fetch((effect, opts) => Effect.runPromise(effect, opts)),
+								? Object.assign(
+										(): Promise<Response> =>
+											Promise.reject(
+												new Unavailable({
+													facility: 'http',
+													reason: 'This host serves no outbound network.'
+												})
+											),
+										{ preconnect: () => {} }
+									)
+								: public_fetch((effect, opts) => Effect.runPromise(effect, opts), {
+										max_bytes: 32 * 1024 * 1024 + 64
+									}),
 							tcp: is_off(outbound)
 								? {
 										connect: () =>
@@ -418,44 +506,7 @@ export const ServerLive = (options: ServeOptions) =>
 				const names = drafted ?? (yield* builtNames(built));
 				return sources(id, yield* workspaceFiles(draftDir ?? built, names), yield* packages);
 			});
-			const draftPort: import('@norbital-ai/host-api').WorkspacePort | undefined =
-				draftDir !== undefined
-					? (() => {
-							const root = resolve(draftDir);
-							const SKIP = new Set(['node_modules', '.norbital', '.git', '.svelte-kit']);
-							const walk = async (dir: string, acc: string[]): Promise<void> => {
-								const entries = await readdir(dir, { withFileTypes: true });
-								for (const entry of entries) {
-									if (SKIP.has(entry.name)) continue;
-									const full = join(dir, entry.name);
-									if (entry.isDirectory()) await walk(full, acc);
-									else if (entry.isFile()) acc.push(relative(root, full).replaceAll('\\', '/'));
-								}
-							};
-							return {
-								files: async () => {
-									const acc: string[] = [];
-									await walk(root, acc);
-									return acc.sort();
-								},
-								read: (rel: string) => {
-									const clean = rel.replace(/^\/+/, '');
-									return run(
-										clean.includes('..')
-											? Effect.succeed(null)
-											: fs.readFileString(join(root, clean)).pipe(
-													Effect.catchIf(
-														(error) =>
-															error.reason._tag === 'NotFound' ||
-															error.reason._tag === 'BadResource',
-														() => Effect.succeed(null)
-													)
-												)
-									);
-								}
-							};
-						})()
-					: undefined;
+			const draftPort = draftDir !== undefined ? draft_port(draftDir) : undefined;
 			const workspace = yield* Effect.acquireRelease(
 				call((signal) =>
 					api.activate(
@@ -622,10 +673,5 @@ export const ServerLive = (options: ServeOptions) =>
 					Effect.provideService(HttpPlatform.HttpPlatform, httpPlatform),
 					Effect.provideService(Etag.Generator, etag)
 				);
-			const url =
-				http.address._tag !== 'UnixPathAddress'
-					? `http://${options.host.includes(':') ? `[${options.host}]` : options.host}:${http.address.port}`
-					: public_url;
-			return { url, workspace };
 		})
 	).pipe(Layer.provideMerge(NodeServices.layer));

@@ -42,6 +42,57 @@ describe('cron_clock', () => {
 		)
 	);
 
+	it.effect.each([
+		// New York's one o'clock hour of 7 November 2027 comes twice: an interval goes on through it, a time of day runs once
+		[
+			'2027-11-07T05:20:00Z',
+			[
+				'05:30 half',
+				'05:30 quarter',
+				'05:45 quarter',
+				'06:00 quarter',
+				'06:15 quarter',
+				'06:30 quarter',
+				'06:45 quarter',
+				'07:00 quarter'
+			]
+		],
+		// its two o'clock hour of 14 March 2027 does not come: what was to run in it runs an hour later by the clock
+		[
+			'2027-03-14T06:20:00Z',
+			[
+				'06:30 half',
+				'06:30 quarter',
+				'06:45 quarter',
+				'07:00 quarter',
+				'07:15 quarter',
+				'07:15 skipped',
+				'07:30 quarter',
+				'07:45 quarter',
+				'07:45 skipped',
+				'08:00 quarter'
+			]
+		]
+	] as const)('keeps time through the clock change after %s', ([from, due]) =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				yield* TestClock.setTime(Date.parse(from));
+				const fired = yield* Queue.unbounded<string>();
+				const zone = 'America/New_York';
+				yield* clock(
+					[
+						{ id: 'quarter', cron: '*/15 * * * *', zone },
+						{ id: 'half', cron: '30 1 * * *', zone },
+						{ id: 'skipped', cron: '15,45 2 * * *', zone }
+					],
+					(id, slot) => Queue.offer(fired, `${slot.slice(11, 16)} ${id}`).pipe(Effect.asVoid)
+				);
+				for (let minute = 0; minute < 100; minute++) yield* TestClock.adjust('1 minute');
+				expect((yield* takes(fired, yield* Queue.size(fired))).toSorted()).toEqual(due);
+			})
+		)
+	);
+
 	it.effect('a restart starts from now: a slot before it never fires', () =>
 		Effect.scoped(
 			Effect.gen(function* () {

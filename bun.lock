@@ -23,7 +23,7 @@
     },
     "packages/app-shell": {
       "name": "@norbital-ai/app-shell",
-      "version": "0.0.9",
+      "version": "0.0.10",
       "bin": {
         "norbital-app": "./build/cli.js",
       },
@@ -45,7 +45,7 @@
     },
     "packages/fuselage": {
       "name": "@norbital-ai/fuselage",
-      "version": "0.0.163",
+      "version": "0.0.165",
       "dependencies": {
         "@cfworker/json-schema": "4.1.7",
         "@effect/platform-bun": "catalog:",
@@ -82,7 +82,7 @@
     },
     "packages/fuselage-cli": {
       "name": "@norbital-ai/fuselage-cli",
-      "version": "0.0.163",
+      "version": "0.0.165",
       "bin": {
         "fuselage": "./build/cli/main.js",
       },
@@ -114,7 +114,7 @@
     },
     "packages/fuselage-server": {
       "name": "@norbital-ai/fuselage-server",
-      "version": "0.0.163",
+      "version": "0.0.165",
       "bin": {
         "fuselage-server": "./build/main.js",
       },
@@ -136,7 +136,7 @@
     },
     "packages/host-api": {
       "name": "@norbital-ai/host-api",
-      "version": "0.0.65",
+      "version": "0.0.66",
       "dependencies": {
         "@effect/platform-bun": "catalog:",
         "@electric-sql/pglite": "^0.6.1",
@@ -164,7 +164,7 @@
     },
     "packages/providers": {
       "name": "@norbital-ai/providers",
-      "version": "0.0.68",
+      "version": "0.0.69",
       "dependencies": {
         "@effect/platform-bun": "catalog:",
         "@modelcontextprotocol/client": "2.4.0",
@@ -194,7 +194,7 @@
     },
     "packages/store": {
       "name": "@norbital-ai/store",
-      "version": "0.0.32",
+      "version": "0.0.33",
       "dependencies": {
         "@marcbachmann/cel-js": "^8.0.0",
         "fflate": "0.8.3",
@@ -212,7 +212,7 @@
     },
     "packages/ui": {
       "name": "@norbital-ai/ui",
-      "version": "0.0.163",
+      "version": "0.0.165",
       "dependencies": {
         "@codemirror/lang-javascript": "^6.2.5",
         "@codemirror/lang-json": "^6.0.2",
@@ -279,7 +279,8 @@
     "@effect/platform-node-shared": "4.1.7",
     "kysely": "^0.29.4",
     "typescript": "6.0.3",
-    "undici": "^8.13.1",
+    "undici": "^8.14.1",
+    "ws": ">=8.23.4",
   },
   "catalog": {
     "@effect/platform-bun": "4.1.7",
@@ -1741,7 +1742,7 @@
 
     "underscore": ["underscore@1.13.8", "", {}, "sha512-DXtD3ZtEQzc7M8m4cXotyHR+FAS18C64asBYY5vqZexfYryNNnDc02W4hKg3rdQuqOYas1jkseX0+nZXjTXnvQ=="],
 
-    "undici": ["undici@8.14.0", "", {}, "sha512-MqM6wqORYo0jb1WFUwFKZTFWFz6VeBMPj9op5Hq+RvlrQjISQCyLEfx5+/iqOLWC/LL1HliJ5t0NP1BgYpXeVQ=="],
+    "undici": ["undici@8.14.1", "", {}, "sha512-mZ8eZekRw1Cv94xAigmXNwZJqvLz8VSt4w61TYkf61twqjTMog818vNzOIbnnuUeyWE5VrKQHG3607WVwRHEGQ=="],
 
     "undici-types": ["undici-types@8.9.0", "", {}, "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg=="],
 
@@ -1785,7 +1786,7 @@
 
     "wrappy": ["wrappy@1.0.2", "", {}, "sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ=="],
 
-    "ws": ["ws@8.23.1", "", { "peerDependencies": { "bufferutil": "^4.0.1", "utf-8-validate": ">=5.0.2" }, "optionalPeers": ["bufferutil", "utf-8-validate"] }, "sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA=="],
+    "ws": ["ws@8.23.4", "", { "peerDependencies": { "bufferutil": "^4.0.1", "utf-8-validate": ">=5.0.2" }, "optionalPeers": ["bufferutil", "utf-8-validate"] }, "sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw=="],
 
     "wsl-utils": ["wsl-utils@1.0.1", "", { "dependencies": { "is-wsl": "^3.1.0", "powershell-utils": "^0.2.0" } }, "sha512-c16PKLIRxBYpR3jSWsdS7SFp0COm5SOQdiFjY818dYFHJbMGuLBszpF07LBWmOS1uzrHa9VGdynsEgoeKy0oOQ=="],
 

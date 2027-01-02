@@ -13,7 +13,7 @@ export function unlikePattern(pattern: string): string | null {
 	if (!/^%.*%$/s.test(pattern) || /(^|[^\\])(\\\\)*_/.test(pattern.slice(1, -1))) return null;
 	return pattern
 		.slice(1, -1)
-		.split(/(?<!\\)%/)
+		.split(/(?<=(?<!\\)(?:\\\\)*)%/)
 		.map((word) => word.replace(/\\(.)/g, '$1'))
 		.filter((word) => word !== '')
 		.join(' ');

@@ -5,15 +5,16 @@ import type { TabVariant } from './level.js';
 
 /** Every trigger, every type: the size. */
 export const TAB_TRIGGER =
-	'inline-flex h-7 shrink-0 items-center gap-1.5 px-3 pointer-coarse:min-h-9 pointer-coarse:min-w-9 pointer-coarse:px-2.5 text-xs font-medium text-muted-foreground transition-[color,background-color,border-color,box-shadow] duration-[var(--motion-fast)] ease-spring-snappy motion-reduce:transition-none hover:text-foreground disabled:opacity-50 data-[state=active]:text-foreground';
+	'relative z-10 inline-flex h-7 shrink-0 items-center gap-1.5 px-3 pointer-coarse:h-auto pointer-coarse:min-h-9 pointer-coarse:min-w-9 pointer-coarse:px-2.5 text-xs font-medium text-muted-foreground transition-[color,background-color,border-color,box-shadow] duration-[var(--motion-fast)] ease-spring-snappy motion-reduce:transition-none hover:text-foreground active:bg-accent/70 disabled:opacity-50 data-[state=active]:text-foreground';
 export const TAB_ICON = 'size-3.5 shrink-0';
 // Track inset belongs to each variant: default tracks match every workspace control/surface at `rounded-md` (6px) with
 // symmetric `p-0.5` (2px) inset around `rounded-badge` (4px) triggers (`4px + 2px = 6px` concentric, 32px total height);
 // underline strips align flush with their panel edge and round the top corners of each trigger at `rounded-t-md` (6px).
+// `isolate`: a trigger stands over the moving indicator and over nothing outside the strip, a sheet opened below it least.
 export const TAB_LIST: Record<TabVariant, string> = {
-	default: 'gap-0.5 rounded-control bg-surface-track p-0.5',
-	underline: 'gap-1 rounded-none border-b px-0 py-0',
-	chips: 'gap-1.5 rounded-none bg-transparent p-0'
+	default: 'isolate gap-0.5 rounded-control bg-surface-track p-0.5',
+	underline: 'isolate gap-1 rounded-none border-b px-0 py-0',
+	chips: 'isolate gap-1.5 rounded-none bg-transparent p-0'
 };
 /** Each type's appearance: roundness, fill and border only. */
 export const TAB_TYPE: Record<TabVariant, string> = {

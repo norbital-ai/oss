@@ -8,6 +8,7 @@ import {
 	type FloatingSide,
 	type VirtualAnchor
 } from './floating.svelte.js';
+import { bind_hold } from './micro.svelte.js';
 import { create_roving_focus } from './roving-focus.svelte.js';
 import { create_typeahead } from './typeahead.svelte.js';
 
@@ -156,8 +157,20 @@ export function create_menu<T extends MenuItem = MenuItem>(options: MenuOptions<
 			event.preventDefault();
 			open_at({ x: event.clientX, y: event.clientY });
 		};
+		const stopHold = bind_hold({
+			delay: 500,
+			keys: [],
+			pointer_types: ['touch'],
+			on_hold: ({ event, input }) => {
+				if (input !== 'touch' || !(event instanceof PointerEvent)) return;
+				open_at({ x: event.clientX, y: event.clientY });
+			}
+		})(el);
 		el.addEventListener('contextmenu', onContext);
-		return () => el.removeEventListener('contextmenu', onContext);
+		return () => {
+			stopHold?.();
+			el.removeEventListener('contextmenu', onContext);
+		};
 	};
 
 	return {
@@ -214,7 +227,10 @@ export function create_menu<T extends MenuItem = MenuItem>(options: MenuOptions<
 				'data-disabled': disabled ? '' : undefined,
 				tabindex: rov.tabindex,
 				onfocus: rov.onfocus,
-				onpointermove: () => {
+				onpointermove: (event?: PointerEvent) => {
+					if (event !== undefined && event.pointerType !== '' && event.pointerType !== 'mouse') {
+						return;
+					}
 					if (!disabled && roving.active !== id) roving.focus(id);
 				},
 				onclick: (event: MouseEvent) => {

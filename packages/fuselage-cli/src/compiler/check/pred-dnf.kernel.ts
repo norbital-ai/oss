@@ -1,5 +1,6 @@
 // Pure zero-dependency static predicate DNF & satisfiability / disjointness core.
 // Directly imported by `rules.ts` and `pred-dnf.verify.tla.ts`.
+import type { Ops } from '@norbital-ai/fuselage/tooling';
 
 export type FieldConstraint = Readonly<{
 	readonly eq?: readonly string[];
@@ -27,6 +28,75 @@ const litKey = (v: string | number | boolean): string => JSON.stringify(v);
 const isOrdLit = (v: unknown): v is number | string =>
 	typeof v === 'number' || typeof v === 'string';
 
+// A predicate does not say what kind its field is, so two literals are told apart, or ordered, only where every kind
+// that takes them agrees.
+const DECIMAL = /^-?\d+(\.\d+)?$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const INSTANT_OR_TIME = /^(\d{4}-\d{2}-\d{2}T|\d{2}:\d{2})/;
+/**
+ * What two spellings of one value share: '10', '10.00' and 10 are one decimal, 'A@x' and 'a@x' one address. An instant or
+ * a time has too many spellings to compare, so all of them share one.
+ */
+const meaning = (key: string): unknown => {
+	const v: unknown = JSON.parse(key);
+	if (typeof v !== 'string') return v;
+	return DECIMAL.test(v) ? Number(v) : INSTANT_OR_TIME.test(v) ? 'clock' : v.toLowerCase();
+};
+/** How `a` stands to `b` (below 0, 0, above 0), or NaN, which passes no comparison, where kinds differ ('9' and '10'). */
+const order = (a: number | string, b: number | string): number => {
+	if (a === b) return 0;
+	if (typeof a === 'number' && typeof b === 'number') return a - b;
+	if (typeof a === 'number' || typeof b === 'number') return NaN;
+	const asText = a < b ? -1 : 1;
+	if (DAY.test(a) && DAY.test(b)) return asText;
+	return DECIMAL.test(a) && DECIMAL.test(b) && Math.sign(Number(a) - Number(b)) === asText
+		? asText
+		: NaN;
+};
+
+/** What operators ask of their field, by operator; `undefined`: the operand is no literal, so literals do not decide it. */
+type Reading = {
+	readonly [Op in keyof Ops<never, { kind: 'int' }>]-?: (
+		operand: unknown
+	) => FieldConstraint | undefined;
+};
+/** Every operator that compares a field with literals, as a policy names it: a name the language has not does not compile. */
+const ASKED: Reading = {
+	eq: (v) => (isScalarLit(v) ? { eq: [litKey(v)] } : undefined),
+	ne: (v) => (isScalarLit(v) ? { neq: [litKey(v)] } : undefined),
+	in: (v) => (Array.isArray(v) && v.every(isScalarLit) ? { inSet: v.map(litKey) } : undefined),
+	is_null: (v) => (typeof v === 'boolean' ? { isNull: v } : undefined),
+	gt: (v) => (isOrdLit(v) ? { gt: [v] } : undefined),
+	gte: (v) => (isOrdLit(v) ? { gte: [v] } : undefined),
+	lt: (v) => (isOrdLit(v) ? { lt: [v] } : undefined),
+	lte: (v) => (isOrdLit(v) ? { lte: [v] } : undefined)
+};
+/** The same under `not`, which holds of a null wherever the operator does not. (A negated range is the rest or a null: two.) */
+const DENIED: Reading = {
+	eq: ASKED.ne,
+	ne: ASKED.eq,
+	in: (v) => (Array.isArray(v) && v.every(isScalarLit) ? { notInSet: v.map(litKey) } : undefined),
+	is_null: (v) => (typeof v === 'boolean' ? { isNull: !v } : undefined),
+	gt: () => undefined,
+	gte: () => undefined,
+	lt: () => undefined,
+	lte: () => undefined
+};
+/** A field's condition as its operators, a shorthand written out: a value is `eq`, a list `in`, null `is_null`. */
+const operators = (v: unknown): Readonly<Record<string, unknown>> =>
+	isPlainObject(v) && !isVarRef(v)
+		? v
+		: v === null
+			? { is_null: true }
+			: Array.isArray(v)
+				? { in: v }
+				: { eq: v };
+const read = (by: Reading, ops: Readonly<Record<string, unknown>>): readonly FieldConstraint[] =>
+	Object.entries(by).flatMap(([op, asks]) => {
+		const asked = Object.hasOwn(ops, op) ? asks(ops[op]) : undefined;
+		return asked === undefined ? [] : [asked];
+	});
+
 /** Combines two constraints on the same field into their conjunction, preserving nullness conflicts. */
 export const mergeConstraint = (
 	a: FieldConstraint | undefined,
@@ -42,7 +112,8 @@ export const mergeConstraint = (
 	const lte = [...(a.lte ?? []), ...(b.lte ?? [])];
 	let inSet = a.inSet;
 	if (b.inSet !== undefined) {
-		inSet = inSet === undefined ? b.inSet : inSet.filter((x) => b.inSet?.includes(x));
+		const shared = new Set(b.inSet.map(meaning));
+		inSet = inSet === undefined ? b.inSet : inSet.filter((x) => shared.has(meaning(x)));
 	}
 	const nullConflict =
 		a.nullConflict === true ||
@@ -63,6 +134,19 @@ export const mergeConstraint = (
 	};
 };
 
+/** Whether `c` shuts out the literal `key` by its exclusions or its bounds. */
+const shutsOut = (c: FieldConstraint, key: string): boolean => {
+	if (c.neq?.includes(key) || c.notInSet?.includes(key)) return true;
+	const v: unknown = JSON.parse(key);
+	if (!isOrdLit(v)) return false;
+	return [
+		c.gt?.some((b) => order(v, b) <= 0),
+		c.gte?.some((b) => order(v, b) < 0),
+		c.lt?.some((b) => order(v, b) >= 0),
+		c.lte?.some((b) => order(v, b) > 0)
+	].includes(true);
+};
+
 /** Whether a field constraint is statically unsatisfiable. */
 export const constraintContradicts = (c: FieldConstraint): boolean => {
 	if (c.nullConflict === true) return true;
@@ -77,43 +161,17 @@ export const constraintContradicts = (c: FieldConstraint): boolean => {
 		)
 			return true;
 	}
-	if (c.eq !== undefined && c.eq.length > 0) {
-		const first = c.eq[0];
-		if (first === undefined) return false;
-		if (c.eq.some((v) => v !== first)) return true;
-		if (c.neq?.includes(first)) return true;
-		if (c.notInSet?.includes(first)) return true;
-		if (c.inSet !== undefined && !c.inSet.includes(first)) return true;
-		const parsed: unknown = JSON.parse(first);
-		if (isOrdLit(parsed)) {
-			if (c.gt?.some((b) => typeof b === typeof parsed && !(parsed > b))) return true;
-			if (c.gte?.some((b) => typeof b === typeof parsed && !(parsed >= b))) return true;
-			if (c.lt?.some((b) => typeof b === typeof parsed && !(parsed < b))) return true;
-			if (c.lte?.some((b) => typeof b === typeof parsed && !(parsed <= b))) return true;
-		}
-	}
-	if (c.inSet !== undefined) {
-		const excluded = new Set([...(c.neq ?? []), ...(c.notInSet ?? [])]);
-		const surviving = c.inSet.filter((k) => {
-			if (excluded.has(k)) return false;
-			const parsed: unknown = JSON.parse(k);
-			if (isOrdLit(parsed)) {
-				if (c.gt?.some((b) => typeof b === typeof parsed && !(parsed > b))) return false;
-				if (c.gte?.some((b) => typeof b === typeof parsed && !(parsed >= b))) return false;
-				if (c.lt?.some((b) => typeof b === typeof parsed && !(parsed < b))) return false;
-				if (c.lte?.some((b) => typeof b === typeof parsed && !(parsed <= b))) return false;
-			}
-			return true;
-		});
-		if (surviving.length === 0) return true;
-	}
+	const one = new Set(c.eq?.map(meaning));
+	if (one.size > 1 || c.eq?.some((key) => shutsOut(c, key))) return true;
+	if (c.inSet?.every((key) => shutsOut(c, key) || (one.size > 0 && !one.has(meaning(key)))))
+		return true;
 	for (const lo of c.gt ?? []) {
-		for (const hi of c.lt ?? []) if (typeof lo === typeof hi && lo >= hi) return true;
-		for (const hi of c.lte ?? []) if (typeof lo === typeof hi && lo >= hi) return true;
+		for (const hi of c.lt ?? []) if (order(lo, hi) >= 0) return true;
+		for (const hi of c.lte ?? []) if (order(lo, hi) >= 0) return true;
 	}
 	for (const lo of c.gte ?? []) {
-		for (const hi of c.lt ?? []) if (typeof lo === typeof hi && lo >= hi) return true;
-		for (const hi of c.lte ?? []) if (typeof lo === typeof hi && lo > hi) return true;
+		for (const hi of c.lt ?? []) if (order(lo, hi) >= 0) return true;
+		for (const hi of c.lte ?? []) if (order(lo, hi) > 0) return true;
 	}
 	return false;
 };
@@ -134,7 +192,15 @@ export const mergeConj = (a: Conj, b: Conj): Conj | null => {
 	return merged;
 };
 
-/** Lowers a declarative `where` predicate into bounded DNF conjunctions (sound over-approximation on `{ var }` and relations). */
+/** Whether a key is a search or a quantifier, never a field. */
+const unread = (key: string): boolean =>
+	key.startsWith('$') || key === 'is' || key === 'some' || key === 'none' || key === 'every';
+
+/**
+ * Lowers a declarative `where` predicate into at most `MAX_DNF_BRANCHES` conjunctions that cover every row it holds of.
+ * A part it does not read (`{ var }`, a relationship, a part that would pass the limit) is left out: without it the form
+ * covers more rows, never fewer.
+ */
 export const predToDnf = (pred: unknown): readonly Conj[] => {
 	if (!isPlainObject(pred)) return [new Map()];
 	let branches: readonly Conj[] = [new Map()];
@@ -143,8 +209,9 @@ export const predToDnf = (pred: unknown): readonly Conj[] => {
 		for (const a of branches) {
 			for (const b of rhs) {
 				const merged = mergeConj(a, b);
-				if (merged !== null) next.push(merged);
-				if (next.length >= MAX_DNF_BRANCHES) return next;
+				if (merged === null) continue;
+				if (next.length === MAX_DNF_BRANCHES) return branches;
+				next.push(merged);
 			}
 		}
 		return next;
@@ -155,58 +222,21 @@ export const predToDnf = (pred: unknown): readonly Conj[] => {
 			continue;
 		}
 		if (k === 'or' && Array.isArray(v)) {
-			const union: Conj[] = [];
-			for (const item of v) {
-				for (const branch of predToDnf(item)) {
-					union.push(branch);
-					if (union.length >= MAX_DNF_BRANCHES) break;
-				}
-				if (union.length >= MAX_DNF_BRANCHES) break;
-			}
-			branches = union.length === 0 ? [new Map()] : conjoin(union);
+			// (no arm, or none that a row meets: no row)
+			branches = conjoin(v.flatMap((item) => predToDnf(item)));
 			continue;
 		}
 		if (k === 'not' && isPlainObject(v)) {
-			const keys = Object.keys(v);
-			if (keys.length === 1) {
-				const field = keys[0];
-				const inner = field === undefined ? undefined : v[field];
-				if (field !== undefined && isPlainObject(inner)) {
-					if (isScalarLit(inner['eq'])) {
-						branches = conjoin([new Map([[field, { neq: [litKey(inner['eq'])] }]])]);
-					} else if (Array.isArray(inner['in']) && inner['in'].every(isScalarLit)) {
-						branches = conjoin([new Map([[field, { notInSet: inner['in'].map(litKey) }]])]);
-					} else if (typeof inner['is_null'] === 'boolean') {
-						branches = conjoin([new Map([[field, { isNull: !inner['is_null'] }]])]);
-					}
-				}
-			}
+			const [negated, ...others] = Object.entries(v);
+			if (negated === undefined || others.length > 0 || unread(negated[0])) continue;
+			const ops = operators(negated[1]);
+			// several operators on the field are one condition: its negation is not the negation of the first
+			if (Object.keys(ops).length === 1)
+				for (const asked of read(DENIED, ops)) branches = conjoin([new Map([[negated[0], asked]])]);
 			continue;
 		}
-		if (k === 'is' || k === 'some' || k === 'none' || k === 'every') continue;
-		if (isScalarLit(v)) {
-			branches = conjoin([new Map([[k, { eq: [litKey(v)] }]])]);
-		} else if (isPlainObject(v) && !isVarRef(v)) {
-			const parts: FieldConstraint[] = [];
-			if (isScalarLit(v['eq'])) parts.push({ eq: [litKey(v['eq'])] });
-			if (isScalarLit(v['neq'])) parts.push({ neq: [litKey(v['neq'])] });
-			if (Array.isArray(v['in']) && v['in'].every(isScalarLit))
-				parts.push({ inSet: v['in'].map(litKey) });
-			if (Array.isArray(v['not_in']) && v['not_in'].every(isScalarLit))
-				parts.push({ notInSet: v['not_in'].map(litKey) });
-			if (typeof v['is_null'] === 'boolean') parts.push({ isNull: v['is_null'] });
-			if (isOrdLit(v['gt'])) parts.push({ gt: [v['gt']] });
-			if (isOrdLit(v['gte'])) parts.push({ gte: [v['gte']] });
-			if (isOrdLit(v['lt'])) parts.push({ lt: [v['lt']] });
-			if (isOrdLit(v['lte'])) parts.push({ lte: [v['lte']] });
-			const [firstPart, ...restParts] = parts;
-			if (firstPart !== undefined) {
-				let combined = firstPart;
-				for (const nextPart of restParts) combined = mergeConstraint(combined, nextPart);
-				if (constraintContradicts(combined)) return [];
-				branches = conjoin([new Map([[k, combined]])]);
-			}
-		}
+		if (unread(k)) continue;
+		for (const asked of read(ASKED, operators(v))) branches = conjoin([new Map([[k, asked]])]);
 	}
 	return branches;
 };

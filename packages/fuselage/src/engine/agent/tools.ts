@@ -22,8 +22,8 @@ import { bindDescribeWorkspaceTool, bindSkillTool } from './tools/describe.ts';
 import { bindFacilities, bindRequest } from './tools/facilities.ts';
 import { briefing } from './tools/facts.ts';
 import { callablesFor, syncsFor, workspaceScope } from './tools/helpers.ts';
-import { bindContributedTools } from './tools/host.ts';
-import { bindMcp, mcpServersOf } from './tools/mcp.ts';
+import { bindContributedTools, changing, refusing } from './tools/host.ts';
+import { bindMcp, mcpServersOf, silentLines } from './tools/mcp.ts';
 import { bindLedgers } from './tools/ledgers.ts';
 import { bindMedia } from './tools/media.ts';
 import { bindReadFile } from './tools/read-file.ts';
@@ -38,17 +38,18 @@ import { APPROVE, type Catalogue, type ToolContext } from './tools/types.ts';
 
 export { connectionFact } from './tools/connect.ts';
 export { turnFacts } from './tools/helpers.ts';
-export { JOBS, jobs } from './tools/jobs.ts';
+export { JOBS } from './tools/jobs.ts';
 export { catalogueNote } from './tools/catalogue.ts';
 export { readInferTool } from './tools/read.ts';
 export {
-	CLOSED,
-	WriteInput,
 	type AttachmentPort,
 	type Skill,
 	type ToolContext,
 	type Validators
 } from './tools/types.ts';
+
+/** What `update_plan` answers outside plan mode. */
+const NOT_PLANNING = 'update_plan writes the draft in plan mode only: do the work instead.';
 
 /** The actor may change at a steer, so a step binds every handler under its admitted authority. */
 export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolContext) {
@@ -64,13 +65,15 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 	const member = x.inApp && !x.child && internal(a) ? memberId(a) : null;
 	const table = toolTable(x),
 		{ add } = table,
+		change = changing(x, add),
 		consent = consentOf(x);
 
 	bindReads(x, add);
 	bindApprovals(x, add);
 	bindLedgers(x, add);
-	// what the calls take, known once every tool is bound
-	let declared: Declarations = { signatures: new Map(), scopeDts: '', inputOf: () => undefined };
+	// what the calls take, and what a script of this step is checked against: known once every tool is bound
+	let declared: Declarations = { signatures: new Map(), scopeDts: '', inputOf: () => undefined },
+		scriptDts = '';
 	bindDescribeWorkspaceTool(
 		x,
 		add,
@@ -79,14 +82,14 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 		(name) => partOf(held, name)
 	);
 	bindWalkthrough(x, add);
-	if (agent && member !== null) bindNotifyMe(x, add, member);
-	if (agent && acts.size > 0) bindAct(x, add, consent, acts);
-	if (agent && automations.length > 0) bindRun(x, add, consent, automations);
-	if (agent && acts.has(APPROVE)) bindDecide(x, add, consent);
-	if (agent && (member !== null || consent.attendance === 'administrator')) bindSettings(x, add);
-	if (agent && member !== null) bindConnect(x, add, member);
-	if (agent && syncs.length > 0) bindSync(x, add, consent, syncs);
-	if (!agent) bindUpdatePlan(x, add);
+	if (member !== null) bindNotifyMe(x, change, member);
+	if (acts.size > 0) bindAct(x, change, consent, acts);
+	if (automations.length > 0) bindRun(x, change, consent, automations);
+	if (acts.has(APPROVE)) bindDecide(x, change, consent);
+	if (member !== null || consent.attendance === 'administrator') bindSettings(x, change);
+	if (member !== null) bindConnect(x, change);
+	if (syncs.length > 0) bindSync(x, change, consent, syncs);
+	bindUpdatePlan(x, agent ? refusing(add, NOT_PLANNING) : add);
 	bindSkillTool(x.skills, add);
 	bindHistory(x, add);
 	bindMemory(x, add);
@@ -96,28 +99,33 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 	bindRequest(x, add, consent);
 	bindMedia(x, add);
 	bindSourceTools(x, visibleSource(x), add);
-	if (agent) bindTask(x, add);
-	bindScript(x, add, table, consent, () => declared.scopeDts);
+	bindTask(x, change);
+	bindScript(x, add, table, consent, () => scriptDts);
 	bindAsk(x, add);
 	bindWait(x, add);
-	bindMcp(x, add, consent);
+	bindMcp(x, change, consent);
 	yield* bindContributedTools(x, add, consent);
 
 	const administers = a.admin && e.identity !== undefined ? 'workspace' : 'own',
-		// (a plan changes nothing: its scripts have the client's reads alone)
 		scope = workspaceScope(
 			e.manifest,
 			a,
-			agent ? acts : new Map(),
-			agent ? automations : [],
-			agent ? syncs : [],
+			acts,
+			automations,
+			syncs,
 			table.get('settings') === undefined ? 'none' : administers
-		);
+		),
+		dtsOf = (reach: typeof scope) =>
+			buildCodeModeScopeDts({ manifest: e.manifest, authority: a, scope: reach }, { files: true });
 	declared = {
 		signatures: automationSignatures(e.manifest, scope),
-		scopeDts: buildCodeModeScopeDts({ manifest: e.manifest, authority: a, scope }, { files: true }),
+		scopeDts: dtsOf(scope),
 		inputOf: (path) => callInput(path, scope)
 	};
+	// a plan changes nothing: its scripts have the client's reads alone
+	scriptDts = agent
+		? declared.scopeDts
+		: dtsOf(workspaceScope(e.manifest, a, new Map(), [], [], 'none'));
 
 	/** The members of `ctx` this step answers: where a policy gives part of a group, that part alone. */
 	const held = (path: string): boolean => {
@@ -127,27 +135,31 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 		return entry !== 'browser' || path === 'browser.download' || browses;
 	};
 
+	const servers = table.get(mcpTool.name) === undefined ? [] : x.mcpTools;
 	return {
 		direct: table.direct(),
 		api: e.guest === undefined ? '' : codeModeApi(held),
-		index: catalogueIndex(
-			e.manifest,
-			a,
-			x.skills,
-			table.get(mcpTool.name) === undefined ? [] : mcpServersOf(x.mcpTools),
-			acts,
-			new Map(
-				automations.flatMap((name) => {
-					const signature = declared.signatures.get(name);
-					return signature === undefined ? [] : [[name, signature] as const];
-				})
+		index: {
+			...catalogueIndex(
+				e.manifest,
+				a,
+				x.skills,
+				mcpServersOf(servers),
+				acts,
+				new Map(
+					automations.flatMap((name) => {
+						const signature = declared.signatures.get(name);
+						return signature === undefined ? [] : [[name, signature] as const];
+					})
+				),
+				syncs,
+				member === null ? 'none' : administers
 			),
-			syncs,
-			member === null ? 'none' : administers
-		),
+			...silentLines(servers)
+		},
 		parts: e.guest === undefined ? {} : partsOf(held),
 		briefing: (keys, changes) => briefing(x, declared, keys, changes, (name) => partOf(held, name)),
-		warm: warmChecker(x.typeService, declared.scopeDts),
+		warm: warmChecker(x.typeService, scriptDts),
 		presentation: table.presentation,
 		run: table.run
 	} satisfies Catalogue;

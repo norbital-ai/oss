@@ -560,7 +560,11 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 			...(yield* labelMetadata(model, label_readable)),
 			...(query === undefined || query === 'default' ? {} : { query }),
 			...(others.length === 0 ? {} : { queries: others }),
-			...(model.search?.semantic === undefined ? {} : { semantic: true as const }),
+			...(model.search?.semantic !== undefined &&
+			reads &&
+			model.search.semantic.fields.every((field) => readable(field))
+				? { semantic: true as const }
+				: {}),
 			...(catalogued.models.get(c)?.audit === true ? {} : { audit: false as const }),
 			fields: yield* fieldsOf(fields),
 			...(write_only.length > 0 ? { write_only } : {}),

@@ -1,10 +1,11 @@
 // The writes of a script's `ctx`, as the caller: `act`, one atomic map of generated writes, and `approvals.decide`.
+import { isJsonList, isJsonObject } from '@norbital-ai/store';
 import { Effect, Schema } from 'effect';
 import type { Json } from '../../../decl/values.ts';
 import { decode_acts } from '../../callables/parse.ts';
 import type { Outcome } from '../../contracts.ts';
 import type { EngineError } from '../../errors.ts';
-import { given, isList, isObj } from '../json.ts';
+import { given } from '../json.ts';
 import { queuedRunsSql } from './act.sql.ts';
 import { memberId, throughAgent, type Consent } from './consent.ts';
 import { actTool, decideTool } from './definitions.ts';
@@ -21,6 +22,7 @@ import {
 } from './helpers.ts';
 import { clientRead } from './read.ts';
 import { APPROVE, type AddTool, type Spec, type ToolContext } from './types.ts';
+import { lockedBy } from './under-approval.ts';
 
 type Records = Extract<Outcome, { readonly kind: 'committed' }>['records'];
 
@@ -28,17 +30,18 @@ type Records = Extract<Outcome, { readonly kind: 'committed' }>['records'];
 const OWN_COLUMNS: ReadonlySet<string> = new Set(['name', 'preferences', 'time_zone']);
 const changesMembers = (callable: string, input: Json, self: string | null) =>
 	callable === 'sys_user.update' &&
-	(!isList(input) ||
+	(!isJsonList(input) ||
 		input.some(
 			(row) =>
-				!isObj(row) ||
-				!isObj(row['target']) ||
+				!isJsonObject(row) ||
+				!isJsonObject(row['target']) ||
 				row['target']['id'] !== self ||
-				(isObj(row['set']) && Object.keys(row['set']).some((column) => !OWN_COLUMNS.has(column)))
+				(isJsonObject(row['set']) &&
+					Object.keys(row['set']).some((column) => !OWN_COLUMNS.has(column)))
 		));
 
 const isDryRun = (callable: string, input: Json) =>
-	callable.endsWith('.import') && isObj(input) && input['dry_run'] === true;
+	callable.endsWith('.import') && isJsonObject(input) && input['dry_run'] === true;
 
 /** What a write map does that a person may have to confirm. */
 const reachOf = (
@@ -85,7 +88,11 @@ function* act(
 	const held =
 		refusedReach(consent, reach) ??
 		(waitsForCard(consent, reach) ? consent.card('act', i, { input: i }) : undefined);
-	if (held !== undefined) return held;
+	if (held !== undefined) {
+		// nobody is asked to confirm what the approval lock refuses
+		const locked = 'confirm' in held ? yield* lockedBy(x, i.acts) : undefined;
+		return locked === undefined ? held : err(locked);
+	}
 	const { written, more } = yield* commitActs(x, i, callId);
 	return { ...ok(written), more };
 }
@@ -138,7 +145,7 @@ const queuedRuns = (x: ToolContext, records: Records) =>
 		: x.engine.db.rows(QueuedRow, queuedRunsSql(records.map(({ id }) => id)));
 
 /** Commits a write map as the caller; beside its receipt, the stored rows and the runs it queued. */
-export const commitActs = Effect.fn('AgentTool.commitActs')(function* (
+const commitActs = Effect.fn('AgentTool.commitActs')(function* (
 	x: ToolContext,
 	write: { readonly acts: Readonly<Record<string, Json>>; readonly key?: string },
 	callId: string
@@ -178,7 +185,7 @@ export const commitActs = Effect.fn('AgentTool.commitActs')(function* (
 		.join('; ');
 	const more: { readonly [name: string]: Json } = {
 		stored,
-		...(isList(runs) && runs.length === 0 ? {} : { runs }),
+		...(isJsonList(runs) && runs.length === 0 ? {} : { runs }),
 		...given({ note })
 	};
 	return { written, more };

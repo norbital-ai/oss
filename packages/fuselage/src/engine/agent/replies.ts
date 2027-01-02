@@ -16,6 +16,17 @@ export const NUDGE = {
 		'Your last reply was cut off while you were still writing a tool call. Make smaller calls: write or edit a large file in several parts.'
 } as const;
 
+/**
+ * What the model reads of a card that closed with no answer. The changes the card's call and its script then never made
+ * stand beside it by name (`undone`).
+ */
+export const CLOSED = {
+	unanswered:
+		'This card closed unanswered when the next message came: nothing in it, or after it in its script, was saved or sent. It no longer waits. Only a new call asks again.',
+	stopped:
+		'This card closed unanswered when the turn was stopped: nothing in it, or after it in its script, was saved or sent. It no longer waits. Only a new call asks again.'
+} as const;
+
 /** Fixed replies; internal error text never reaches a sender. */
 export const FIXED = {
 	failed:

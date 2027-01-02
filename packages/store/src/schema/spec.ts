@@ -5,14 +5,13 @@
 import { Predicate, Schema } from 'effect';
 import * as ReadonlyArray from 'effect/Array';
 import { computed_field } from '../catalog.ts';
-import { FieldSpec, type Kind } from '../lang/kind.ts';
+import { FieldSpec } from '../lang/kind.ts';
 
 const Bool = Schema.optionalKey(Schema.Literal(true));
 const Num = Schema.optionalKey(Schema.Number);
 const Str = Schema.optionalKey(Schema.String);
 const Strings = Schema.Array(Schema.String);
 const Fields = Schema.Record(Schema.String, FieldSpec);
-export type FieldKind = Kind['kind'];
 export const WhereLiteral = Schema.declare((u: unknown): u is object => Predicate.isObject(u), {
 	identifier: 'WhereLiteral'
 });

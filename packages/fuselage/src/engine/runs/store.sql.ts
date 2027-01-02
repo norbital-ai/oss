@@ -157,7 +157,8 @@ export const bootCommit = (m: EngineManifest, now: string): Commit => {
  * One statement takes the due runs with room: per automation, the earliest up to its room (a window over the queue,
  * locked rows skipped), a waiting run whose deadline passed among them, in due order while the inputs taken stay under
  * `CLAIM_BYTES` (`more`: it left due runs with room); it also hands back each attempt whose lease ran out. A run
- * someone not signed in caused comes after every other due run.
+ * someone not signed in caused comes after every other due run. `next`: when more is due that this tick may take, which
+ * after a cleanup (`pruned`) is none of the next one.
  */
 export const claimCommit = (
 	m: EngineManifest,
@@ -167,7 +168,8 @@ export const claimCommit = (
 ): Commit => {
 	const c = new Chain(),
 		due = c.p(iso(now)),
-		authored = c.p(Object.keys(m.automations));
+		authored = c.p(Object.keys(m.automations)),
+		taken = `(NOT ${c.p(pruned)} OR q.automation <> ${c.p(PRUNE)})`;
 	lost(c, due, `started_at <= ${c.p(iso(leaseCut(now)))}::timestamptz`);
 	c.cte(
 		'admitted',
@@ -176,7 +178,7 @@ export const claimCommit = (
 					row_number() OVER (PARTITION BY q.automation ORDER BY v.visitor, q.due_at, q.id) AS n
 					FROM sys_run q CROSS JOIN LATERAL (SELECT ${visitors('q')} AS visitor) v
 					WHERE q.state = 'queued' AND q.due_at <= ${due}::timestamptz
-					AND (NOT ${c.p(pruned)} OR q.automation <> ${c.p(PRUNE)}))
+					AND ${taken})
 				SELECT r.id, sum(r.bytes) OVER (ORDER BY r.visitor, r.due_at, r.id) - r.bytes AS before
 				FROM ranked r LEFT JOIN busy b ON b.automation = r.automation WHERE r.n <= ${room(c, capacities, 'r')}`
 	);
@@ -207,7 +209,7 @@ export const claimCommit = (
 				EXISTS (SELECT 1 FROM admitted WHERE before >= ${CLAIM_BYTES}) AS more,
 				least(
 					(SELECT min(q.due_at) FROM sys_run q LEFT JOIN post_busy b ON b.automation = q.automation
-						WHERE q.state = 'queued' AND q.due_at < 'infinity'
+						WHERE q.state = 'queued' AND q.due_at < 'infinity' AND ${taken}
 							AND q.id NOT IN (SELECT id FROM claimed)
 							AND ${room(c, capacities, 'q')} > 0),
 					(SELECT min(due_at) FROM fus_timer),

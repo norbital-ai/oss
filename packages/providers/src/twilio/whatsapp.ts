@@ -4,6 +4,7 @@ import type { DeliveryReport } from '@norbital-ai/host-api';
 import type { ProviderDef } from '../abi.ts';
 import {
 	chatProvider,
+	laterParts,
 	nothing,
 	PlatformError,
 	Unverified,
@@ -17,7 +18,7 @@ import { download, json, request as requestHttp } from '../chat/http.ts';
 import { same, str } from '../util.ts';
 import { twilioSignature } from './client.ts';
 
-export { twilio, twilioSignature, type TwilioAccount } from './client.ts';
+export { twilioSignature } from './client.ts';
 
 const API = 'https://api.twilio.com/2010-04-01';
 const STATUS: { readonly [s: string]: 'sent' | 'delivered' | 'read' | 'failed' | 'bounced' } = {
@@ -197,6 +198,20 @@ const platform: ChatPlatform<'history'> = {
 						console.warn(`[providers] Twilio message ${id} date_sent lookup failed`, error);
 						return Number.NaN;
 					});
+				const isTwilioMedia = (raw: string): boolean => {
+					try {
+						const parsed = new URL(raw);
+						return (
+							parsed.protocol === 'https:' &&
+							!parsed.username &&
+							!parsed.password &&
+							(!parsed.port || parsed.port === '443') &&
+							(parsed.hostname === 'api.twilio.com' || parsed.hostname === 'media.twiliocdn.com')
+						);
+					} catch {
+						return false;
+					}
+				};
 				const files: IncomingFile[] = [];
 				for (let i = 0; i < Number(params['NumMedia'] ?? 0); i++) {
 					const mediaUrl = params[`MediaUrl${i}`],
@@ -205,7 +220,13 @@ const platform: ChatPlatform<'history'> = {
 					files.push({
 						name: mediaName(i, mime),
 						mime,
-						fetch: () => download(host.fetch, mediaUrl, { authorization })
+						fetch: () => {
+							if (!isTwilioMedia(mediaUrl))
+								return Promise.reject(
+									new PlatformError('Twilio media URL host is not permitted', 400)
+								);
+							return download(host.fetch, mediaUrl, { authorization });
+						}
 					});
 				}
 				return {
@@ -245,7 +266,9 @@ const platform: ChatPlatform<'history'> = {
 						StatusCallback: host.webhook_url
 					});
 				const sent = await post({ Body: text });
-				for (const MediaUrl of links) await post({ MediaUrl });
+				await laterParts(async () => {
+					for (const MediaUrl of links) await post({ MediaUrl });
+				});
 				return { id: sent.sid };
 			},
 			// Twilio does not retry a 5xx by default, so a delivery it failed to make is read back here. `complete` stays

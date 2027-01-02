@@ -189,7 +189,7 @@ const fold = Effect.fnUntraced(function* (
 				at: row.at,
 				cause: row.cause,
 				restored_from: row.restored_from,
-				/** The approval request this revision belongs to: its provisional change, a reviewer's edit, or its rollback. */
+				/** The approval request this revision belongs to: its provisional change, a resubmission, or its rollback. */
 				approval:
 					row.request !== null ? { request: row.request, status: row.request_status } : null,
 				changed,

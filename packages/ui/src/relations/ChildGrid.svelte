@@ -37,6 +37,7 @@ A related-record grid with explicit child operations, original revisions and par
 
 <script lang="ts">
 	import { Effect } from 'effect';
+	import type { Attachment } from 'svelte/attachments';
 	import Icon from '../primitives/icon/iconify.svelte';
 	import { fork } from '../effect/index.js';
 	import { onDestroy, untrack } from 'svelte';
@@ -53,6 +54,7 @@ A related-record grid with explicit child operations, original revisions and par
 	import type { FormPurpose } from '../form/proposal.js';
 	import { Button } from '../primitives/button/index.js';
 	import { confirm_action } from '../primitives/dialog/confirm.js';
+	import Sheet from '../primitives/sheet/sheet.svelte';
 	import { ui_text } from '../primitives/utils.js';
 	import Picker from '../kinds/picker.svelte';
 	import { fuselage_of } from '../client/context.js';
@@ -865,6 +867,57 @@ A related-record grid with explicit child operations, original revisions and par
 		);
 	}
 	const beforeUnload = pendingUnload(() => save === 'independent' && dirty);
+	let compactCards = $state(false);
+	let sheetRowId = $state<string | null>(null);
+	const observeContainerWidth: Attachment<HTMLElement> = (el) => {
+		const update = () => {
+			const w = el.clientWidth;
+			if (w <= 0) return;
+			compactCards = w < 448;
+		};
+		update();
+		const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
+		observer?.observe(el);
+		return () => observer?.disconnect();
+	};
+	const resolvedColumns = $derived(
+		(columns ?? fields).map(
+			(
+				column
+			): {
+				readonly field: string;
+				readonly label: string;
+				readonly customCell: Exclude<Col<Row>, string>['cell'];
+			} =>
+				typeof column === 'string'
+					? {
+							field: column,
+							label: model === '' ? column : label(fuselage, model, column),
+							customCell: undefined
+						}
+					: {
+							field: column.field,
+							label:
+								column.label ??
+								(model === '' ? column.field : label(fuselage, model, column.field)),
+							customCell: column.cell
+						}
+		)
+	);
+	const useRowSheet = $derived(resolvedColumns.length > 4);
+	const sheetRow = $derived(
+		sheetRowId === null ? undefined : displayed.find((r) => r.id === sheetRowId)
+	);
+	changes(
+		() => sheetRow,
+		(row) => {
+			if (sheetRowId !== null && row === undefined) sheetRowId = null;
+		}
+	);
+	const showRowSheetAction = $derived(compactCards && useRowSheet);
+	const hasRowTrailing = $derived(
+		(editing && save === 'parent') || (editing && showRowSheetAction)
+	);
 </script>
 
 <svelte:window onbeforeunload={beforeUnload} />
@@ -883,6 +936,31 @@ A related-record grid with explicit child operations, original revisions and par
 				judged !== undefined &&
 				entry.form.capabilities === undefined}
 		/>{/if}
+{/snippet}
+{#snippet cardField(row: Row, col: (typeof resolvedColumns)[number], readOnlyOverride = false)}
+	{@const entry = drafts.get(row.id)}
+	{@const removed = changeOf(row) === 'removed'}
+	{#if col.customCell !== undefined}
+		<div class="flex min-w-0 flex-col gap-1" data-field={col.field}>
+			<span class="text-muted-foreground text-xs font-medium">{col.label}</span>
+			<div class="min-w-0 w-full">
+				{@render col.customCell({ field: col.field, row, value: row[col.field] })}
+			</div>
+		</div>
+	{:else if entry !== undefined}
+		<ChildCell
+			{ctx}
+			form={entry.form}
+			name={col.field}
+			dense={false}
+			readonly={readOnlyOverride || !editing || removed}
+			disabled={save === 'parent' && owner?.pending === true}
+			pending_permissions={!entry.created &&
+				!removed &&
+				judged !== undefined &&
+				entry.form.capabilities === undefined}
+		/>
+	{/if}
 {/snippet}
 {#snippet operations({ row }: { row: Row })}
 	{@const key = row.id}
@@ -918,6 +996,19 @@ A related-record grid with explicit child operations, original revisions and par
 					: canDeleteRow(row) && strategy.delete && permits(entry.form.capabilities?.delete)
 						? 'delete'
 						: null}
+	{#if showRowSheetAction && editing && changeOf(row) !== 'removed'}
+		<Button
+			variant="ghost"
+			size="icon"
+			aria-label={msg(fuselage, 'record.edit')}
+			title={msg(fuselage, 'record.edit')}
+			data-child-row-sheet-trigger={row.id}
+			disabled={owner?.pending === true}
+			onclick={() => (sheetRowId = row.id)}
+		>
+			<Icon icon="lucide:maximize-2" class="size-3.5" aria-hidden="true" />
+		</Button>
+	{/if}
 	{#if editing && entry?.removed !== undefined}
 		<Button
 			variant="ghost"
@@ -958,7 +1049,7 @@ A related-record grid with explicit child operations, original revisions and par
 			controlled
 			embedded
 			toolbar={false}
-			row_trailing={editing && save === 'parent' ? removeControl : undefined}
+			row_trailing={hasRowTrailing ? removeControl : undefined}
 			row_change={changeOf}
 			columns={[
 				...(columns ?? fields).map((column) =>
@@ -986,10 +1077,37 @@ A related-record grid with explicit child operations, original revisions and par
 					: [])
 			]}
 		/>
+		{#if useRowSheet && sheetRow !== undefined}
+			<Sheet
+				open={true}
+				title={heading}
+				on_open_change={(open) => {
+					if (!open) sheetRowId = null;
+				}}
+			>
+				<div class="flex min-w-0 flex-col gap-3" data-child-card-sheet={sheetRow.id}>
+					{#each resolvedColumns as col (col.field)}
+						{@render cardField(sheetRow, col)}
+					{/each}
+				</div>
+				{#snippet footer()}
+					<div class="flex w-full items-center justify-end gap-2">
+						<Button type="button" variant="default" onclick={() => (sheetRowId = null)}>
+							{msg(fuselage, 'view.done')}
+						</Button>
+					</div>
+				{/snippet}
+			</Sheet>
+		{/if}
 	</div>
 {/snippet}
 
-<section class="grid min-w-0 gap-1 md:gap-2" data-child-grid={relation} data-save-scope={save}>
+<section
+	{@attach observeContainerWidth}
+	class="@container grid min-w-0 gap-1 md:gap-2"
+	data-child-grid={relation}
+	data-save-scope={save}
+>
 	<div
 		class="flex min-h-7 flex-wrap items-center justify-between gap-2 pointer-coarse:min-h-9 has-[>h3.sr-only+div:empty]:hidden"
 	>

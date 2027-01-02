@@ -146,7 +146,7 @@ declare const definition: unique symbol;
 export type InstanceId<D extends string = IntegrationName> = Id<'sys_integration'> & {
 	readonly [definition]: D;
 };
-/** The host tools a policy's `capabilities.tools` may name (the host's Foundry and browser tools). */
+/** The host tools a policy's `tools` may name (the host's Foundry and browser tools). */
 export type HostToolName = keyof NamesPart<'host_tools'> & string;
 export type CustomShape<F> = F extends keyof CustomFields
 	? CustomFields[F] extends { spec: { shape: infer S } }
@@ -496,7 +496,7 @@ export type ReadSyncName<C, S = SyncsOf<C>> = {
 		: never;
 }[keyof S] &
 	string;
-/** A remote read the native manual sync control may refresh, granted by `capabilities.syncs`. */
+/** A remote read the native manual sync control may refresh, for the policies its sync's `starters` name. */
 export type SyncKey = {
 	[C in ModelName]: `${C}.${ReadSyncName<C>}`;
 }[ModelName];
@@ -551,13 +551,13 @@ type ColumnValues<M, P extends PropertyKey, Rels = OneRels<M>> = {
 /**
  * A model's root row for its query `O` (`default` when omitted): its declared fields, foreign-key ids and system
  * columns. This is a read shape, not an insert/update input and not the complete stored row. Relationship layers
- * and a query's selected fields are reflected by `ReadAnswer` instead. The type does not grant access: runtime
+ * and a query's selected fields are reflected by `QueryRow` instead. The type does not grant access: runtime
  * policies still filter the rows a caller can read. Names and queries come from the workspace's generated registry.
  * Keep it through helpers (with `ValueOf<Kind>` for custom values) rather than widening to JSON and re-guarding.
  * @example
  * type Order = Row<'orders'>;
  * type PublicOrder = Row<'orders', 'public'>;
- * @see ReadAnswer
+ * @see QueryRow
  * @see WriteInput
  */
 export type Row<C, O = 'default'> = Connected<C, RowOf<C, O>> & RowState<C>;

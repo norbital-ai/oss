@@ -6,6 +6,12 @@
 export type Json =
 	null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
 
+/** Whether a JSON value is an object, its members JSON too. */
+export const isJsonObject = (value: unknown): value is { readonly [key: string]: Json } =>
+	typeof value === 'object' && value !== null && !Array.isArray(value);
+/** Whether a JSON value is a list, its members JSON too. */
+export const isJsonList = (value: unknown): value is readonly Json[] => Array.isArray(value);
+
 /** Nominal brand symbol tagging validated pure scalar types (`PlainDate`, `Instant`, `PlainTime`, `Id`). */
 export declare const brand: unique symbol;
 
@@ -431,8 +437,8 @@ function encodeUtf8Pure(text: string): Uint8Array {
 	return new Uint8Array(out);
 }
 
-/** Computes the pure zero-dependency FIPS 180-4 SHA-256 digest of `bytes` as 64 lowercase hexadecimal characters. */
-export function sha256HexBytes(bytes: Uint8Array): string {
+/** Computes the pure zero-dependency FIPS 180-4 SHA-256 digest of `bytes`: its 32 bytes. */
+export function sha256Bytes(bytes: Uint8Array): Uint8Array {
 	const h: [number, number, number, number, number, number, number, number] = [
 		0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
 	];
@@ -501,8 +507,15 @@ export function sha256HexBytes(bytes: Uint8Array): string {
 	tail[tailLen - 1] = bitLo & 0xff;
 	for (let i = 0; i < tailLen; i += 64) compress(tail, i);
 
+	const digest = new Uint8Array(32);
+	for (let i = 0; i < 32; i++) digest[i] = ((h[i >> 2] ?? 0) >>> (24 - (i % 4) * 8)) & 0xff;
+	return digest;
+}
+
+/** Computes the pure zero-dependency FIPS 180-4 SHA-256 digest of `bytes` as 64 lowercase hexadecimal characters. */
+export function sha256HexBytes(bytes: Uint8Array): string {
 	let hex = '';
-	for (const word of h) hex += (word >>> 0).toString(16).padStart(8, '0');
+	for (const byte of sha256Bytes(bytes)) hex += byte.toString(16).padStart(2, '0');
 	return hex;
 }
 

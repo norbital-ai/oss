@@ -93,6 +93,16 @@ export class PlatformError extends Error {
 		this.code = code;
 	}
 }
+/**
+ * Sends what follows a message's first part. The platform holds that part by now, so its limit on a later one (429) must
+ * not read as "nothing was taken": the message sent again would bring the first part twice.
+ */
+export const laterParts = (send: () => Promise<void>): Promise<void> =>
+	send().catch((error: unknown) => {
+		throw error instanceof PlatformError && error.status === 429
+			? new Error(error.message, { cause: error })
+			: error;
+	});
 /** A delivery that fails its signature. */
 export class Unverified extends Error {
 	readonly status: 401 | 403;
@@ -111,7 +121,8 @@ type ChatConnectionBase = {
 	deliver(request: Request, body: string): Promise<Delivery>;
 	/**
 	 * Sends into `thread`. `key` is stable across retries of one message: pass it to a platform that dedupes on one, and
-	 * declare `idempotent` then, so an unknown outcome may be resent.
+	 * declare `idempotent` then, so an unknown outcome may be resent. What leaves after a first call goes through
+	 * `laterParts`.
 	 */
 	send(
 		thread: string,

@@ -283,7 +283,10 @@ const memberDetail = (
 			}
 		],
 		messages,
-		links: linksFor(row, all),
+		links: linksFor(
+			row,
+			all.filter((target) => isParticipant(target, viewerId))
+		),
 		subscribed: row.participants[viewerId]?.subscribed ?? row.member === viewerId
 	};
 };
@@ -453,7 +456,7 @@ export function workspaceBulletin(
 		if ((!text && !input.files.length) || text.length > 4000)
 			return yield* invalid('Send text or an image. Text is limited to 4000 characters.');
 		const at = yield* now;
-		const existing = yield* listAll();
+		const existing = yield* list(member);
 		const norm = normalizeLine(text);
 		const duplicate =
 			norm !== ''

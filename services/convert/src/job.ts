@@ -6,8 +6,8 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Effect } from 'effect';
-import type { Ingester, IngestRequest } from './ingest.ts';
-import { runProcess } from './process.ts';
+import type { Ingester, Ingested, IngestRequest } from './ingest.ts';
+import { runProcess, io } from './process.ts';
 import { fromDisk, route } from './route.ts';
 
 export type IngestJob = Readonly<{
@@ -64,11 +64,12 @@ export const workerCommand = (
 	return [WORKER];
 };
 
-const io = <A>(work: () => Promise<A>) =>
-	Effect.tryPromise({
-		try: work,
-		catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause)))
-	});
+/** An answer's JSON in pieces, a picture each: whole it would be held three times over. */
+function* json({ images, meta, ...parsed }: Ingested) {
+	yield `${JSON.stringify(parsed).slice(0, -1)},"images":[`;
+	for (const [i, image] of images.entries()) yield `${i === 0 ? '' : ','}${JSON.stringify(image)}`;
+	yield `],"meta":${JSON.stringify(meta)}}`;
+}
 /** The read itself, its answer landing whole. */
 export const readTo =
 	(ingest: Ingester): Reads =>
@@ -84,15 +85,53 @@ export const readTo =
 					bytes,
 					...(options === undefined ? {} : { options })
 				}).pipe(Effect.mapError((failure) => new Error(failure.message)));
-			yield* io(() => writeFile(`${out}.part`, JSON.stringify(answer)));
+			yield* io(() => writeFile(`${out}.part`, json(answer)));
 			yield* io(() => rename(`${out}.part`, out));
 		});
+const WORKER_ENV_KEYS = [
+	'PATH',
+	'HOME',
+	'TMPDIR',
+	'LANG',
+	'LC_ALL',
+	'TZ',
+	'NODE_ENV',
+	'SSL_CERT_FILE',
+	'SSL_CERT_DIR',
+	'CONVERT_DATA',
+	'CONVERT_CHROMIUM_EXECUTABLE'
+] as const;
+
+/** Explicit allowlisted environment for `worker.ts`: strips auth secrets and forwards AI keys only for audio jobs. */
+export const workerEnv = (
+	job: Pick<IngestJob, 'name' | 'mime'>,
+	source: NodeJS.ProcessEnv = process.env
+): NodeJS.ProcessEnv => {
+	const env: NodeJS.ProcessEnv = {};
+	for (const key of WORKER_ENV_KEYS) {
+		const value = source[key];
+		if (value !== undefined) env[key] = value;
+	}
+	const where = route(job.name, job.mime);
+	if (where.ok && where.reader === 'audio') {
+		for (const [key, value] of Object.entries(source)) {
+			if (
+				value !== undefined &&
+				(key.startsWith('CONVERT_AI_') || key === 'CONVERT_TRANSCRIBE_MODEL')
+			)
+				env[key] = value;
+		}
+	}
+	return env;
+};
+
 /** A process for each read, in a group of its own so its engines end with it; past `wallMs` the group is killed. */
 export const spawned =
 	(wallMs: number, execute: typeof runProcess = runProcess): Reads =>
 	(job) =>
-		// ponytail: the job, a password included, rides on the worker's argv, which only this container's user sees
-		execute(process.execPath, [...workerCommand(), JSON.stringify(job)], {
+		execute(process.execPath, [...workerCommand()], {
+			env: workerEnv(job),
+			input: JSON.stringify(job),
 			detached: true,
 			timeoutMs: wallMs
 		}).pipe(

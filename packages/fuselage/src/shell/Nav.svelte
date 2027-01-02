@@ -129,11 +129,12 @@
 		items: () => availableLanguages,
 		value: () => activeLanguage,
 		orientation: 'vertical',
-		on_change: (code) => {
-			popover = { _tag: 'closed' };
-			on_locale?.(code);
-		}
+		on_change: pick_language
 	});
+	function pick_language(code: string): void {
+		popover = { _tag: 'closed' };
+		on_locale?.(code);
+	}
 	const themeRadio = create_radio_group({
 		items: () => THEMES,
 		value: () => theme,
@@ -244,13 +245,13 @@
 	}
 
 	const ROW =
-		'relative flex w-full min-w-0 items-center gap-2 overflow-hidden pointer-coarse:min-h-9 rounded-md text-left outline-hidden ring-sidebar-ring focus-visible:ring-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground';
+		'relative flex w-full min-w-0 items-center gap-2 overflow-hidden pointer-coarse:min-h-9 rounded-md text-left outline-hidden ring-sidebar-ring focus-visible:ring-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground';
 	const PILL =
 		'min-w-3.5 rounded-full bg-primary px-1 text-center text-[8px] leading-3.5 font-medium text-primary-foreground';
 	const SUB =
-		'flex h-7 w-full min-w-0 pointer-coarse:min-h-9 items-center gap-2 overflow-hidden rounded-md py-0 pr-2 pl-1.5 text-left text-xs text-sidebar-foreground outline-hidden ring-sidebar-ring focus-visible:ring-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground';
+		'flex h-7 w-full min-w-0 pointer-coarse:min-h-9 items-center gap-2 overflow-hidden rounded-md py-0 pr-2 pl-1.5 text-left text-xs text-sidebar-foreground outline-hidden ring-sidebar-ring focus-visible:ring-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground';
 	const LABEL = 'min-w-0 flex-1 truncate text-xs font-normal';
-	const TOOL = 'size-8 rounded-md p-0 hover:bg-accent data-[state=open]:bg-accent';
+	const TOOL = 'size-8 rounded-md p-0 hover:bg-accent active:bg-accent data-[state=open]:bg-accent';
 </script>
 
 {#snippet avatar(name: string, identifier: string, logo: string | null, size: string)}
@@ -478,7 +479,7 @@
 			title={t('Switch workspace')}
 			aria-label={`${model.workspace.name}: ${t('Switch workspace')}`}
 			class={cn(
-				'group/switcher flex min-w-0 items-center gap-2 rounded-md text-sm outline-hidden ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 pointer-coarse:min-h-9',
+				'group/switcher flex min-w-0 items-center gap-2 rounded-md text-sm outline-hidden ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent focus-visible:ring-2 pointer-coarse:min-h-9',
 				expanded ? 'h-8 w-full px-2' : 'size-8 shrink-0 justify-center p-0'
 			)}
 		>
@@ -503,16 +504,16 @@
 				{@render toggle('', undefined)}
 			</Inline>
 		{:else}
-			<!-- collapsed: the workspace mark, swapped for the expand toggle on hover  -->
+			<!-- collapsed: the workspace mark, swapped for the expand toggle on hover (always visible on touch/no-hover) -->
 			<div class="group/org relative mx-auto size-8">
 				<div
-					class="size-8 transition-opacity group-hover/org:pointer-events-none group-hover/org:opacity-0"
+					class="size-8 transition-opacity group-hover/org:pointer-events-none group-hover/org:opacity-0 [@media(hover:none)]:pointer-events-none [@media(hover:none)]:opacity-0 pointer-coarse:pointer-events-none pointer-coarse:opacity-0"
 				>
 					{@render switcher()}
 				</div>
 				<Imposter
 					placement="fill"
-					class="pointer-events-none opacity-0 group-hover/org:pointer-events-auto group-hover/org:opacity-100"
+					class="pointer-events-none opacity-0 group-hover/org:pointer-events-auto group-hover/org:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100"
 				>
 					{@render toggle('', -1)}
 				</Imposter>
@@ -547,7 +548,7 @@
 
 	{#if !app_only}<Stack
 			gap="sm"
-			class="shrink-0 border-t border-border bg-muted/30 px-2 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]"
+			class="shrink-0 border-t border-border bg-muted/30 px-2 py-1.5 pb-[max(0.375rem,var(--safe-bottom,env(safe-area-inset-bottom,0px)))]"
 		>
 			{#if notice?.rename !== undefined}
 				{@const rename = notice.rename}
@@ -702,7 +703,7 @@
 					{@attach tourAnchor('account')}
 					data-testid="workspace-account"
 					class={cn(
-						'flex w-full min-w-0 items-center gap-2 overflow-visible rounded-md text-left text-xs outline-hidden hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent',
+						'flex w-full min-w-0 items-center gap-2 overflow-visible rounded-md text-left text-xs outline-hidden hover:bg-accent active:bg-accent focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent',
 						expanded ? 'h-11 bg-popover px-2 py-1.5' : 'mx-auto size-8 justify-center p-0'
 					)}
 				>
@@ -785,8 +786,9 @@
 							<button
 								{...langRadio.item_attrs(code)}
 								{@attach langRadio.item(code)}
+								onclick={() => pick_language(code)}
 								class={cn(
-									'flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-xs outline-hidden transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring',
+									'flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-xs outline-hidden transition-colors hover:bg-accent hover:text-accent-foreground active:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
 									active && 'font-medium text-foreground'
 								)}
 							>
@@ -800,7 +802,7 @@
 				{/if}
 			{/if}
 			{#if on_theme !== undefined}
-				<Inline gap="sm" class="h-9 w-full px-2 text-xs font-normal">
+				<Inline gap="sm" class="min-h-9 w-full px-2 text-xs font-normal pointer-coarse:min-h-11">
 					<Icon name={THEME_ICON[theme]} class="size-3.5" /><span class="flex-1"
 						>{t('Appearance')}</span
 					>
@@ -818,11 +820,11 @@
 								aria-label={t(THEME_LABEL[x])}
 								title={t(THEME_LABEL[x])}
 								class={cn(
-									'grid size-7 place-items-center rounded-sm text-muted-foreground hover:text-foreground',
+									'grid size-7 place-items-center rounded-sm text-muted-foreground hover:text-foreground active:bg-background/80 pointer-coarse:size-9',
 									theme === x && 'bg-background text-foreground shadow-sm'
 								)}
 							>
-								<Icon name={THEME_ICON[x]} class="size-3.5" />
+								<Icon name={THEME_ICON[x]} class="size-3.5 pointer-coarse:size-4" />
 							</button>
 						{/each}
 					</Inline>

@@ -9,7 +9,7 @@ import {
 	messageRules,
 	partialLocaleReleaseRules
 } from '../src/compiler/check/messages.ts';
-import { checkAdvice, checkRules, predicatesDisjoint } from '../src/compiler/check/rules.ts';
+import { checkAdvice, checkRules } from '../src/compiler/check/rules.ts';
 import { sourceRules } from '../src/compiler/check/source.ts';
 
 const where = (role: string, name: string) => `${role}:${name}`;
@@ -244,26 +244,6 @@ describe('Phase 3 static i18n checks', () => {
 });
 
 describe('Phase 3 static policy & API contradiction checks', () => {
-	it('predicatesDisjoint proves exact literal disjointness while staying conservative on variables', () => {
-		expect(predicatesDisjoint({ status: { eq: 'draft' } }, { status: { eq: 'paid' } })).toBe(true);
-		expect(
-			predicatesDisjoint({ status: { in: ['draft'] } }, { status: { in: ['approved', 'paid'] } })
-		).toBe(true);
-		expect(predicatesDisjoint({ status: { eq: 'draft' } }, { status: { neq: 'draft' } })).toBe(
-			true
-		);
-		expect(predicatesDisjoint({ amount: { gt: 100 } }, { amount: { lte: 100 } })).toBe(true);
-		expect(predicatesDisjoint({ note: { is_null: true } }, { note: { is_null: false } })).toBe(
-			true
-		);
-		expect(
-			predicatesDisjoint({ status: { eq: 'draft' } }, { status: { in: ['draft', 'approved'] } })
-		).toBe(false);
-		expect(
-			predicatesDisjoint({ owner: { eq: { var: 'actor.id' } } }, { owner: { eq: 'u1' } })
-		).toBe(false);
-	});
-
 	it('catches disjoint-write-scope, unreachable-move, locked-write-field, unsatisfiable-create, mixed-query-scope, child-create-required, and unused limits', () => {
 		const broken = makeManifest({
 			workspace: {
@@ -368,6 +348,72 @@ describe('Phase 3 static policy & API contradiction checks', () => {
 		});
 		expect(checkRules(clean, { automations: [] }, where)).toEqual([]);
 		expect(checkAdvice(clean, where).filter((a) => a.code === 'limits/unused-target')).toEqual([]);
+	});
+
+	it('reads every operator a policy writes, `ne` and a negated list included', () => {
+		type Grant = EngineManifest['policies'][string]['grants'][string];
+		type Where = NonNullable<NonNullable<Grant['delete']>['where']>;
+		/** The findings on one policy of the order model, its locks replaced by `lock` where one is given. */
+		const findings = (grant: Grant, lock: Where = { status: { eq: 'paid' } }) =>
+			checkRules(
+				makeManifest({
+					workspace: { tz: 'UTC', locale: 'en' },
+					models: {
+						order: { ...orderModel, locks: { paid_lock: { where: lock } } },
+						order_line: orderLineModel
+					},
+					policies: {
+						clerk: { audience: 'member', description: 'Clerk', grants: { order: grant } }
+					}
+				}),
+				{ automations: [] },
+				where
+			).map((e) => e.code);
+		const reads = (scope: Where) => ({
+			queries: { default: { scopes: { order: scope } } }
+		});
+
+		// the rows a delete may take are none the policy reads, however the read says so
+		const paid = { where: { status: 'paid' } };
+		for (const unpaid of [
+			{ status: { ne: 'paid' } },
+			{ not: { status: 'paid' } },
+			{ not: { status: { eq: 'paid' } } },
+			{ not: { status: { in: ['paid', 'approved'] } } }
+		])
+			expect(findings({ ...reads(unpaid), delete: paid }), JSON.stringify(unpaid)).toEqual([
+				'access/disjoint-write-scope'
+			]);
+		for (const met of [{ status: { ne: 'draft' } }, { not: { status: { ne: 'paid' } } }])
+			expect(findings({ ...reads(met), delete: paid }), JSON.stringify(met)).toEqual([]);
+
+		// a state its own update leaves out, and a create that refuses the state every row starts in
+		expect(
+			findings({
+				...reads({ status: { ne: 'paid' } }),
+				create: { columns: { order: ['code'] }, where: { status: { ne: 'draft' } } },
+				update: {
+					columns: { order: ['status'] },
+					where: { status: { ne: 'draft' } },
+					moves: { status: ['draft->approved'] }
+				}
+			})
+		).toEqual(['access/unreachable-move', 'access/unsatisfiable-create']);
+
+		// a lock on every state but one leaves nothing to write in the others
+		const writes = (state: string) => ({
+			queries: { default: {} },
+			update: { columns: { order: ['code'] }, where: { status: state } }
+		});
+		for (const lock of [{ status: { ne: 'draft' } }, { status: { in: ['approved', 'paid'] } }]) {
+			expect(findings(writes('paid'), lock), JSON.stringify(lock)).toEqual([
+				'access/locked-write-field'
+			]);
+			expect(findings(writes('draft'), lock), JSON.stringify(lock)).toEqual([]);
+		}
+		// a lock that asks more than the state does not lock every row in it
+		expect(findings(writes('paid'), { status: { ne: 'draft' }, channel: 'web' })).toEqual([]);
+		expect(findings(writes('paid'), { status: { ne: 'draft', in: ['approved'] } })).toEqual([]);
 	});
 
 	it('catches access/actor-scoped-verdict, access/automation-missing-grant, and access/public-missing-grant', () => {

@@ -31,8 +31,6 @@ import {
 	Manifest,
 	Reads,
 	Wake,
-	Links,
-	Telemetry,
 	type CallerContext,
 	type InvocationEvents,
 	type CallResult,
@@ -45,6 +43,8 @@ import {
 	type ShapeOf,
 	acts_json
 } from '../services.ts';
+import { invocationEvents } from '../log.ts';
+import { Drivers, Logs } from '../ports.ts';
 import { holderOf, writerOf } from '../runs/queue.ts';
 import { disabledAutomations } from '../runs/disabled.ts';
 import { due_at as roundedDueAt } from '../runs/time.ts';
@@ -98,7 +98,7 @@ import { decided, KEY_REUSE } from '../write/sql.ts';
 import { decodeInput, decodeAutomationInput, type Decoded } from './decode.ts';
 import { unwritableFile } from '../decision.ts';
 import { startCommit, storedOutcomeSql } from './index.sql.ts';
-export { parse_callable, decode_acts, VERBS } from './parse.ts';
+export { parse_callable, decode_acts } from './parse.ts';
 
 type Caller = CallerContext & {};
 type ActsRequest = import('../services.ts').ActsRequest;
@@ -106,9 +106,9 @@ type CallablesConfig = {
 	engine: WriteEngine & { read: ReadsShape['run'] };
 	live: ShapeOf<typeof Live>;
 	wake: ShapeOf<typeof Wake>;
-	links: ShapeOf<typeof Links>;
+	drivers: Drivers['Service'];
 	limits: Pick<RateLimits['Service'], 'charge'>;
-	telemetry: ShapeOf<typeof Telemetry>;
+	logs: Logs['Service'];
 	identity?: IdentityHost | undefined;
 };
 
@@ -724,7 +724,8 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 		committed(answer).pipe(
 			Effect.provideService(Live, config.live),
 			Effect.provideService(Wake, config.wake),
-			Effect.provideService(Links, config.links)
+			Effect.provideService(TenantDb, e.db),
+			Effect.provideService(Drivers, config.drivers)
 		);
 
 	/** A start or schedule needs the automation in `capabilities.automations`; its input decodes. */
@@ -956,7 +957,7 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 		acts: (request: ActsRequest) =>
 			Effect.scoped(
 				Effect.gen(function* () {
-					const log = config.telemetry.open(request.invocationId, request.authority);
+					const log = invocationEvents(config.logs, request.invocationId, request.authority);
 					// whether the batch sent a statement that may carry its audit receipt: a refusal decided before any
 					// statement settles its audit operation without reading the tenant
 					let issued = false;
@@ -1053,10 +1054,10 @@ export const CallablesLive = Layer.effect(
 			reader = yield* Reads;
 		const live = yield* Live,
 			wake = yield* Wake,
-			links = yield* Links,
+			drivers = yield* Drivers,
 			limits = yield* RateLimits,
-			telemetry = yield* Telemetry,
-			identity = Option.getOrUndefined(yield* Effect.serviceOption(HostIdentity));
+			logs = yield* Logs,
+			identity = yield* HostIdentity;
 		const native: WriteEngine & { read: ReadsShape['run'] } = {
 			manifest,
 			db,
@@ -1069,9 +1070,9 @@ export const CallablesLive = Layer.effect(
 			engine: native,
 			live,
 			wake,
-			links,
+			drivers,
 			limits,
-			telemetry,
+			logs,
 			identity
 		});
 		return Callables.of({

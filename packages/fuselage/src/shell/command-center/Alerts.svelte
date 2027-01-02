@@ -12,7 +12,7 @@
 		t,
 		locale
 	}: {
-		api: Pick<ShellApi, 'alerts' | 'save_alerts'>;
+		api: Pick<ShellApi, 'alerts' | 'settings_op'>;
 		t: (key: string) => string;
 		locale: string;
 	} = $props();
@@ -53,7 +53,7 @@
 		saving = { kind: 'saving' };
 		fork(
 			api
-				.save_alerts({
+				.settings_op('set_alerts', {
 					automation_failed: automationFailed,
 					integration_failed: integrationFailed,
 					ai_spend_threshold_pct: aiSpend ? Number(aiSpendThreshold) : null,

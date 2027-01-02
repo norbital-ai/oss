@@ -56,7 +56,16 @@ export function approvalText(fuselage: Pick<ViewFuselage, 't'>, a: RowApproval):
 	].join(' · ');
 }
 
-/** The lock's reason as the record shows it: who may change the record now. */
+/**
+ * Whether nobody may change the row, its approvers included: a request waits to be decided on it, or one would delete
+ * it. No view offers a change of it then.
+ */
+export const frozen = (row: unknown): boolean => {
+	const held = approvalOf(row);
+	return held !== null && (held.status === 'Pending' || held.pending_delete === true);
+};
+
+/** The lock's reason as the record shows it: what its request waits for, or who may change the record now. */
 export const lockText = (fuselage: Pick<ViewFuselage, 't'>, a: RowApproval | null): string =>
 	a === null
 		? msg(fuselage, 'approval.locked')

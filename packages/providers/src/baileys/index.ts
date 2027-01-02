@@ -27,10 +27,10 @@ import type {
 	OutboundAttachment
 } from '@norbital-ai/host-api';
 import type { Json } from 'effect/Schema';
-import { createHash } from 'node:crypto';
+import { createDecipheriv, createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { GroupMetadata } from '@whiskeysockets/baileys';
 import { FirstSyncs, ProviderRuntime, type ProviderDef } from '../abi.ts';
-import { LinkClosed, PairingInvalid, ProviderUnavailable } from '../errors.ts';
+import { LinkClosed, PairingInvalid, ProviderRefused, ProviderUnavailable } from '../errors.ts';
 import { hostCall, str } from '../util.ts';
 
 /** The part of a Baileys socket this adapter uses, read structurally. */
@@ -129,6 +129,8 @@ export type WaConfig = {
 	version(
 		load: (signal: AbortSignal) => Promise<{ version: number[]; isLatest: boolean }>
 	): Promise<number[]>;
+	/** Host-provided outbound fetch (SSRF-guarded `public_fetch` in production hosts). */
+	fetch?: typeof fetch;
 };
 /** A message's media: its name, type and size (`bytes`), and its `data` when it was downloaded (`null`: too large, or not fetched). */
 export type WaMedia = { name: string; mime: string; bytes: number; data: Uint8Array | null };
@@ -969,7 +971,8 @@ const link = Effect.fn('WhatsApp.open')(function* (
 					version: (load) => {
 						loadVersion = load;
 						return sdk(Cache.get(versions, undefined).pipe(Effect.map((value) => value.version)));
-					}
+					},
+					fetch: ctx.fetch
 				};
 				const got = yield* Effect.acquireRelease(
 					Effect.tryPromise({
@@ -1299,7 +1302,7 @@ const link = Effect.fn('WhatsApp.open')(function* (
 				const socket = current?.socket;
 				if (socket === undefined || (phase._tag !== 'Connected' && phase._tag !== 'CatchingUp'))
 					return yield* Effect.fail(
-						new ProviderUnavailable({ message: 'the WhatsApp session is not open' })
+						new ProviderRefused({ message: 'the WhatsApp session is not open', permanent: false })
 					);
 				const outbound = yield* Schema.decodeUnknownEffect(Outbound)(message).pipe(
 					Effect.mapError(
@@ -1627,7 +1630,10 @@ type Baileys = {
 		signal?: AbortSignal;
 	}): Promise<{ version: number[]; isLatest: boolean }>;
 	Browsers: { ubuntu(n: string): unknown; macOS(n: string): unknown };
-	downloadMediaMessage(m: unknown, t: 'buffer', o: object): Promise<Buffer>;
+	getMediaKeys(
+		buffer: Uint8Array | string,
+		mediaType: string
+	): Promise<{ iv: Uint8Array; cipherKey: Uint8Array; macKey: Uint8Array }>;
 };
 const BaileysModule = Schema.declare<Baileys>((value): value is Baileys => {
 	if (typeof value !== 'object' || value === null) return false;
@@ -1638,8 +1644,8 @@ const BaileysModule = Schema.declare<Baileys>((value): value is Baileys => {
 		typeof value.initAuthCreds === 'function' &&
 		'fetchLatestWaWebVersion' in value &&
 		typeof value.fetchLatestWaWebVersion === 'function' &&
-		'downloadMediaMessage' in value &&
-		typeof value.downloadMediaMessage === 'function' &&
+		'getMediaKeys' in value &&
+		typeof value.getMediaKeys === 'function' &&
 		'BufferJSON' in value &&
 		typeof value.BufferJSON === 'object' &&
 		value.BufferJSON !== null &&
@@ -1670,7 +1676,10 @@ const MediaData = Schema.NullOr(
 	Schema.Struct({
 		mimetype: Schema.optionalKey(Schema.String),
 		fileName: Schema.optionalKey(Schema.String),
-		fileLength: Schema.optionalKey(Schema.Unknown)
+		fileLength: Schema.optionalKey(Schema.Unknown),
+		directPath: Schema.optionalKey(Schema.NullOr(Schema.String)),
+		url: Schema.optionalKey(Schema.NullOr(Schema.String)),
+		mediaKey: Schema.optionalKey(Schema.Unknown)
 	})
 );
 const MediaEnvelope = Schema.Struct({
@@ -1683,6 +1692,121 @@ const MediaEnvelope = Schema.Struct({
 		})
 	)
 });
+const WHATSAPP_MEDIA_HOST = /^(?:mmg[a-z0-9-]*|media-[a-z0-9-]+\.cdn)\.whatsapp\.net$/i;
+const WHATSAPP_DIRECT_PATH = /^\/[^\s@\\]+$/;
+const MEDIA_ENCRYPTED_OVERHEAD = 64;
+const MEDIA_MIN_ENCRYPTED_BYTES = 26;
+const MEDIA_KIND_TYPE = {
+	imageMessage: 'image',
+	documentMessage: 'document',
+	videoMessage: 'video',
+	audioMessage: 'audio'
+} as const;
+
+export function resolveWhatsAppMediaUrl(
+	directPath: string | null | undefined,
+	url: string | null | undefined
+): string | null {
+	if (
+		typeof directPath === 'string' &&
+		WHATSAPP_DIRECT_PATH.test(directPath) &&
+		!directPath.includes('..') &&
+		!directPath.includes('//')
+	) {
+		const built = Result.try(() => new URL(`https://mmg.whatsapp.net${directPath}`));
+		if (
+			Result.isSuccess(built) &&
+			built.success.protocol === 'https:' &&
+			built.success.hostname === 'mmg.whatsapp.net'
+		)
+			return built.success.href;
+	}
+	if (typeof url === 'string' && url !== '') {
+		const parsed = Result.try(() => new URL(url));
+		if (
+			Result.isSuccess(parsed) &&
+			parsed.success.protocol === 'https:' &&
+			!parsed.success.username &&
+			!parsed.success.password &&
+			(!parsed.success.port || parsed.success.port === '443') &&
+			WHATSAPP_MEDIA_HOST.test(parsed.success.hostname)
+		)
+			return parsed.success.href;
+	}
+	return null;
+}
+
+export async function downloadWhatsAppMedia(params: {
+	readonly directPath: string | null | undefined;
+	readonly url: string | null | undefined;
+	readonly mediaKey: unknown;
+	readonly mediaType: 'image' | 'document' | 'video' | 'audio';
+	readonly fetcher: typeof fetch;
+	readonly getMediaKeys: Baileys['getMediaKeys'];
+	readonly maxBytes?: number;
+}): Promise<Uint8Array | null> {
+	const downloadUrl = resolveWhatsAppMediaUrl(params.directPath, params.url);
+	if (downloadUrl === null) throw new Error('WhatsApp media URL is missing or not allowed');
+	const rawKey = params.mediaKey;
+	const mediaKey =
+		rawKey instanceof Uint8Array
+			? rawKey
+			: typeof rawKey === 'string' && rawKey.length > 0
+				? rawKey
+				: null;
+	if (mediaKey === null) throw new Error('WhatsApp media key is missing');
+	const maxPlain = params.maxBytes ?? MEDIA_MAX;
+	const maxEncrypted = maxPlain + MEDIA_ENCRYPTED_OVERHEAD;
+	const overflow = new AbortController();
+	const signal = AbortSignal.any([AbortSignal.timeout(30_000), overflow.signal]);
+	const response = await params.fetcher(downloadUrl, {
+		headers: { Origin: 'https://web.whatsapp.com' },
+		signal,
+		redirect: 'error'
+	});
+	if (!response.ok) throw new Error(`WhatsApp media download failed with HTTP ${response.status}`);
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	if (response.body !== null) {
+		const reader = response.body.getReader();
+		try {
+			for (;;) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				total += value.byteLength;
+				if (total > maxEncrypted) {
+					overflow.abort();
+					await reader.cancel().catch(() => undefined);
+					return null;
+				}
+				chunks.push(value);
+			}
+		} finally {
+			reader.releaseLock();
+		}
+	} else {
+		const buf = new Uint8Array(await response.arrayBuffer());
+		if (buf.byteLength > maxEncrypted) return null;
+		chunks.push(buf);
+		total = buf.byteLength;
+	}
+	const encrypted = Buffer.concat(chunks, total);
+	if (encrypted.byteLength < MEDIA_MIN_ENCRYPTED_BYTES)
+		throw new Error('WhatsApp media payload is too short');
+	const ciphertext = encrypted.subarray(0, encrypted.byteLength - 10);
+	const mac = encrypted.subarray(encrypted.byteLength - 10);
+	const { iv, cipherKey, macKey } = await params.getMediaKeys(mediaKey, params.mediaType);
+	const expectedMac = createHmac('sha256', macKey)
+		.update(iv)
+		.update(ciphertext)
+		.digest()
+		.subarray(0, 10);
+	if (expectedMac.byteLength !== mac.byteLength || !timingSafeEqual(expectedMac, mac))
+		throw new Error('WhatsApp media MAC verification failed');
+	const decipher = createDecipheriv('aes-256-cbc', cipherKey, iv);
+	const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+	return decrypted.byteLength <= maxPlain ? new Uint8Array(decrypted) : null;
+}
 
 /** The real socket. Baileys is an optional dependency, so it is imported by name at first use. */
 export const baileysSocket: WaOpen = async (c) => {
@@ -1775,7 +1899,7 @@ export const baileysSocket: WaOpen = async (c) => {
 	return {
 		socket,
 		async media(message, download) {
-			// a disappearing or view-once message wraps its media; `downloadMediaMessage` unwraps the same way
+			// a disappearing or view-once message wraps its media; unwrapped as Baileys' `downloadMediaMessage` does
 			const decoded = Schema.decodeUnknownOption(MediaEnvelope)({
 				message: Predicate.isObject(message) ? unwrap(message['message']) : null
 			});
@@ -1791,17 +1915,16 @@ export const baileysSocket: WaOpen = async (c) => {
 				declared = Number(m.fileLength ?? 0);
 			let data: Uint8Array | null = null;
 			if (download && declared <= MEDIA_MAX) {
-				const downloaded = await Result.match(
-					Result.try(() => b.downloadMediaMessage(message, 'buffer', {})),
-					{
-						onFailure: (error) => Promise.resolve(Result.fail(error)),
-						onSuccess: (pending) =>
-							pending.then(
-								(got) =>
-									Result.try(() => (got.byteLength <= MEDIA_MAX ? new Uint8Array(got) : null)),
-								(error: unknown) => Result.fail(error)
-							)
-					}
+				const downloaded = await downloadWhatsAppMedia({
+					directPath: m.directPath,
+					url: m.url,
+					mediaKey: m.mediaKey,
+					mediaType: MEDIA_KIND_TYPE[kind],
+					fetcher: c.fetch ?? fetch,
+					getMediaKeys: b.getMediaKeys
+				}).then(
+					(got) => Result.succeed(got),
+					(error: unknown) => Result.fail(error)
 				);
 				if (Result.isSuccess(downloaded)) data = downloaded.success;
 				else {

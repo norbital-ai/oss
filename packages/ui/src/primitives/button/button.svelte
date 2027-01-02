@@ -59,6 +59,8 @@ A button (or a link, with `href`) in a variant and size.
 			disabled_message?: string;
 			/** The tooltip while `readonly`, in place of `hint`. */
 			readonly_message?: string;
+			/** Accessible description exposed to assistive technology; defaults to `hint` / unavailable message when not duplicating `aria-label`. */
+			'aria-description'?: string | null | undefined;
 		};
 </script>
 
@@ -100,6 +102,22 @@ A button (or a link, with `href`) in a variant and size.
 
 	// Should show tooltip if any message is available
 	const shouldShowTooltip = $derived(Boolean(tooltipMessage));
+
+	// On touch devices, only open a tap popover when explaining why an unavailable button cannot be pressed;
+	// enabled action buttons keep desktop hover tooltips and ARIA labels without popping sticky overlays on tap.
+	const allowTouchPopover = $derived(
+		(disabled && Boolean(disabled_message)) || (readonly && Boolean(readonly_message))
+	);
+
+	// Expose tooltip hints to assistive tech: icon buttons fall back to aria-label; labelled buttons expose aria-description.
+	const ariaLabel = $derived(
+		restProps['aria-label'] ??
+			(size === 'icon' && !restProps['aria-labelledby'] ? tooltipMessage : undefined)
+	);
+	const ariaDescription = $derived(
+		restProps['aria-description'] ??
+			(tooltipMessage && ariaLabel !== tooltipMessage ? tooltipMessage : undefined)
+	);
 
 	// Handle click events - prevent if disabled or readonly
 	function handleClick(event: MouseEvent): boolean {
@@ -145,7 +163,9 @@ A button (or a link, with `href`) in a variant and size.
 				class: computedClass,
 				onclick: handleAnchorClick,
 				'aria-disabled': disabled || readonly,
-				...restProps
+				...restProps,
+				'aria-label': ariaLabel,
+				'aria-description': ariaDescription
 			},
 			props
 		)}
@@ -165,7 +185,9 @@ A button (or a link, with `href`) in a variant and size.
 				class: computedClass,
 				onclick: handleButtonClick,
 				'aria-disabled': disabled || readonly,
-				...restProps
+				...restProps,
+				'aria-label': ariaLabel,
+				'aria-description': ariaDescription
 			},
 			props
 		)}
@@ -183,7 +205,12 @@ A button (or a link, with `href`) in a variant and size.
 {/snippet}
 
 {#if shouldShowTooltip}
-	<Tooltip text={tooltipMessage} align="start" delay_duration={100}>
+	<Tooltip
+		text={tooltipMessage}
+		align="start"
+		delay_duration={100}
+		touch_popover={allowTouchPopover}
+	>
 		{#snippet trigger({ props })}
 			{@render Button({ props })}
 		{/snippet}

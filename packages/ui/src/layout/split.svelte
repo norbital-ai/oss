@@ -38,11 +38,24 @@ The Split measures its own width, so one in a narrow cell collapses even on a wi
 		end: Snippet;
 		/** Tab labels for `start` and `end` when `collapse="switch"`; "First" and "Second" by default. */
 		switch_labels?: readonly [string, string];
+		/**
+		 * Active pane index (`0` for `start`, `1` for `end`) when `collapse="switch"` collapses the panes.
+		 * Bindable (`bind:active`); defaults to `0`.
+		 */
+		active?: 0 | 1;
+		/** Called when the user switches panes in `collapse="switch"` mode. */
+		on_active_change?: (pane: 0 | 1) => void;
+		/**
+		 * Optional dot indicators on the `start` and `end` switch tabs (e.g. when the inactive pane
+		 * holds an active selection or unread update).
+		 */
+		switch_badges?: readonly [boolean, boolean];
 	}
 </script>
 
 <script lang="ts">
-	import { cn } from '../primitives/utils.js';
+	import { untrack } from 'svelte';
+	import { cn, ui_text } from '../primitives/utils.js';
 	import TabStrip from '../primitives/tabs/tab-strip.svelte';
 	import { GAP_CLASSES, SIZE_CLASSES } from './layout.shared.js';
 
@@ -58,11 +71,22 @@ The Split measures its own width, so one in a narrow cell collapses even on a wi
 		start,
 		end,
 		switch_labels,
+		active = $bindable<0 | 1>(0),
+		on_active_change,
+		switch_badges,
 		class: className,
 		...restProps
 	}: SplitProps = $props();
 
-	let active = $state<0 | 1>(0);
+	const t = ui_text();
+	let previousActive = untrack(() => active);
+	let slideDirection = $state<'forward' | 'back' | null>(null);
+	$effect(() => {
+		if (active !== previousActive) {
+			slideDirection = active > previousActive ? 'forward' : 'back';
+			previousActive = active;
+		}
+	});
 	const uid = $props.id();
 	/** The switch that a folded pane's walkthrough landmarks are found at (`data-folded-into`). */
 	const foldedInto = (pane: 0 | 1) => (collapse === 'switch' && active !== pane ? uid : undefined);
@@ -94,15 +118,24 @@ The Split measures its own width, so one in a narrow cell collapses even on a wi
 	{...restProps}
 >
 	{#if collapse === 'switch'}
-		<div class="split__switch" id={uid}>
+		<div
+			class="split__switch"
+			id={uid}
+			data-badge-start={switch_badges?.[0] ? 'true' : undefined}
+			data-badge-end={switch_badges?.[1] ? 'true' : undefined}
+		>
 			<TabStrip
-				label={switch_labels?.join(' or ') ?? 'Views'}
+				label={switch_labels ? switch_labels.join(t('listSeparator')) : t('calendarView')}
 				value={String(active)}
 				items={(switch_labels ?? ['First', 'Second']).map((title, index) => ({
 					name: String(index),
 					title
 				}))}
-				on_value_change={(next) => (active = next === '1' ? 1 : 0)}
+				on_value_change={(next) => {
+					const pane: 0 | 1 = next === '1' ? 1 : 0;
+					active = pane;
+					on_active_change?.(pane);
+				}}
 			/>
 		</div>
 	{/if}
@@ -110,6 +143,9 @@ The Split measures its own width, so one in a narrow cell collapses even on a wi
 		class:split__pane_inactive={collapse === 'switch' && active !== 0}
 		class="split__pane"
 		data-folded-into={foldedInto(0)}
+		data-split-enter={collapse === 'switch' && active === 0 && slideDirection
+			? slideDirection
+			: undefined}
 	>
 		{@render start()}
 	</div>
@@ -117,6 +153,9 @@ The Split measures its own width, so one in a narrow cell collapses even on a wi
 		class:split__pane_inactive={collapse === 'switch' && active !== 1}
 		class="split__pane"
 		data-folded-into={foldedInto(1)}
+		data-split-enter={collapse === 'switch' && active === 1 && slideDirection
+			? slideDirection
+			: undefined}
 	>
 		{@render end()}
 	</div>
@@ -153,6 +192,49 @@ The Split measures its own width, so one in a narrow cell collapses even on a wi
 	.split__switch {
 		display: none;
 		grid-column: 1 / -1;
+	}
+	/* Dot indicator for `switch_badges`: uses `::after` on default/chips tabs and `::before`
+	   with `order: 1` on underline tabs (whose `::after` draws the active bottom rule). */
+	.split__switch[data-badge-start='true']
+		:global(
+			[data-tabs-variant]:not([data-tabs-variant='underline']) > [role='tab']:nth-of-type(1)
+		)::after,
+	.split__switch[data-badge-end='true']
+		:global(
+			[data-tabs-variant]:not([data-tabs-variant='underline']) > [role='tab']:nth-of-type(2)
+		)::after,
+	.split__switch[data-badge-start='true']
+		:global([data-tabs-variant='underline'] > [role='tab']:nth-of-type(1))::before,
+	.split__switch[data-badge-end='true']
+		:global([data-tabs-variant='underline'] > [role='tab']:nth-of-type(2))::before {
+		content: '';
+		display: inline-block;
+		order: 1;
+		width: 0.375rem;
+		height: 0.375rem;
+		flex-shrink: 0;
+		border-radius: 9999px;
+		background: var(--brand);
+	}
+	@keyframes split-pane-from-end {
+		from {
+			opacity: 0.45;
+			transform: translateX(0.75rem);
+		}
+		to {
+			opacity: 1;
+			transform: translateX(0);
+		}
+	}
+	@keyframes split-pane-from-start {
+		from {
+			opacity: 0.45;
+			transform: translateX(-0.75rem);
+		}
+		to {
+			opacity: 1;
+			transform: translateX(0);
+		}
 	}
 	/*
 		A Split measures itself: it is its own inline-size container, and the collapse rules move its
@@ -211,6 +293,28 @@ The Split measures its own width, so one in a narrow cell collapses even on a wi
 		}
 		.split[data-collapse-at='compact'][data-collapse='switch'] > .split__pane_inactive {
 			display: none;
+		}
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		@container (max-width: 39.999rem) {
+			.split[data-collapse-at='narrow'][data-collapse='switch']
+				> .split__pane[data-split-enter='forward']:not(.split__pane_inactive) {
+				animation: split-pane-from-end var(--motion-base) var(--ease-spring-snappy);
+			}
+			.split[data-collapse-at='narrow'][data-collapse='switch']
+				> .split__pane[data-split-enter='back']:not(.split__pane_inactive) {
+				animation: split-pane-from-start var(--motion-base) var(--ease-spring-snappy);
+			}
+		}
+		@container (max-width: 29.999rem) {
+			.split[data-collapse-at='compact'][data-collapse='switch']
+				> .split__pane[data-split-enter='forward']:not(.split__pane_inactive) {
+				animation: split-pane-from-end var(--motion-base) var(--ease-spring-snappy);
+			}
+			.split[data-collapse-at='compact'][data-collapse='switch']
+				> .split__pane[data-split-enter='back']:not(.split__pane_inactive) {
+				animation: split-pane-from-start var(--motion-base) var(--ease-spring-snappy);
+			}
 		}
 	}
 </style>

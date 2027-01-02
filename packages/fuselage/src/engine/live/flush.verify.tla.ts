@@ -95,6 +95,25 @@ export function readsFollowAnswersNotListeners() {
 	});
 }
 
+/** A row is read again under the first read that asks for it, and the plan names each answer's own read and views. */
+export function aRowIsReadUnderTheFirstReadThatAsksForIt() {
+	const { plan } = flushed(2);
+	const asks = (answer: Answer, row: string) =>
+		howOf(answer) === 'fetch' && ROWS[answer].includes(row);
+	return (
+		[...plan.fetches].every(
+			([key, { want, read }]) =>
+				want === key && read === (asks('a1', key) || asks('a2', key) ? 'one' : 'two')
+		) &&
+		plan.patches.every(
+			({ read, answer, views: holding, told }) =>
+				read === (answer === 'b1' ? 'two' : 'one') &&
+				[...holding].join() === [...views(answer, 2)].join() &&
+				told.fetch.join() === (howOf(answer) === 'fetch' ? ROWS[answer].join() : '')
+		)
+	);
+}
+
 /** An answer the batch leaves as it was enters the plan nowhere: none of its views is served. */
 export function anAnswerLeftAloneCostsItsViewsNothing() {
 	return LISTENERS.every((listeners) => {

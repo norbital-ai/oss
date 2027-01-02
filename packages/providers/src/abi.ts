@@ -16,7 +16,7 @@ import {
 	SendRefused
 } from '@norbital-ai/host-api';
 import type { Json } from 'effect/Schema';
-import type { ProviderFailure } from './errors.ts';
+import { ProviderRefused, type ProviderFailure } from './errors.ts';
 
 /** The ABI runner for SDK callbacks; its fibers belong to the opened link's scope. */
 export class ProviderRuntime extends Context.Service<ProviderRuntime, Run>()('providers/Runtime') {}
@@ -87,6 +87,17 @@ const across = <A, R>(effect: Effect.Effect<A, ProviderFailure, R>) =>
 	Effect.mapError(effect, (e) =>
 		e._tag === 'ProviderRefused' ? new SendRefused(e.message, e.code, e.permanent) : e
 	);
+/**
+ * A send's failure. A limit (429) and a sign-in turned away prove that the provider took nothing of the message, so each
+ * refuses it for now and the engine sends it again; what else is `ProviderUnavailable` may have been taken.
+ */
+const notTaken = (e: ProviderFailure): ProviderFailure => {
+	if (e._tag === 'ProviderUnavailable' && e.status === 429)
+		return new ProviderRefused({ message: e.message, code: '429', permanent: false });
+	return e._tag === 'OAuthRefused'
+		? new ProviderRefused({ message: e.message, permanent: false })
+		: e;
+};
 
 function link(def: LinkDef, scope: Scope.Closeable, run: Run): Link {
 	const call = <A>(effect: Effect.Effect<A, ProviderFailure>, signal?: AbortSignal) =>
@@ -100,7 +111,8 @@ function link(def: LinkDef, scope: Scope.Closeable, run: Run): Link {
 	if (unpair !== undefined) out.unpair = () => call(unpair());
 	if (test !== undefined) out.test = (input) => call(test(input));
 	if (send !== undefined)
-		out.send = (message, signal, attachments) => call(send(message, attachments), signal);
+		out.send = (message, signal, attachments) =>
+			call(Effect.mapError(send(message, attachments), notTaken), signal);
 	if (typing !== undefined) out.typing = (to, signal, on) => call(typing(to, on), signal);
 	if (request !== undefined) out.request = (op, signal) => call(request(op), signal);
 	if (read !== undefined)

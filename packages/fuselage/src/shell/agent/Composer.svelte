@@ -1,6 +1,7 @@
 <!-- The message box: what is being written, how it is sent, and the running turn's stop, resume and completion notice. -->
 <script lang="ts">
 	import { Effect } from 'effect';
+	import { getContext } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import {
 		create_file_dropzone,
@@ -40,6 +41,8 @@
 	} = $props();
 	const { open, draft } = $derived(chat);
 	const { t } = $derived(chat.props);
+	// When mounted inside `Sheet`, the sheet panel owns the bottom safe-area inset so we never double-pad.
+	const in_sheet = getContext(Symbol.for('ui.sheet.header')) !== undefined;
 	const status = $derived(open.status);
 	const running = $derived(status === 'running');
 	const empty = $derived(draft.empty);
@@ -146,11 +149,13 @@
 </script>
 
 <div
-	class="relative z-20 shrink-0 bg-card pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+	class="relative z-20 shrink-0 bg-card {in_sheet
+		? 'pb-3'
+		: 'pb-[max(0.75rem,var(--safe-bottom,env(safe-area-inset-bottom,0px)))]'}"
 	data-agent-composer
 >
 	<div
-		class="mx-auto flex w-full agent-column flex-col gap-2 pt-1 pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))]"
+		class="mx-auto flex w-full agent-column flex-col gap-2 pt-1 pr-[max(0.75rem,env(safe-area-inset-right,0px))] pl-[max(0.75rem,env(safe-area-inset-left,0px))]"
 	>
 		<div class="relative">
 			{#if docked}<ComposerDock {chat} {scheduled} bind:height={dock_height} />{/if}
@@ -182,7 +187,7 @@
 						role="alert"
 						class="max-h-20 overflow-auto pb-1 text-xs text-destructive [overflow-wrap:anywhere]"
 					>
-						{chat.acts.problem}
+						{t(chat.acts.problem)}
 					</p>{/if}
 				{#if draft.value.mode === 'compact'}
 					<Inline gap="xs" class="pb-1" data-mode="compact">
@@ -192,7 +197,7 @@
 							<Icon name="lucide:scan-text" class="size-3 shrink-0" />/compact
 							<button
 								type="button"
-								class="grid size-4 place-items-center rounded-full opacity-70 hover:opacity-100"
+								class="hit-expand grid size-4 place-items-center rounded-full opacity-70 hover:opacity-100"
 								aria-label={t('Remove')}
 								onclick={() => draft.edit({ mode: null })}
 								><Icon name="lucide:x" class="size-3" /></button

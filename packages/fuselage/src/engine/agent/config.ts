@@ -1,8 +1,8 @@
 // What an agent engine is built from: the engine's own services, and what a host adds to every agent.
-import { Context, type Effect, type PubSub } from 'effect';
+import { type Effect, type PubSub } from 'effect';
 import type { AgentPorts, TaskEnd, TypingPort, WorkspacePort } from '@norbital-ai/host-api';
 import type { AuditShape } from '../audit.ts';
-import type { Authority, Bindings } from '../contracts.ts';
+import type { Bindings } from '../contracts.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
 import type { EngineError } from '../errors.ts';
 import type { IdentityHost } from '../identity/session.ts';
@@ -29,9 +29,9 @@ import type {
 	LiveShape,
 	ReadsShape,
 	RunsShape,
-	TurnResult
+	WakeShape
 } from '../services.ts';
-import type { As, MessageRow, Receipt } from './schema.ts';
+import type { MessageRow, Receipt } from './schema.ts';
 import type { AttachmentPort, ToolContext } from './tools.ts';
 
 export type AgentEngine = {
@@ -41,8 +41,8 @@ export type AgentEngine = {
 	live: LiveShape;
 	/** The workspace's AI under its administrator's caps: what a memory lookup embeds its question with. */
 	ai: Ai['Service'];
-	/** Wakes the host for work queued at `at`, as a memory change queues its embedding and upkeep runs. */
-	announce: (at: string) => Effect.Effect<void>;
+	/** The host's next due instant: told of the runs a memory change queues, and of what is left due once an automation is switched. */
+	wake: WakeShape;
 	calls: CallablesShape;
 	automations: AutomationsShape;
 	read: ReadsShape['run'];
@@ -83,25 +83,12 @@ export type DrainOptions = {
 	onWrite?: ((row: MessageRow) => Effect.Effect<unknown, EngineError>) | undefined;
 };
 
-export class AgentDrains extends Context.Service<
-	AgentDrains,
-	{
-		readonly drain: (
-			conversation: string,
-			options?: DrainOptions
-		) => Effect.Effect<TurnResult, EngineError>;
-	}
->()('fuselage/AgentDrains') {}
-
 /** The agent's host parts (`AgentPorts`), and what the release binds beside them. */
 export type AgentConfig = AgentPorts & {
 	engine: AgentEngine;
 	ai?: Ai['Service'];
 	bindings: Effect.Effect<Bindings>;
-	/** A message's authority; default: members from `sys_user`, public senders and policy sets by the manifest. */
-	resolve?: (as: As) => Effect.Effect<Authority | null, EngineError>;
 	attachments?: AttachmentPort;
-	media: { files: Files['Service']; images: Images['Service'] };
 	/** The published source used when there is no authoring tree; a host reads it from the artifact (`workspace_files`). */
 	workspace?: WorkspacePort;
 	/**
@@ -111,15 +98,6 @@ export type AgentConfig = AgentPorts & {
 	typing?: ((integration: string, thread: string, on: boolean) => Effect.Effect<void>) | undefined;
 	/** The workspace's skill files (the artifact's `skills/<name>/`, `skill_files`): a file run reads its tree here. */
 	skill_files?: (skill: string, path: string) => Promise<Uint8Array>;
-	/** A host call that has not answered by then becomes a background job (default 30 s). */
-	host_inline_ms?: number;
-	/** The deadlines port's `announce` for this scope: a recovery run's due time. */
-	announce?: (at: string) => Effect.Effect<void>;
-	/** Context windows by model class; default 200,000 tokens. */
-	windows?: {
-		readonly [modelClass: string]: number;
-	};
-	wall_ms?: number;
 	/** The host's typing port for Code Mode linting and pre-code type queries. */
 	typeService?: TypingPort;
 	/** The host's `AgentPorts.turns`: told how many turns run, it keeps the generation open while any does. */
@@ -129,5 +107,5 @@ export type AgentConfig = AgentPorts & {
 /** What the host adds to every agent (its tools, skills, draft source). */
 export type AgentHostConfig = Omit<
 	AgentConfig,
-	'engine' | 'ai' | 'bindings' | 'announce' | 'media'
+	'engine' | 'ai' | 'bindings' | 'attachments' | 'typing'
 > & { readonly nativeFeedback?: boolean };

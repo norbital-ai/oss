@@ -39,7 +39,7 @@ export function buildChipElement(chip: ComposerChip, removeLabel: string): HTMLS
 		btn.dataset['chipRemove'] = 'true';
 		btn.setAttribute('aria-label', `${removeLabel} ${chip.label}`);
 		btn.className =
-			'ml-0.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-sm font-sans text-muted-foreground transition-colors hover:bg-accent hover:text-foreground';
+			'hit-expand ml-0.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-sm font-sans text-muted-foreground transition-colors hover:bg-accent hover:text-foreground';
 		btn.textContent = '×';
 		el.append(btn);
 	} else {
@@ -54,7 +54,7 @@ export function buildChipElement(chip: ComposerChip, removeLabel: string): HTMLS
 		btn.dataset['chipRemove'] = 'true';
 		btn.setAttribute('aria-label', `${removeLabel} ${chip.label}`);
 		btn.className =
-			'ml-0.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-info/70 transition-colors hover:bg-info/20 hover:text-info';
+			'hit-expand ml-0.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-info/70 transition-colors hover:bg-info/20 hover:text-info';
 		btn.textContent = '×';
 		el.append(btn);
 	}

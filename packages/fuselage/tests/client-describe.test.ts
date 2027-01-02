@@ -41,7 +41,7 @@ it.effect(
 				operation_outputs: { automations: {} },
 				actor: null,
 				policies: [],
-				locale: 'en',
+				locale: 'zh',
 				base: 'https://workspace.test',
 				fetch,
 				describe: true
@@ -63,7 +63,7 @@ it.effect(
 			]);
 			expect(sent[0]).toMatchObject({
 				url: 'https://workspace.test/__fuselage/filter/describe',
-				body: { model: 'jobs', text: 'open jobs, newest first' }
+				body: { model: 'jobs', text: 'open jobs, newest first', locale: 'zh' }
 			});
 			// a sort alone is an answer: there is no condition to return
 			events = [{ t: 'done', order_by: { title: 'asc' } }];

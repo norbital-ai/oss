@@ -3,6 +3,7 @@ import { Effect, Option, Schema } from 'effect';
 import {
 	mergeWorkspaceTheme,
 	normalizeWorkspaceTheme,
+	THEME_PRESETS,
 	theme_css,
 	WorkspaceThemeData,
 	type WorkspaceThemeDataType
@@ -54,6 +55,28 @@ it('derives contrast-safe light and dark brand and chart-1 tokens from hex accen
 
 	const customChart = theme_css({ accent: '#1467a6', dark: { 'chart-1': '#22c55e' } });
 	expect(customChart).toContain('--chart-1:#22c55e;');
+	// Full brand-50..950 ramp follows the selected accent instead of remaining default orange.
+	for (const step of ['50', '100', '200', '300', '400', '500', '600', '700', '800', '900', '950']) {
+		expect(darkHex).toContain(`--brand-${step}:`);
+	}
+});
+
+it('ships cohesive, schema-valid theme presets with distinct light and dark surface, sidebar, and primary tokens', () => {
+	const compiled = new Set<string>();
+	for (const preset of THEME_PRESETS) {
+		if (preset.theme === null) {
+			expect(theme_css(preset.theme)).toBe('');
+			continue;
+		}
+		expect(Schema.is(WorkspaceThemeData)(preset.theme), preset.id).toBe(true);
+		const css = theme_css(preset.theme);
+		expect(css, preset.id).toContain(':root:not(.dark){');
+		expect(css, preset.id).toContain(':root.dark,:root .dark{');
+		expect(css, preset.id).toContain('--primary:');
+		expect(css, preset.id).toContain('--sidebar:');
+		expect(compiled.has(css), `duplicate CSS for preset ${preset.id}`).toBe(false);
+		compiled.add(css);
+	}
 });
 
 it('refuses unknown tokens, invalid presets, CSS injection vectors, and non-allowlisted values in both Schema and theme_css', () => {

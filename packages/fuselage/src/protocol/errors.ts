@@ -25,7 +25,7 @@ const PHASE_SENTENCE: { readonly [P in Phase]: string } = {
 
 /**
  * Every code a `FuselageError` carries: the engine's and its hosts' own, the facility error kinds, the outcome kinds and
- * refusal codes a failure re-throws (`'refused' | PlatformRefusal`), and the identity refusals.
+ * refusal codes a failure re-throws (`refused` and the platform's own), and the identity refusals.
  */
 export const CODES = [
 	'active',

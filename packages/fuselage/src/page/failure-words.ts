@@ -26,8 +26,9 @@ export const UNFINISHED =
 export const SAVED_UNREAD =
 	'This was saved, but the page could not show the result. Reload to see it.';
 const WAITING = 'This record is waiting for approval and cannot be changed until that is decided.';
-const WAITING_FOR =
-	'This record is waiting for approval. Only {who} may change it until that is decided.';
+const WAITING_ON =
+	'This record is waiting for approval and cannot be changed until that is decided. {approvers} can request changes.';
+const SENT_BACK = 'Changes were requested on this record. Only {who} can make them.';
 const ACCEPTS = 'This file is not accepted here: {accept}, up to {max}.';
 const UPDATED = 'This workspace was updated. Reload to continue with the new version.';
 const INVALID = 'Something here is not valid. Check what you entered or attached, and try again.';
@@ -133,9 +134,14 @@ const words_for = (error: PageFailure, reader: Reader, about: readonly string[])
 		case 'ActRefused': {
 			// an authored refusal keeps its own words; one whose key no catalogue holds is worded by its code
 			if (error.key !== undefined && error.message !== error.key) return error.message;
-			const { who, accept, max, model, fields } = (error.key === undefined && error.values) || {};
+			const { approvers, who, accept, max, model, fields } =
+				(error.key === undefined && error.values) || {};
+			if (approvers !== undefined)
+				return say(WAITING_ON, {
+					approvers: listed(String(approvers).split('\n'), 'disjunction')
+				});
 			if (who !== undefined)
-				return say(WAITING_FOR, { who: listed(String(who).split('\n'), 'disjunction') });
+				return say(SENT_BACK, { who: listed(String(who).split('\n'), 'disjunction') });
 			if (error.data !== undefined) return say(WAITING);
 			if (accept !== undefined) {
 				const types = String(accept).split(','),

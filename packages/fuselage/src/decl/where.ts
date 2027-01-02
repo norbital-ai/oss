@@ -3,6 +3,7 @@
 // read (a page passes `fuselage.clock(unit)`'s values, server code `ctx.today`).
 import type { Literal } from './fields.ts';
 import type {
+	HasSemantic,
 	ModelName,
 	Columns,
 	ExposureSpecOf,
@@ -21,24 +22,6 @@ import type {
 } from './names.ts';
 import type { Json, Point } from './values.ts';
 
-/** A typed operand literal; which ones a position admits depends on the value's kind. */
-export type Operand =
-	| { field: string }
-	| {
-			var:
-				| 'actor.id'
-				| 'actor.email'
-				| 'actor.phone'
-				| 'actor.teams'
-				| 'actor.team_tree'
-				| 'actor.party'
-				| 'actor.visitor'
-				| 'actor.instance';
-	  };
-/** Caps: `and`/`or`/`not` and relation nesting together, and each list's items. */
-export const WHERE_MAX_DEPTH = 16,
-	WHERE_MAX_LIST = 10_000,
-	ORDER_MAX_KEYS = 4;
 /** A geographic area a `point` filter tests: a polygon, or a bounding box of two corners. */
 export type Shape =
 	{ readonly polygon: readonly Point[] } | { readonly bbox: readonly [Point, Point] };
@@ -252,6 +235,10 @@ type SyncWhere<M, X, S extends boolean> = X extends M
 			}
 	: {};
 
+/** `$similar`, where the model declares `search.semantic`: the nearest in meaning and every row nearly as near (at most `top`, default 20). Refused for a caller whose query lacks a field the index covers. */
+type SimilarWhere<M> =
+	HasSemantic<M> extends true ? { $similar?: string | { to: string; top?: number } } : {};
+
 type IsSystemGrant<O> = O extends 'system_grant' | 'system_read_grant' ? true : false;
 type IsReadGrant<O> = O extends 'read_grant' | 'system_read_grant' ? true : false;
 
@@ -277,7 +264,8 @@ type WhereOver<
 	and?: readonly WhereOver<M, X, O, S, Sys>[];
 	or?: readonly WhereOver<M, X, O, S, Sys>[];
 	not?: WhereOver<M, X, O, S, Sys>;
-} & SyncWhere<M, X, S> & { $search?: string; $similar?: string | { to: string; top?: number } }; // `search.text`: every word, fuzzily; `search.semantic`: the nearest in meaning and every row nearly as near (at most `top`, default 20)
+} & SyncWhere<M, X, S> &
+	SimilarWhere<M> & { $search?: string }; // `search.text`: every word, fuzzily
 
 // Conditional on the name: while a call is inferred, its literal is typed against the generic `Where<C>`, and expanding
 // that predicate for every nested literal of every call cost ~0.5 ms a read (G1 scale fixture). The `[C] extends
@@ -370,5 +358,5 @@ type OneKey<L> = {
 /** A sort key: a field (ascending), `{ field: dir }`, or a related field through at most two one-relations
  * (`{ account: { name: 'asc' } }`); the target field must be `Sortable` on its model. */
 export type SortKey<C, O = 'default'> = Sortable<C, O> | OneKey<SortLevel<C, 2, O>>;
-/** Up to `ORDER_MAX_KEYS` keys, each once, then `id`; nulls last ascending, first descending. */
+/** Up to four keys (`STORE_LIMITS.orderKeys`), each once, then `id`; nulls last ascending, first descending. */
 export type OrderBy<C, O = 'default'> = SortKey<C, O> | readonly SortKey<C, O>[];

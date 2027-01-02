@@ -11,6 +11,8 @@ import {
 	messageChange,
 	openJobSql,
 	orphanedJobsSql,
+	runJobsSql,
+	tellJobCommit,
 	transcriptPageSql,
 	wholeTranscriptSql
 } from './messages.sql.ts';
@@ -30,8 +32,14 @@ export const cases = () => [
 		name: 'insert with files',
 		statement: committed(insertCommit({ ...NOTE, files: [{ id: 'file' }] }))
 	},
-	{ name: 'open a job', statement: openJobSql(CONVERSATION, null, 'job', 'Export') },
+	{ name: 'open a job', statement: openJobSql(CONVERSATION, null, 'job', 'Export', []) },
+	{
+		name: 'open a job that follows runs',
+		statement: openJobSql(CONVERSATION, null, 'job', 'automation tally', [MESSAGE])
+	},
 	{ name: 'drop a job', statement: dropJobSql(MESSAGE) },
+	{ name: "tell a job's line", statement: committed(tellJobCommit(MESSAGE, NOTE)) },
+	{ name: 'jobs that followed runs', statement: runJobsSql() },
 	{
 		name: 'a late job',
 		statement: committed(lateJobCommit(MESSAGE, { text: 'done', meta: { tag: 'note' } }))

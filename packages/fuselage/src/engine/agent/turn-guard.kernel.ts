@@ -1,9 +1,9 @@
 // What keeps a turn from repeating itself: the calls that keep failing, the checks that stay red, and the calls a dead
 // process left without an answer.
+import { isJsonObject } from '@norbital-ai/store/values-pure';
 import type { Json } from '../../decl/values.ts';
 import type { ScriptTraceEntry } from '../../protocol/schema.ts';
 import { failedResult, stepKey } from './call-key.ts';
-import { isObj } from './json.ts';
 import { AGENT_LIMITS } from './limits.ts';
 import { FIXED, NUDGE } from './replies.ts';
 
@@ -31,7 +31,7 @@ export const recordCheckProgress = (
  * clean; undefined when it could not run at all (an `error`) or did not say.
  */
 export const checkRounds = (answer: Json): number | undefined => {
-	if (!isObj(answer)) return undefined;
+	if (!isJsonObject(answer)) return undefined;
 	const { failing, rounds } = answer;
 	if (typeof failing !== 'number') return failedResult(answer) ? undefined : 0;
 	if (failing === 0) return 0;
@@ -82,7 +82,7 @@ export class CallGuard {
 		if (error !== undefined) {
 			this.failed++;
 			if (!skipped || this.lastError === '') this.lastError = error;
-			if (script && isObj(result) && typeof result['limit'] === 'string') {
+			if (script && isJsonObject(result) && typeof result['limit'] === 'string') {
 				// another tool's success cannot make this same workload fit
 				this.#failures.set(key, AGENT_LIMITS.sameFailure);
 				this.#called.delete(key);

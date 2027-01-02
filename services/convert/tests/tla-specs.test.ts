@@ -5,6 +5,6 @@ import { describePlatformTlaSpecs } from '../../../packages/fuselage-cli/src/ver
 describePlatformTlaSpecs({
 	label: 'Convert service',
 	testFileUrl: import.meta.url,
-	minSpecs: 1,
+	minSpecs: 2,
 	suite: { describe, expect, it }
 });

@@ -18,8 +18,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Check for changes': '检查更改',
 	'The tools appear once this server is connected.': '连接此服务器后会显示工具。',
 	'This server lists no tools.': '此服务器未列出任何工具。',
-	'Norbius is offered no new tool, and asks before a changed one, until you have looked at it.':
-		'在您查看之前，Norbius 不会使用新增的工具，使用已更改的工具前会先询问。',
+	'Norbius uses no new or changed tool until it is approved.':
+		'新增或已更改的工具在批准之前，Norbius 不会使用。',
 	'Reads only': '只读',
 	Changed: '已更改',
 	'Ask first': '先询问',
@@ -391,8 +391,10 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'You do not have permission to do this. Ask an administrator if you need it.':
 		'您没有权限执行此操作。如有需要，请联系管理员。',
 	'This record is locked and cannot be changed.': '此记录已锁定，无法修改。',
-	'This record is waiting for approval. Only {who} may change it until that is decided.':
-		'此记录正在等待审批。审批完成前，只有{who}可以修改。',
+	'This record is waiting for approval and cannot be changed until that is decided. {approvers} can request changes.':
+		'此记录正在等待审批，审批完成前无法修改。{approvers}可以要求修改。',
+	'Changes were requested on this record. Only {who} can make them.':
+		'此记录已被要求修改，只有{who}可以修改。',
 	'This file is not accepted here: {accept}, up to {max}.':
 		'此处不接受该文件：仅限{accept}，最大 {max}。',
 	'any file': '任意文件',
@@ -424,6 +426,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Another record already has this value. Change it and try again.':
 		'已有另一条记录使用此值。请修改后重试。',
 	'This decision needs a reason.': '请说明此决定的原因。',
+	'Whoever asked for this can no longer change it. Approve or reject it instead.':
+		'申请人已无法修改此申请。请批准或驳回。',
 	'A team cannot sit under itself.': '团队不能隶属于自身。',
 	'A display name must have 1–120 characters.': '显示名称须为 1 至 120 个字符。',
 	'A member must be staff or external.': '成员须为员工或外部人员。',
@@ -858,6 +862,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Add a reason for this decision.': '请说明此决定的原因。',
 	'Changes requested · Your changes are needed': '已要求修改 · 等待您修改',
 	'Changes requested · Awaiting the requester': '已要求修改 · 等待申请人',
+	'Changes requested · The requester can no longer make them': '已要求修改 · 申请人已无法修改',
 	'Pending · {name} (step {step} of {total})': '待审批 · {name}（第 {step}/{total} 步）',
 	Resend: '重新发送',
 	'Respond now': '立即回复',
@@ -1375,18 +1380,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'+65 9123 4567': '+65 9123 4567',
 	'@username': '@username',
 	'Handle or user ID': '账号或用户 ID',
-	'No senders': '无发件人',
-	'DMs off': '已关闭私信',
-	'No senders selected': '未选择发件人',
-	'No DMs selected': '未选择私信',
-	'Groups off': '已关闭群组',
-	'No groups selected': '未选择群组',
-	'{count} sender rule': '{count} 条发件人规则',
-	'{count} sender rules': '{count} 条发件人规则',
-	'{count} DM rule': '{count} 条私信规则',
-	'{count} DM rules': '{count} 条私信规则',
-	'{count} group': '{count} 个群组',
-	'{count} groups': '{count} 个群组',
 	'Saving…': '正在保存…',
 	Add: '添加',
 	'What gets through': '放行哪些消息',
@@ -1408,8 +1401,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 		'没有说明时，只放行包含上述字词的消息及其后续消息。',
 	'Without a description, everything else gets through.': '没有说明时，其他消息全部放行。',
 	Except: '除外',
-	'{count} sender left out': '排除 {count} 位发件人',
-	'{count} senders left out': '排除 {count} 位发件人',
 	'Choose how to connect': '选择连接方式',
 	'Choose another method': '换一种方式',
 	'Provider console': '服务商控制台',
@@ -1529,6 +1520,17 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Live voice session reached its 15-minute limit.': '实时语音会话已达到 15 分钟上限。',
 	'Live voice closed after being idle.': '实时语音因长时间空闲已关闭。',
 	'Workspace access changed; live voice closed.': '工作区访问权限已变更，实时语音已关闭。',
+	'Workspace credit limit reached or access is paused for billing.':
+		'工作区已达到信用额度上限，或因账单问题已暂停。',
+	'Voice calls are not set up for this workspace.': '此工作区尚未设置语音通话。',
+	'This voice model is not available. Choose another and try again.':
+		'此语音模型不可用。请选择其他模型后重试。',
+	'Live voice works only in the live workspace.': '实时语音仅可在线上工作区中使用。',
+	'Live voice is only for staff of this workspace.': '实时语音仅供此工作区的员工使用。',
+	'Stop previewing to use live voice.': '请先停止预览，再使用实时语音。',
+	'You are no longer a member of this workspace.': '您已不再是此工作区的成员。',
+	'This workspace has been suspended.': '此工作区已被停用。',
+	'This workspace is being updated. It is back in a moment.': '此工作区正在更新，稍后即可恢复。',
 	'Message cannot be empty.': '消息不能为空。',
 	Auto: '自动',
 	'Hold Space': '按住空格',
@@ -2157,8 +2159,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Audit trail & runtime logs': '审计记录与运行日志',
 	'Author a Markdown skill that Norbius loads in your personal sessions.':
 		'编写一个 Markdown 技能，供 Norbius 在您的个人会话中加载。',
-	'Author a workspace skill under src/agent/skills/ in Foundry.':
-		'在构建工坊的 src/agent/skills/ 目录下编写工作区技能。',
+	'Author a workspace skill at src/agent/skill/<name>/+skill.md in Foundry.':
+		'在构建工坊的 src/agent/skill/<name>/+skill.md 中编写工作区技能。',
 	Authored: '自主编写',
 	Authoring: '编写方式',
 	'Auto-translate marked records': '自动翻译已标记的记录',
@@ -2206,8 +2208,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Could not save the tool rule.': '无法保存工具规则。',
 	'Create a personal skill, or ask Norbius to remember a repeatable workflow.':
 		'创建个人技能，或让 Norbius 记住可复用的工作流程。',
-	'Create a workspace skill under src/agent/skills/ in Foundry.':
-		'在构建工坊的 src/agent/skills/ 下创建工作区技能。',
+	'Create a workspace skill at src/agent/skill/<name>/+skill.md in Foundry.':
+		'在构建工坊的 src/agent/skill/<name>/+skill.md 中创建工作区技能。',
 	'Create an envoy and attach a connected workspace channel.':
 		'创建渠道助手并绑定一个已连接的工作区渠道。',
 	'Create in Foundry': '在构建工坊中创建',
@@ -2424,8 +2426,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Sign out all members': '退出所有成员',
 	'Sign out all members?': '退出所有成员？',
 	Size: '大小',
-	'Skills authored in this workspace’s source under src/agent/skills/.':
-		'在此工作区源码 src/agent/skills/ 下编写的技能。',
+	'Skills authored in this workspace’s source at src/agent/skill/<name>/+skill.md.':
+		'在此工作区源码 src/agent/skill/<name>/+skill.md 中编写的技能。',
 	'Skills you authored or Norbius learned for your personal workflows.':
 		'您自行编写或 Norbius 为您的个人工作流学习到的技能。',
 	'Smart message triage': '消息智能分流',
@@ -2452,7 +2454,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 		'此主机未配置系统 1 模型。在绑定模型前，连发消息合并、渠道助手智能分流和渠道消息筛选均处于未启用状态。',
 	'This is already the workspace’s current handle.': '这已经是工作区当前的标识。',
 	'This policy grants no model reads or writes.': '此策略未授予任何模型的读取或写入权限。',
-	'This tool changed since it was last approved.': '此工具自上次批准后已发生更改。',
+	'This tool changed since it was approved. Norbius does not use it until you approve it again.':
+		'此工具自批准后已发生更改。在您再次批准之前，Norbius 不会使用它。',
 	'This tool is new and hidden from Norbius until approved.':
 		'此为新增工具，批准前对 Norbius 隐藏。',
 	'This tool is no longer advertised by the server.': '服务器已不再提供此工具。',
@@ -2564,6 +2567,27 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Record changes (act)': '记录变更（act）',
 	'Page & data reads (read)': '页面与数据读取（read）',
 	'Norbius turns (agent)': 'Norbius 对话轮次（agent）',
+	// Norbius's fixed replies (`FIXED`, `ANSWERED`, engine/agent/replies.ts)
+	'I could not finish this request because a service it needs did not answer. Please try again later.':
+		'所需的服务没有响应，我无法完成此请求。请稍后重试。',
+	'Sorry, I could not finish that: something went wrong on my side. Please send it again in a moment.':
+		'抱歉，我这边出了问题，未能完成。请稍后重新发送。',
+	'The assistant is not available to you here.': '您无法在此处使用助手。',
+	'I could not act for this message: its sender no longer has access.':
+		'我无法处理这条消息：发送者已没有访问权限。',
+	'I stopped here: the checks kept failing after several attempts, so the change is not finished. Tell me what to try next.':
+		'我在此停下：多次尝试后检查仍未通过，因此更改尚未完成。请告诉我接下来该尝试什么。',
+	'I stopped here: the data this needs kept failing to load, so I have no answer. Try rephrasing, or ask me what data is available.':
+		'我在此停下：所需的数据一直无法加载，因此没有答案。请换个说法，或问我有哪些可用数据。',
+	'I could not put an answer together for this request. Please try again or rephrase it.':
+		'我未能就此请求给出答案。请重试或换个说法。',
+	'I stopped here: the assistant reached its spending limit for this month. An administrator can raise it in Settings.':
+		'我在此停下：助手已达到本月限额。管理员可以在“设置”中提高限额。',
+	'Work was interrupted. Some changes may have gone through. Check what was saved before retrying.':
+		'工作已中断，部分更改可能已经生效。重试前请检查已保存的内容。',
+	'This conversation is too long for the model and could not be compacted further. Start a fresh conversation (or run /compact), then ask again: the work already done stays in the workspace.':
+		'此对话对模型来说过长，且无法进一步压缩。请开始新对话（或运行 /compact），然后重新提问：已完成的工作会保留在工作区中。',
+	'This was already answered.': '此请求已有人答复。',
 	'File uploads (upload)': '文件上传（upload）',
 	'Document conversions (convert)': '文档转换（convert）',
 	'Anonymous registrations (register)': '匿名访客注册（register）',
@@ -2583,6 +2607,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	unpaired: '未配对',
 	'Linked & referenced issues': '关联与被引用的问题',
 	'Change workspace theme': '更改工作区主题',
+	'Change administrator alerts': '更改管理员告警设置',
 	'Theme presets': '主题预设',
 	Customized: '已自定义',
 	'Pick a starting preset or tune surfaces, accent, radius, and CSS tokens live. Norbius can also adjust the theme on request.':

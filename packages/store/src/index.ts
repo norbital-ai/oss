@@ -13,7 +13,6 @@ export {
 	type FieldInfo,
 	type ModelInfo,
 	type ExposureInfo,
-	type QueryInfo,
 	type Catalog,
 	SEARCH_COLUMN,
 	RECORD_LABEL_COLUMN,
@@ -25,7 +24,6 @@ export {
 	SYSTEM_COLUMN_SET,
 	KindSpec,
 	computed_field,
-	CatalogTable,
 	CatalogExposure,
 	DEFAULT_QUERY,
 	exposure_of
@@ -41,7 +39,6 @@ export {
 	decode_view,
 	page,
 	UNSORTABLE,
-	SORTABLE_SYSTEM,
 	order,
 	select,
 	read,
@@ -58,8 +55,6 @@ export {
 	type SyncStatus,
 	type Var,
 	type Operand,
-	type Arg,
-	type Cmp,
 	type Pred,
 	type Order,
 	type SelectIR,
@@ -78,10 +73,10 @@ export {
 	type Id,
 	type InstantPeriod,
 	type Json,
-	type Offset,
 	type RecordRef,
 	type Vector
 } from './values.ts';
+export { isJsonList, isJsonObject } from './values-pure.ts';
 export {
 	compile,
 	compile_gets,
@@ -97,7 +92,6 @@ export {
 	where_sql,
 	type Compiled,
 	type CompileOptions,
-	type CompileTemplate,
 	type ParamSpec,
 	type Probe,
 	type RebindInput,
@@ -112,19 +106,17 @@ export {
 	judge,
 	matchLike,
 	standing,
-	type Asked,
 	type JudgeEnv,
 	type KeyTupleComparison,
-	type Standing,
 	type Stored,
 	type StoredRow,
 	type World
 } from './read/semantics.kernel.ts';
 export { world_of } from './read/world.ts';
 export type { Way } from './read/plan.kernel.ts';
-export { shareKey, telling, toldRows, toldValue, type Told } from './read/share.kernel.ts';
-export { database_value, cells, comparable } from './read/values.ts';
-export { type Binder, type OwnPredOptions, own_pred_sql } from './write/predicate.ts';
+export { shareKey, telling, toldRows, toldValue } from './read/share.kernel.ts';
+export { database_value, cells } from './read/values.ts';
+export { type Binder, own_pred_sql } from './write/predicate.ts';
 export { FieldSpec } from './lang/kind.ts';
 export {
 	type Expr,
@@ -161,10 +153,11 @@ export {
 	SquashReceipt,
 	MigrationLock,
 	MIGRATIONS_TABLE,
-	MIGRATION_ROLE,
+	migration_role_prepare,
 	MIGRATION_ROLE_PREPARE,
 	MIGRATION_ROLE_ENTER,
 	MIGRATION_ROLE_EXIT,
+	migration_search_path,
 	is_extension_statement,
 	record_applied,
 	APPLIED,
@@ -176,11 +169,8 @@ export {
 	lock_of,
 	check_file,
 	check_file_with,
-	archive_of,
 	physical_hash,
-	type PhysicalDefinitions,
 	read_physical_definitions,
-	check_squash_sources,
 	verify_squash,
 	pending,
 	migration_status,

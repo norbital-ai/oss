@@ -2,7 +2,6 @@ import {
 	Array as Arr,
 	Cause,
 	Clock,
-	Context,
 	Deferred,
 	Effect,
 	Exit,
@@ -64,6 +63,7 @@ import {
 	type CommitLogCapture,
 	type CommitLogState
 } from './commit-log.kernel.ts';
+import { hasRoom, serve } from './connections.kernel.ts';
 import { changedColumns, viewReads, type Columns, type Reads as LeafReads } from './fields.ts';
 import { probe, type Ask } from './probe.ts';
 import { syncAt, type Judged } from './deliveries.ts';
@@ -85,10 +85,6 @@ export type LiveHubOptions = {
 	/** Optional cross-node broadcast hook fired on local `publish(captured)`, never on `ingestDelta`. */
 	readonly onDelta?: ((captured: readonly Captured[]) => void) | undefined;
 };
-/** Optional ambient delta hook for `LiveHubLive` consumers that prefer layer-provided wiring. */
-export const LiveHubDeltaHook = Context.Reference<
-	((captured: readonly Captured[]) => void) | undefined
->('fuselage/LiveHubDeltaHook', { defaultValue: () => undefined });
 
 const bytesOf = (text: string) => Buffer.byteLength(text);
 const jsonBytes = (value: unknown) => bytesOf(JSON.stringify(value));
@@ -379,8 +375,7 @@ export const liveHub = (
 			const reader = yield* Reads;
 			const db = yield* TenantDb;
 			const generation = yield* Scope.Scope;
-			const contextHook = yield* LiveHubDeltaHook;
-			const onDelta = options?.onDelta ?? contextHook;
+			const onDelta = options?.onDelta;
 			const bindings = Clock.currentTimeMillis.pipe(
 				Effect.map((at) => bindingsAt(at, manifest.workspace.tz))
 			);
@@ -1560,11 +1555,10 @@ export const liveHub = (
 									if (discard) Queue.shutdownUnsafe(frames);
 								}
 							};
-							if (conns.size >= LIVE.maxConnections) {
-								const oldest = conns.keys().next().value;
-								if (oldest !== undefined) yield* disconnect(oldest, true);
+							if (!serve(conns, id, conn, LIVE.maxConnections)) {
+								yield* Scope.close(scope, Exit.void);
+								return Stream.empty;
 							}
-							conns.set(id, conn);
 							enlist(conn);
 							yield* sent(conn, say(conn, { t: 'hello', conn: id, v: routed, epoch: hubEpoch }));
 							yield* Effect.addFinalizer(() => disconnect(id));
@@ -1577,6 +1571,7 @@ export const liveHub = (
 							);
 						})
 					),
+				room: Effect.sync(() => hasRoom(conns, LIVE.maxConnections)),
 				authorityOf: (id) => Effect.sync(() => Option.fromNullishOr(conns.get(id)?.authority)),
 				register: Effect.fn('Live.register')(function* (
 					connId: string,

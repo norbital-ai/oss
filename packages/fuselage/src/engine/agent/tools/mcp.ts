@@ -1,43 +1,81 @@
 // `mcp`: a call of a tool of the MCP servers the workspace's administrator added. One tool of the model's own for all of
 // them, whatever they hold: the catalogue names each server on one line, and `describe_workspace` answers what a server
 // or a tool of it takes.
+import { isJsonObject } from '@norbital-ai/store';
 import { Effect, Predicate } from 'effect';
 import type { Json } from '../../../decl/values.ts';
 import type { ToolAnswer } from '../ai.ts';
-import { isObj } from '../json.ts';
-import { type McpTool, toolAnswer } from '../mcp.ts';
+import {
+	approver,
+	awaiting,
+	isListed,
+	type ListedTool,
+	type McpTool,
+	silence,
+	toolAnswer
+} from '../mcp.ts';
 import type { McpServerLine } from './catalogue.ts';
 import type { Consent } from './consent.ts';
 import { mcpTool } from './definitions.ts';
 import { before, err, ok, validatorFor } from './helpers.ts';
 import type { AddTool, ToolContext } from './types.ts';
 
-/** Each server with the names of its tools, in one order whatever order it lists them in: its line reads the same every turn. */
-export const mcpServersOf = (tools: readonly McpTool[]): readonly McpServerLine[] =>
-	[...Map.groupBy(tools, ({ server }) => server)].flatMap(([server, held]) => {
-		const [first] = held;
-		return first === undefined
-			? []
-			: [{ server, label: first.label, tools: held.map(({ name }) => name).sort() }];
+/** A server's tools that wait for their approval: how many are new and how many changed, their names, and who approves. */
+const waitingOf = (held: readonly McpTool[]): McpServerLine['waiting'] => {
+	const waiting = held.filter((one) => one._tag === 'Waiting'),
+		[first] = waiting;
+	if (first === undefined) return undefined;
+	const counted = (['new', 'changed'] as const).flatMap((state) => {
+		const count = waiting.filter((one) => one.state === state).length;
+		return count === 0 ? [] : [`${count} ${state}`];
 	});
+	return {
+		said: counted.join(', '),
+		names: waiting.map(({ name }) => name).sort(),
+		once: approver(first)
+	};
+};
+/** Each server that answered with the names of its tools, in one order whatever order it lists them in: its line reads the same every turn. */
+export const mcpServersOf = (tools: readonly McpTool[]): readonly McpServerLine[] =>
+	[
+		...Map.groupBy(
+			tools.filter((tool) => tool._tag !== 'Silent'),
+			({ server }) => server
+		)
+	].flatMap(([server, held]) => {
+		const [first] = held;
+		if (first === undefined) return [];
+		const names = held.filter(isListed).map(({ name }) => name);
+		return [{ server, label: first.label, tools: names.sort(), waiting: waitingOf(held) }];
+	});
+/** The lines of the servers that did not answer, by catalogue key, for a conversation told no other line of them yet. */
+export const silentLines = (tools: readonly McpTool[]): Readonly<Record<string, string>> =>
+	Object.fromEntries(
+		tools.flatMap((one) =>
+			one._tag === 'Silent'
+				? [[`mcp:${one.server}`, `${one.server} (${one.label}) — does not answer now`] as const]
+				: []
+		)
+	);
 
+const noServer = (tools: readonly McpTool[], server: string): string =>
+	`No MCP server '${server}'. Yours: ${[...new Set(tools.map((one) => one.server))].join(', ') || 'none'}.`;
 /** The one tool a server's name and its own mean, or why there is none: connections that share a name are never picked between. */
-const named = (tools: readonly McpTool[], server: string, name: string): McpTool | string => {
+const named = (tools: readonly McpTool[], server: string, name: string): ListedTool | string => {
 	const held = tools.filter((tool) => tool.server === server);
-	const [tool, other] = held.filter((one) => one.name === name);
+	const [tool, other] = held.filter(isListed).filter((one) => one.name === name);
 	if (other !== undefined)
 		return `Two connections are named '${server}': an administrator renames one of them in Settings.`;
 	if (tool !== undefined) return tool;
+	if (held.some((one) => one._tag === 'Silent')) return silence(server);
+	const waiting = held.filter((one) => one._tag === 'Waiting').find((one) => one.name === name);
+	if (waiting !== undefined) return awaiting(waiting);
 	return held.length === 0
-		? `No MCP server '${server}'. Yours: ${
-				mcpServersOf(tools)
-					.map((one) => one.server)
-					.join(', ') || 'none'
-			}.`
+		? noServer(tools, server)
 		: `${server} has no tool '${name}': describe_workspace 'mcp:${server}' lists its tools.`;
 };
 /** A tool whole, as its server describes it and its input. */
-const toolCard = ({ server, name, description, input }: McpTool): string =>
+const toolCard = ({ server, name, description, input }: ListedTool): string =>
 	`mcp { server: ${JSON.stringify(server)}, tool: ${JSON.stringify(name)}, input } — ${description.trim()}\ninput: ${JSON.stringify(input)}`;
 
 /** As many of a server's tools as one answer lists: words after the server's name narrow the rest. */
@@ -57,11 +95,14 @@ export function mcpReport(all: readonly McpTool[], asked: string): string {
 		const tool = named(all, server, subject.slice(dot + 1));
 		return typeof tool === 'string' ? tool : toolCard(tool);
 	}
-	const tools = all
-		.filter((tool) => tool.server === server)
-		.toSorted((a, b) => Number(a.name > b.name) - Number(a.name < b.name));
-	const [first] = tools;
-	if (first === undefined) return `No MCP server named '${server}' that you can use.`;
+	const held = all.filter((tool) => tool.server === server),
+		waiting = waitingOf(held),
+		tools = held
+			.filter(isListed)
+			.toSorted((a, b) => Number(a.name > b.name) - Number(a.name < b.name));
+	const [first] = held;
+	if (first === undefined) return noServer(all, server);
+	if (held.every((one) => one._tag === 'Silent')) return silence(server);
 	const wanted = words.map((word) => word.toLowerCase());
 	const matched = tools.filter(({ name, description }) => {
 		const text = `${name} ${description}`.toLowerCase();
@@ -78,14 +119,19 @@ export function mcpReport(all: readonly McpTool[], asked: string): string {
 			? [
 					`${more} more: put words after the server's name to narrow them ('mcp:${server} <words>').`
 				]
-			: [])
+			: []),
+		...(waiting === undefined
+			? []
+			: [
+					`${waiting.said}, waiting for approval: ${waiting.names.join(', ')}. Each runs once ${waiting.once}.`
+				])
 	].join('\n');
 }
 
 /** Calls a tool with input its server's own schema admits; `hold` is the person's yes, where the tool asks for one. */
 export const useTool = Effect.fnUntraced(function* (
 	x: ToolContext,
-	tool: McpTool,
+	tool: ListedTool,
 	given: Json | undefined,
 	hold: (input: Json) => ToolAnswer | undefined
 ) {
@@ -93,7 +139,7 @@ export const useTool = Effect.fnUntraced(function* (
 		return err(`${tool.name} of ${tool.label} declares no input.`);
 	const input = validatorFor(x.validators, tool.input)(given);
 	if (typeof input === 'string') return err(`${input}\n${toolCard(tool)}`);
-	if (!isObj(input)) return err('input is an object.');
+	if (!isJsonObject(input)) return err('input is an object.');
 	const held = tool.ask ? hold(input) : undefined;
 	if (held) return held;
 	const answer = toolAnswer(tool, yield* x.mcp.call(tool, input, x.authority));
@@ -102,7 +148,7 @@ export const useTool = Effect.fnUntraced(function* (
 });
 
 export function bindMcp(x: ToolContext, add: AddTool, consent: Consent): void {
-	if (x.mode !== 'agent' || x.child || x.mcpTools.length === 0) return;
+	if (x.child || x.mcpTools.length === 0) return;
 	add(mcpTool, function* (asked) {
 		const tool = named(x.mcpTools, asked.server, asked.tool);
 		if (typeof tool === 'string') return err(tool);

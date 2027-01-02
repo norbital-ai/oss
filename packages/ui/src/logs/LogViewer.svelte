@@ -168,6 +168,7 @@ split/inline `<LogInspector>`.
 	let frozenRows = $state<readonly LogViewerEntry[] | null>(null);
 
 	const wide = $derived(rootWidth >= 896);
+	const stacked = $derived(rootWidth > 0 && rootWidth < 540);
 
 	// 300ms canceling debounce (auto-cleared on each keystroke or unmount).
 	const runSearch = use_debounce((next: string) => {
@@ -502,16 +503,19 @@ split/inline `<LogInspector>`.
 			/>
 		{/if}
 		{#if controls !== undefined}
-			<div class="flex shrink-0 items-center gap-1.5">{@render controls()}</div>
+			<div class="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">{@render controls()}</div>
 		{/if}
 		<div
-			class="flex h-8 min-w-36 flex-1 items-center gap-1.5 rounded-sm border border-border-control bg-surface-input px-2 focus-within:border-ring/70"
+			class="flex h-8 min-w-36 flex-1 items-center gap-1.5 rounded-sm border border-border-control bg-surface-input px-2 focus-within:border-ring/70 pointer-coarse:min-h-9"
 		>
 			<Icon icon="lucide:search" class="size-3.5 shrink-0 text-muted-foreground" />
 			<input
 				bind:this={searchEl}
 				bind:value={query}
-				type="text"
+				type="search"
+				inputmode="search"
+				enterkeyhint="search"
+				autocomplete="off"
 				placeholder={search_placeholder ??
 					t('logSearchPlaceholder').replace('{n}', String(displayRows.length))}
 				aria-label={t('search')}
@@ -521,7 +525,7 @@ split/inline `<LogInspector>`.
 			{#if query !== ''}
 				<button
 					type="button"
-					class="grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+					class="hit-expand [--hit-target:0px] grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground active:bg-accent"
 					aria-label={t('clear')}
 					onclick={() => {
 						query = '';
@@ -541,7 +545,7 @@ split/inline `<LogInspector>`.
 				data-log-live
 				onclick={toggleLive}
 				class={cn(
-					'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-sm border px-2 text-xs font-medium transition-colors',
+					'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-sm border px-2 text-xs font-medium transition-colors active:scale-[0.98] pointer-coarse:min-h-9',
 					live
 						? 'border-tone-success-border bg-tone-success-bg text-tone-success-text'
 						: 'border-border bg-card text-muted-foreground hover:bg-surface-hover hover:text-foreground'
@@ -560,7 +564,7 @@ split/inline `<LogInspector>`.
 		{#if on_refresh !== undefined}
 			<button
 				type="button"
-				class="grid size-8 shrink-0 place-items-center rounded-sm border border-border bg-card text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground disabled:opacity-45"
+				class="grid size-8 shrink-0 place-items-center rounded-sm border border-border bg-card text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground active:scale-[0.98] disabled:opacity-45 pointer-coarse:min-h-9 pointer-coarse:min-w-9"
 				aria-label={t('logRefresh')}
 				title={t('logRefresh')}
 				disabled={loading}
@@ -581,7 +585,7 @@ split/inline `<LogInspector>`.
 					<button
 						{...props}
 						type="button"
-						class="grid size-8 shrink-0 place-items-center rounded-sm border border-border bg-card text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+						class="grid size-8 shrink-0 place-items-center rounded-sm border border-border bg-card text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground active:scale-[0.98] pointer-coarse:min-h-9 pointer-coarse:min-w-9"
 						aria-label={t('logOptions')}
 						title={t('logOptions')}
 						data-log-options
@@ -590,7 +594,10 @@ split/inline `<LogInspector>`.
 					</button>
 				{/snippet}
 			</Popover.Trigger>
-			<Popover.Content align="end" class="flex w-56 flex-col gap-2.5 p-2.5 text-xs">
+			<Popover.Content
+				align="end"
+				class="flex w-56 max-w-[calc(100vw-1rem)] flex-col gap-2.5 p-2.5 text-xs"
+			>
 				<div class="flex flex-col gap-1">
 					<span class="text-micro font-medium text-muted-foreground">{t('logTimeFormat')}</span>
 					<div class="grid grid-cols-1 gap-0.5">
@@ -598,7 +605,7 @@ split/inline `<LogInspector>`.
 							<button
 								type="button"
 								class={cn(
-									'flex items-center justify-between rounded-sm px-2 py-1 text-left transition-colors hover:bg-surface-hover',
+									'flex items-center justify-between rounded-sm px-2 py-1 text-left transition-colors hover:bg-surface-hover pointer-coarse:min-h-9',
 									timeFormat === val && 'bg-surface-active font-medium text-foreground'
 								)}
 								onclick={() => (timeFormat = val)}
@@ -619,7 +626,7 @@ split/inline `<LogInspector>`.
 						<button
 							type="button"
 							class={cn(
-								'rounded-sm border border-border px-2 py-1 text-center transition-colors hover:bg-surface-hover',
+								'rounded-sm border border-border px-2 py-1 text-center transition-colors hover:bg-surface-hover pointer-coarse:min-h-9',
 								!wrapLines && 'bg-surface-active font-medium text-foreground'
 							)}
 							onclick={() => (wrapLines = false)}>{t('logWrapSingle')}</button
@@ -627,7 +634,7 @@ split/inline `<LogInspector>`.
 						<button
 							type="button"
 							class={cn(
-								'rounded-sm border border-border px-2 py-1 text-center transition-colors hover:bg-surface-hover',
+								'rounded-sm border border-border px-2 py-1 text-center transition-colors hover:bg-surface-hover pointer-coarse:min-h-9',
 								wrapLines && 'bg-surface-active font-medium text-foreground'
 							)}
 							onclick={() => (wrapLines = true)}>{t('logWrapMulti')}</button
@@ -641,7 +648,7 @@ split/inline `<LogInspector>`.
 						<button
 							type="button"
 							class={cn(
-								'rounded-sm border border-border px-2 py-1 text-center transition-colors hover:bg-surface-hover',
+								'rounded-sm border border-border px-2 py-1 text-center transition-colors hover:bg-surface-hover pointer-coarse:min-h-9',
 								sortOrder === 'newest' && 'bg-surface-active font-medium text-foreground'
 							)}
 							onclick={() => (sortOrder = 'newest')}>{t('logSortNewest')}</button
@@ -649,7 +656,7 @@ split/inline `<LogInspector>`.
 						<button
 							type="button"
 							class={cn(
-								'rounded-sm border border-border px-2 py-1 text-center transition-colors hover:bg-surface-hover',
+								'rounded-sm border border-border px-2 py-1 text-center transition-colors hover:bg-surface-hover pointer-coarse:min-h-9',
 								sortOrder === 'oldest' && 'bg-surface-active font-medium text-foreground'
 							)}
 							onclick={() => (sortOrder = 'oldest')}>{t('logSortOldest')}</button
@@ -661,7 +668,7 @@ split/inline `<LogInspector>`.
 					<span class="mb-0.5 text-micro font-medium text-muted-foreground">{t('logExport')}</span>
 					<button
 						type="button"
-						class="flex items-center gap-2 rounded-sm px-2 py-1 text-left transition-colors hover:bg-surface-hover"
+						class="flex items-center gap-2 rounded-sm px-2 py-1 text-left transition-colors hover:bg-surface-hover pointer-coarse:min-h-9"
 						onclick={copyJsonl}
 					>
 						<Icon icon="lucide:copy" class="size-3.5 text-muted-foreground" />
@@ -669,7 +676,7 @@ split/inline `<LogInspector>`.
 					</button>
 					<button
 						type="button"
-						class="flex items-center gap-2 rounded-sm px-2 py-1 text-left transition-colors hover:bg-surface-hover"
+						class="flex items-center gap-2 rounded-sm px-2 py-1 text-left transition-colors hover:bg-surface-hover pointer-coarse:min-h-9"
 						onclick={downloadJsonl}
 					>
 						<Icon icon="lucide:download" class="size-3.5 text-muted-foreground" />
@@ -677,7 +684,7 @@ split/inline `<LogInspector>`.
 					</button>
 					<button
 						type="button"
-						class="flex items-center gap-2 rounded-sm px-2 py-1 text-left transition-colors hover:bg-surface-hover"
+						class="flex items-center gap-2 rounded-sm px-2 py-1 text-left transition-colors hover:bg-surface-hover pointer-coarse:min-h-9"
 						onclick={downloadCsv}
 					>
 						<Icon icon="lucide:file-spreadsheet" class="size-3.5 text-muted-foreground" />
@@ -714,7 +721,7 @@ split/inline `<LogInspector>`.
 						/>
 						<button
 							type="button"
-							class="text-muted-foreground transition-colors hover:text-foreground"
+							class="hit-expand [--hit-target:0px] text-muted-foreground transition-colors hover:text-foreground active:text-foreground"
 							aria-label={msg(words, 'view.removeFilter')}
 							onclick={() => filter.view.setRows(filter.view.rows.filter((_, idx) => idx !== i))}
 						>
@@ -725,7 +732,7 @@ split/inline `<LogInspector>`.
 			{/each}
 			<button
 				type="button"
-				class="text-xs text-muted-foreground transition-colors hover:text-foreground"
+				class="hit-expand [--hit-target:0px] text-xs text-muted-foreground transition-colors hover:text-foreground active:text-foreground"
 				onclick={() => filter.view.clear()}
 			>
 				{msg(words, 'view.clearAll')}
@@ -795,7 +802,7 @@ split/inline `<LogInspector>`.
 					type="button"
 					onclick={flushBuffered}
 					data-log-buffered
-					class="absolute top-9 left-1/2 z-20 inline-flex h-7 -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-popover px-3 font-mono text-xs font-medium text-foreground shadow-deep transition-colors hover:bg-surface-hover"
+					class="absolute top-9 left-1/2 z-20 inline-flex h-7 -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-popover px-3 font-mono text-xs font-medium text-foreground shadow-deep transition-colors hover:bg-surface-hover active:scale-[0.98] pointer-coarse:min-h-9"
 				>
 					<span>{t('logNewCount').replace('{n}', String(bufferedCount))}</span>
 					<span aria-hidden="true">{sortOrder === 'newest' ? '↑' : '↓'}</span>
@@ -810,19 +817,21 @@ split/inline `<LogInspector>`.
 				class="min-h-0 flex-1 overflow-auto [overflow-anchor:none]"
 				data-log-viewport
 			>
-				<!-- Sticky compact column header -->
-				<div
-					class="sticky top-0 z-10 grid h-7 items-center gap-x-2.5 border-b border-border bg-muted/40 px-2.5 text-micro font-medium text-muted-foreground backdrop-blur-xs"
-					style:grid-template-columns={gridTemplate}
-					data-log-header
-				>
-					<span>{t('logColTime')}</span>
-					<span>{t('logColLevel')}</span>
-					{#each visibleColumns as col (col.key)}
-						<span class="truncate">{col.label}</span>
-					{/each}
-					<span>{t('logColMessage')}</span>
-				</div>
+				{#if !stacked}
+					<!-- Sticky compact column header -->
+					<div
+						class="sticky top-0 z-10 grid h-7 items-center gap-x-2.5 border-b border-border bg-muted/40 px-2.5 text-micro font-medium text-muted-foreground backdrop-blur-xs"
+						style:grid-template-columns={gridTemplate}
+						data-log-header
+					>
+						<span>{t('logColTime')}</span>
+						<span>{t('logColLevel')}</span>
+						{#each visibleColumns as col (col.key)}
+							<span class="truncate">{col.label}</span>
+						{/each}
+						<span>{t('logColMessage')}</span>
+					</div>
+				{/if}
 
 				{#if displayRows.length === 0}
 					<div class="p-4">
@@ -843,56 +852,114 @@ split/inline `<LogInspector>`.
 							{@const ts = formatLogTime(row.at, timeFormat, locale, nowMs)}
 							{@const isSelected = selectedId === row.id}
 							<div {@attach win.measure(row.id)}>
-								<button
-									type="button"
-									data-log-level={row.level}
-									data-log-tone={tone}
-									data-log-selected={isSelected ? 'true' : undefined}
-									aria-expanded={isSelected}
-									onclick={() => (selectedId = isSelected ? null : row.id)}
-									style:grid-template-columns={gridTemplate}
-									class={cn(
-										'grid w-full items-start gap-x-2.5 border-b border-border/50 px-2.5 py-1 text-left font-mono text-xs leading-5 tabular-nums transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
-										ROW_TONE[tone],
-										isSelected && 'bg-surface-active'
-									)}
-								>
-									<time datetime={ts.iso} title={ts.title} class="whitespace-nowrap">
-										{#if ts.date !== ''}<span class="mr-1.5 text-muted-foreground">{ts.date}</span
-											>{/if}<span class="text-foreground">{ts.time}</span>
-									</time>
-									<span class={cn('font-medium uppercase', TAG_TONE[tone])}>{tag}</span>
-									{#each visibleColumns as col (col.key)}
-										<span class="truncate text-muted-foreground" title={columnValue(row, col.key)}>
-											{columnValue(row, col.key)}
+								{#if stacked}
+									<button
+										type="button"
+										data-log-level={row.level}
+										data-log-tone={tone}
+										data-log-selected={isSelected ? 'true' : undefined}
+										data-log-stacked="true"
+										aria-expanded={isSelected}
+										onclick={() => (selectedId = isSelected ? null : row.id)}
+										class={cn(
+											'flex w-full flex-col gap-0.5 border-b border-border/50 px-2.5 py-2 text-left font-mono text-xs leading-5 tabular-nums transition-colors active:bg-surface-active/70 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring pointer-coarse:min-h-11',
+											ROW_TONE[tone],
+											isSelected && 'bg-surface-active'
+										)}
+									>
+										<span class="flex w-full min-w-0 items-center gap-2 text-micro">
+											<time
+												datetime={ts.iso}
+												title={ts.title}
+												class="shrink-0 whitespace-nowrap text-muted-foreground"
+											>
+												{ts.time}
+											</time>
+											<span class={cn('shrink-0 font-semibold uppercase', TAG_TONE[tone])}
+												>{tag}</span
+											>
+											{#if row.source || row.event}
+												<span class="min-w-0 flex-1 truncate text-muted-foreground">
+													{row.event ?? row.source}
+												</span>
+											{/if}
+											{#if row.count !== undefined && row.count > 1}
+												<span
+													class="ml-auto shrink-0 rounded-sm bg-muted px-1 text-micro text-muted-foreground"
+												>
+													({row.count})
+												</span>
+											{/if}
 										</span>
-									{/each}
-									<span class="flex min-w-0 items-start gap-1.5">
 										<span
 											class={cn(
-												'min-w-0 flex-1 text-foreground',
-												wrapLines ? 'break-words whitespace-pre-wrap' : 'truncate'
+												'w-full min-w-0 text-foreground',
+												wrapLines ? 'break-words whitespace-pre-wrap' : 'line-clamp-2 break-words'
 											)}
 										>
 											{#each logPreview(row.message) as token, idx (idx)}<span
 													class={token.cls || undefined}>{token.text}</span
 												>{/each}
 										</span>
-										{#if row.count !== undefined && row.count > 1}
+									</button>
+								{:else}
+									<button
+										type="button"
+										data-log-level={row.level}
+										data-log-tone={tone}
+										data-log-selected={isSelected ? 'true' : undefined}
+										aria-expanded={isSelected}
+										onclick={() => (selectedId = isSelected ? null : row.id)}
+										style:grid-template-columns={gridTemplate}
+										class={cn(
+											'grid w-full items-start gap-x-2.5 border-b border-border/50 px-2.5 py-1 text-left font-mono text-xs leading-5 tabular-nums transition-colors active:bg-surface-active/70 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring pointer-coarse:min-h-9 pointer-coarse:items-center',
+											ROW_TONE[tone],
+											isSelected && 'bg-surface-active'
+										)}
+									>
+										<time datetime={ts.iso} title={ts.title} class="whitespace-nowrap">
+											{#if ts.date !== ''}<span class="mr-1.5 text-muted-foreground">{ts.date}</span
+												>{/if}<span class="text-foreground">{ts.time}</span>
+										</time>
+										<span class={cn('font-medium uppercase', TAG_TONE[tone])}>{tag}</span>
+										{#each visibleColumns as col (col.key)}
 											<span
-												class="shrink-0 rounded-sm bg-muted px-1 text-micro text-muted-foreground"
+												class="truncate text-muted-foreground"
+												title={columnValue(row, col.key)}
 											>
-												({row.count})
+												{columnValue(row, col.key)}
 											</span>
-										{/if}
-									</span>
-								</button>
+										{/each}
+										<span class="flex min-w-0 items-start gap-1.5">
+											<span
+												class={cn(
+													'min-w-0 flex-1 text-foreground',
+													wrapLines ? 'break-words whitespace-pre-wrap' : 'truncate'
+												)}
+											>
+												{#each logPreview(row.message) as token, idx (idx)}<span
+														class={token.cls || undefined}>{token.text}</span
+													>{/each}
+											</span>
+											{#if row.count !== undefined && row.count > 1}
+												<span
+													class="shrink-0 rounded-sm bg-muted px-1 text-micro text-muted-foreground"
+												>
+													({row.count})
+												</span>
+											{/if}
+										</span>
+									</button>
+								{/if}
 
 								{#if !wide && isSelected}
 									<LogInspector
 										{ctx}
 										entry={row}
 										inline
+										can_prev={selectedIndex > 0}
+										can_next={selectedIndex < displayRows.length - 1}
+										on_step={stepSelection}
 										on_pivot={on_pivot !== undefined || filter !== undefined
 											? handlePivot
 											: undefined}
@@ -913,7 +980,7 @@ split/inline `<LogInspector>`.
 								disabled={loading_more}
 								data-log-load-more
 								onclick={on_load_more}
-								class="inline-flex h-7 items-center gap-1.5 rounded-sm border border-border bg-card px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground disabled:opacity-45"
+								class="inline-flex h-7 items-center gap-1.5 rounded-sm border border-border bg-card px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground active:scale-[0.98] disabled:opacity-45 pointer-coarse:min-h-9"
 							>
 								{#if loading_more}
 									<Icon icon="lucide:loader-circle" class="size-3 animate-spin" />

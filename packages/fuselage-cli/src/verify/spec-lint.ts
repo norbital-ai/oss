@@ -616,7 +616,8 @@ export function lintVerifySpec(
 	return errors;
 }
 
-const exportedFunctionNames = (
+/** The functions a module exports by name, each with its line. */
+export const exportedFunctionNames = (
 	filename: string,
 	source: string
 ): readonly { readonly name: string; readonly line: number }[] => {

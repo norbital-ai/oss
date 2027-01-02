@@ -3,10 +3,9 @@ import { describe, expect, it } from '@effect/vitest';
 import { Context, Effect, Exit, Layer, Scope } from 'effect';
 import { type LogEvent, Port } from '@norbital-ai/host-api';
 import { LIMITS, type Invocation } from '../src/engine/contracts.ts';
-import { madeBy } from '../src/engine/log.ts';
-import { TelemetryLive } from '../src/engine/guest/telemetry.ts';
+import { invocationEvents, madeBy } from '../src/engine/log.ts';
 import { Logs } from '../src/engine/ports.ts';
-import { Guest, Telemetry, type Bridge, type InvocationEvents } from '../src/engine/services.ts';
+import { Guest, type Bridge } from '../src/engine/services.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
 import { guest_layer } from './support/guest-fixture.ts';
 
@@ -30,22 +29,18 @@ const invocation: Invocation = {
 const threeCalls = program(
 	'export default { automation: { a: { body: function* (_, ctx) { for (let i = 0; i < 3; i++) yield* ctx.ai.sys_2.infer({ mode: "single", prompt: "p" + i }); return "done"; } } } };'
 );
-/** The host's runtime log as a test holds it: every event written, in order, and the telemetry that writes it. */
+/** The host's runtime log as a test holds it: every event written, in order, and the service that writes it. */
 const eventLog = Effect.gen(function* () {
 	const written: LogEvent[] = [];
 	const context = yield* Layer.build(
-		TelemetryLive.pipe(
-			Layer.provide(
-				Logs.fromAbi({ write: (event) => void written.push(event), query: async () => [] })
-			)
-		)
+		Logs.fromAbi({ write: (event) => void written.push(event), query: async () => [] })
 	);
-	return { written, open: Context.get(context, Telemetry).open };
+	return { written, logs: Context.get(context, Logs) };
 });
-const run = (events: InvocationEvents, bridge: Bridge) =>
+const run = (logs: Logs['Service'], bridge: Bridge) =>
 	Effect.gen(function* () {
 		const context = yield* Layer.build(
-			guest_layer(yield* threeCalls, { console: () => {} }, () => events)
+			guest_layer(yield* threeCalls, { console: () => {} }, logs.write)
 		);
 		return yield* Context.get(context, Guest).invoke(invocation, bridge);
 	});
@@ -54,7 +49,7 @@ describe('next guest telemetry', () => {
 	it.live("writes each of a long invocation's events to the host's log as it happens", () =>
 		Effect.gen(function* () {
 			const log = yield* eventLog,
-				events = log.open('run-1:1', invocation.ctx);
+				events = invocationEvents(log.logs, 'run-1:1', invocation.ctx);
 			const seen: number[] = [];
 			let call = 0;
 			const bridge: Bridge = {
@@ -66,7 +61,7 @@ describe('next guest telemetry', () => {
 						return calls.map(() => ({ ok: true as const, value: 'answer' }));
 					})
 			};
-			expect(yield* run(events, bridge)).toMatchObject({ kind: 'ok', output: 'done' });
+			expect(yield* run(log.logs, bridge)).toMatchObject({ kind: 'ok', output: 'done' });
 			expect(seen).toEqual([0, 250, 250]);
 			yield* events.emit('warn', 'act.refused', { message: 'no leave left' });
 			expect(log.written).toHaveLength(251);
@@ -95,7 +90,7 @@ describe('next guest telemetry', () => {
 				guest_layer(
 					{ source: `export default { automation: { a: { body: ${body} } } };\n` },
 					{},
-					log.open
+					log.logs.write
 				)
 			);
 			expect(

@@ -1,37 +1,24 @@
-// The resource benchmark: one in-process workspace per fixture size through the test kit (PGlite,
+// The resource benchmark: one in-process workspace per fixture size (`workspace.ts`: PGlite,
 // no host), consumers on its live hub, and a database that counts statements. Per scenario: CPU per operation, wall
 // p50/p95, statements, serialized live bytes, heap after a forced GC, live/fiber/handle counts after churn, and the work
 // an idle workspace does. An edit is measured under one to five listeners of its page, under fifty and five hundred
-// (with the heap each keeps), and under fifty readers each in a scope of their own. `run.ts` runs it against `budget.json`; `tests/resources.integration.test.ts` asserts its
-// deterministic counts. CPU and latency budgets are in reference units (the machine's fixed JSON round trip), so one
-// budget file serves a laptop and a CI runner.
+// (with the heap each keeps), and under fifty readers each in a scope of their own. `run.ts` runs it against
+// `budget.json`. CPU and latency budgets are in reference units (the machine's fixed JSON round trip), so one budget file
+// serves a laptop and a CI runner.
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import { parseArgs } from 'node:util';
 import * as BunFileSystem from '@effect/platform-bun/BunFileSystem';
 import * as BunRuntime from '@effect/platform-bun/BunRuntime';
-import {
-	Context,
-	Deferred,
-	Effect,
-	Exit,
-	FileSystem,
-	Layer,
-	Metric,
-	Runtime,
-	Schema,
-	Scope,
-	Stream
-} from 'effect';
+import { Deferred, Effect, Exit, FileSystem, Metric, Runtime, Schema, Scope, Stream } from 'effect';
 import type { Sql } from '@norbital-ai/host-api';
-import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
-import { TestDb } from '../../fuselage-cli/src/test/database.ts';
 import { TenantDb, type TenantDbShape } from '../src/engine/db/tenant-db.ts';
-import { Live, type LiveShape, type LiveView } from '../src/engine/services.ts';
+import { type LiveShape, type LiveView } from '../src/engine/services.ts';
 import { lower_read } from '../src/engine/query/engine.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import type { Authority } from '../src/engine/contracts.ts';
 import type { Json } from '../src/decl/values.ts';
+import { serve } from './workspace.ts';
 
 /** Orders with one owned line each, and one document configuration row (a ~2 KB template) that previews read beside them. */
 export const manifest = {
@@ -144,11 +131,6 @@ const counting = (inner: TenantDbShape, sent: Sent) => {
 /** Fixed width, so an edit leaves every value (and so every retained answer) the same size. */
 const pad = (i: number) => String(i).padStart(6, '0');
 const TERMS = 'Payment is due within thirty days of the invoice date. '.repeat(36);
-const Written = Schema.Struct({
-	records: Schema.Array(
-		Schema.Struct({ model: Schema.String, id: Schema.String, revision: Schema.Number })
-	)
-});
 
 /**
  * A workspace of `rows` orders, its live hub, a clerk who reads and edits them, an administrator, and the database it
@@ -157,19 +139,15 @@ const Written = Schema.Struct({
 export const workspace = (rows: number) =>
 	Effect.gen(function* () {
 		const sent: Sent = { trips: 0, statements: 0, trace: false, heads: new Set() };
-		const inner = Context.get(yield* Layer.build(TestDb.layer(manifest)), TenantDb);
-		const context = yield* Layer.build(
-			TestWorkspace.layer({ manifest, db: Layer.succeed(TenantDb, counting(inner, sent)) })
-		);
-		const t = Context.get(context, TestWorkspace),
-			live = Context.get(context, Live);
-		const clerk = yield* t.as(t.member(['clerk'])),
-			admin = yield* t.as(t.admin);
+		const t = yield* serve(manifest, (db) => counting(db, sent)),
+			{ live } = t;
+		const clerk = yield* t.as(['clerk'], false),
+			admin = yield* t.as([], true);
 		/** Each row's revision, as its last write left it: an update names the one it changes. */
 		const revisions = new Map<string, number>();
 		const write = (input: Readonly<Record<string, Json>>, by = clerk) =>
 			Effect.gen(function* () {
-				const written = yield* Schema.decodeUnknownEffect(Written)(yield* by.wire_act(input));
+				const written = yield* by.act(input);
 				for (const row of written.records) revisions.set(row.id, row.revision);
 				return written.records;
 			});
@@ -208,10 +186,10 @@ export const workspace = (rows: number) =>
 			view,
 			/** A member more who reads the orders, in a scope of their own. */
 			reader: Effect.map(
-				Effect.suspend(() => t.as(t.member(['reader']))),
+				Effect.suspend(() => t.as(['reader'], false)),
 				(caller) => caller.authority
 			),
-			query: () => clerk.wire_query({ orders: { limit: rows, lines: {} } }),
+			query: () => clerk.query({ orders: { limit: rows, lines: {} } }),
 			/** One order's title, the same width every time, by the clerk or by `by`. */
 			edit: (i: number, by = clerk) =>
 				write(
@@ -308,7 +286,7 @@ export type Consumer = Effect.Success<ReturnType<typeof consumer>>;
 /** Every consumer has the frames of the newest commit, background work included. */
 export const delivered = (f: Fixture, consumers: readonly Consumer[]) =>
 	Effect.gen(function* () {
-		yield* f.t.settled();
+		yield* f.t.quiet;
 		const v = yield* f.live.v;
 		yield* f.live.settled;
 		yield* Effect.forEach(consumers, (c) => c.until(() => c.state.v >= v), { discard: true });
@@ -447,6 +425,7 @@ export const churn = (
 		};
 	});
 
+const HOUR = 3_600_000;
 /**
  * An idle workspace with pages open: `wait` (real time, or nothing), then a day of its clock in hours, each settled. Counts
  * what it sent the database and the consumers, the fibers it started, and the heads of the statements it ran.
@@ -461,8 +440,8 @@ export const idle = <E>(f: Fixture, consumers: readonly Consumer[], wait: Effect
 		f.sent.trace = true;
 		yield* wait;
 		for (let hour = 0; hour < 24; hour++) {
-			f.t.clock.advance('1h');
-			yield* f.t.settled();
+			f.t.advance(HOUR);
+			yield* f.t.quiet;
 		}
 		yield* f.live.settled;
 		const used = process.cpuUsage(cpu),

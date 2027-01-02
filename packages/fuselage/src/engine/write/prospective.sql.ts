@@ -1,5 +1,5 @@
-// A prospective read's statements (`prospective.ts`), each built whole from its inputs and described against the schema
-// by `prospective.verify.sql.ts`.
+// A prospective read's statement (`prospective.ts`), built whole from its inputs and described against the schema by
+// `prospective.verify.sql.ts`.
 import type { Sql } from '@norbital-ai/host-api';
 import { null_row_sql, q, type Catalog } from '@norbital-ai/store';
 import type { RowData } from '../contracts.ts';
@@ -25,9 +25,3 @@ export const overlaidSql = (cat: Catalog, statement: Sql, overlays: readonly Ove
 	});
 	return ctes.length === 0 ? statement : with_ctes({ text: statement.text, params }, ctes);
 };
-
-/** The compiled read `compiled` as the shared `cte`, its rows as one JSON array. */
-export const namedReadSql = (cte: string, compiled: Sql): Sql => ({
-	text: `WITH ${q(cte)} AS (${compiled.text}) SELECT 0 AS m, (SELECT coalesce(jsonb_agg(to_jsonb(s)), '[]'::jsonb) FROM ${q(cte)} s) AS j`,
-	params: compiled.params
-});

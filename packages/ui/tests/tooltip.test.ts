@@ -14,16 +14,18 @@ const must = <T>(value: T | null | undefined, label: string): T => {
 	return value;
 };
 
-it('an enabled trigger keeps its action and opens its hint on a tap where nothing hovers', async () => {
+it('an enabled button keeps its action without popping a sticky tooltip popover on touch', async () => {
 	vi.spyOn(noHover, 'current', 'get').mockReturnValue(true);
 	const onclick = vi.fn();
 	const target = document.body.appendChild(document.createElement('div'));
 	const view = mount(Button, { target, props: { hint: 'Why', onclick } });
 	flushSync();
-	target.querySelector('button')?.click();
+	const btn = must(target.querySelector('button'), 'button');
+	expect(btn.getAttribute('aria-description')).toBe('Why');
+	btn.click();
 	await settle();
 	expect(onclick).toHaveBeenCalledOnce();
-	expect(bubble()?.textContent).toContain('Why');
+	expect(bubble()).toBeNull();
 	await unmount(view);
 });
 

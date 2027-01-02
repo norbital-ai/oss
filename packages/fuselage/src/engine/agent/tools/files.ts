@@ -31,7 +31,7 @@ const Blob = systemRow('sys_file', ['key', 'size']);
 const decodeFileRefs = Schema.decodeUnknownOption(
 	Schema.Struct({ files: Schema.Array(Schema.Struct({ id: Schema.String })) })
 );
-/** The files a call's input names (`files: [{ id }]`). */
+/** The stored files an input names (`files: [{ id }]`): a host tool's own, or a script's `input`. */
 export const namedFiles = (input: Json) =>
 	Option.match(decodeFileRefs(input), { onNone: () => [], onSome: ({ files }) => files });
 
@@ -199,7 +199,9 @@ export const conversationFiles = Effect.fn('Agents.runFileInputs')(function* (
 		const name = file.name.replaceAll('/', '_'),
 			source = entry !== undefined && name.endsWith('.ts');
 		if (id === entry && !source)
-			return yield* FacilityFailure.invalid('Use the id of your TypeScript (.ts) file.');
+			return yield* FacilityFailure.invalid(
+				`${name} is no .ts script: run_js { code, input: { files: [{ id: '${id}' }] } } reads it as data.`
+			);
 		if (source) {
 			sourceBytes += file.size;
 			if (sourceBytes > RUN_JS.sourceBytes || paths.size >= RUN_JS.sourceFiles)

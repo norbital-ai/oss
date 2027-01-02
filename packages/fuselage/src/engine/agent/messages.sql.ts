@@ -55,36 +55,49 @@ export const transcriptPageSql = (
 ): Sql =>
 	sql(transcriptSql('AND m.seq < $2 ORDER BY m.seq DESC LIMIT $3'), id, page.before, page.limit);
 
+const stored = (row: InsertMessageRow) => ({
+	...row,
+	content: storable(row.content),
+	text: row.text == null ? null : storable(row.text),
+	state: row.state ?? null,
+	mode: row.mode ?? null,
+	meta: row.meta == null ? null : storable(row.meta)
+});
+
 /** One new message. */
 export const insertCommit = (row: InsertMessageRow): MessageCommit => {
 	const chain = new Chain();
-	const source = postMessage(chain, {
-		...row,
-		content: storable(row.content),
-		text: row.text == null ? null : storable(row.text),
-		state: row.state ?? null,
-		mode: row.mode ?? null,
-		meta: row.meta == null ? null : storable(row.meta)
-	});
-	return { chain, source };
+	return { chain, source: postMessage(chain, stored(row)) };
 };
 
-/** Records a job under no conversation, saying what it will say if its host dies. */
-export const openJobSql = (conversation: string, as: As | null, job: string, label: string): Sql =>
+/** Records a job under no conversation: what it will say if its host dies, or the `runs` whose ends are told then. */
+export const openJobSql = (
+	conversation: string,
+	as: As | null,
+	job: string,
+	label: string,
+	runs: readonly string[]
+): Sql =>
 	sql(
 		`INSERT INTO sys_message AS m (id, role, content, text, preview, state, mode, "as", meta)
 			VALUES (uuidv7()::text, 'system', $1::jsonb, $2, $2, 'job', 'agent', $3::jsonb, '{"tag":"note"}'::jsonb) RETURNING id`,
-		j({ conversation }),
-		`[job ${job} died] ${label}: its host stopped before it finished`,
+		j(runs.length === 0 ? { conversation } : { conversation, runs }),
+		`[job ${job} died] ${label}: its host stopped, so how it ended is not known`,
 		j(as)
 	);
 
-/** Drops the record of a job whose answer the turn took. */
-export const dropJobSql = (record: string): Sql =>
-	sql(
-		`DELETE FROM sys_message m WHERE id = $1 AND m.conversation IS NULL AND m.state = 'job' RETURNING id`,
-		record
-	);
+const droppedJob = (record: string) =>
+	`DELETE FROM sys_message m WHERE id = ${record} AND m.conversation IS NULL AND m.state = 'job'`;
+
+/** Drops the record of a job whose end was told. */
+export const dropJobSql = (record: string): Sql => sql(droppedJob('$1'), record);
+
+/** A job's line joins the transcript as its record goes: none when a newer host told the job's end. */
+export const tellJobCommit = (record: string, row: InsertMessageRow): MessageCommit => {
+	const chain = new Chain(),
+		dropped = chain.cte('told', `${droppedJob(chain.p(record))} RETURNING id`);
+	return { chain, source: postMessage(chain, stored(row), `EXISTS (SELECT 1 FROM ${dropped})`) };
+};
 
 /** A job's record becomes input that says its `late` answer. */
 export const lateJobCommit = (record: string, late: JobLine): MessageCommit => {
@@ -98,8 +111,15 @@ export const lateJobCommit = (record: string, late: JobLine): MessageCommit => {
 	);
 };
 
-/** Every recorded job's words become its conversation's input. */
-export const diedJobsCommit = (): MessageCommit => reportJobs(new Chain(), SPOKEN, 'm.text');
+/** Every recorded job's words become its conversation's input; one that followed runs has those to tell (`runJobsSql`). */
+export const diedJobsCommit = (): MessageCommit =>
+	reportJobs(new Chain(), `NOT m.content ? 'runs' AND ${SPOKEN}`, 'm.text');
+
+/** The recorded jobs that followed runs. */
+export const runJobsSql = (): Sql =>
+	sql(
+		`SELECT m.id, m.content->'runs' AS runs FROM sys_message m WHERE m.conversation IS NULL AND m.state = 'job' AND m.content ? 'runs' ORDER BY m.seq`
+	);
 
 /** Deletes the job records whose conversation is gone. */
 export const orphanedJobsSql = (): Sql =>

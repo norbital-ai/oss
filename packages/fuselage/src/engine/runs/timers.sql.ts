@@ -179,6 +179,94 @@ export const cronZonesSql = (dc: CompiledDynamicCron): Sql => ({
 	params: []
 });
 
+/** SQL: whether an automation (a SQL expression) is on. */
+type IsOn = (automation: string) => string;
+const unlessOff: IsOn = (automation) => `NOT ${isDisabledSql(automation)}`;
+
+/** Arms a time trigger over the rows that match it now, each at its instants still to come; an armed one stays as it is. */
+const armTime = (
+	c: Chain,
+	m: EngineManifest,
+	tr: CompiledTimeTrigger,
+	nowIso: string,
+	isOn: IsOn
+): string => {
+	const nowExpr = `${c.p(nowIso)}::timestamptz`;
+	const wsTz = () => c.shared('ws_tz', m.workspace.tz);
+	const rungsParam = c.p(tr.offsets.map((o) => o.pgInterval));
+	const liveWhere = whereSql(tr, 'r', c);
+	const rDue = atExpr(tr, 'r');
+	const rZone = zoneLookupExpr(tr, 'r', c);
+	const autoParam = c.p(tr.automation);
+	const from = `${q(tr.model)} r CROSS JOIN (${rungsSource(rungsParam)}) g`,
+		on = `(${liveWhere}) AND ${rDue} IS NOT NULL AND ${isOn(`${autoParam}::text`)}`,
+		timer = `INSERT INTO fus_timer (${TIMER_ALL}) SELECT 'time',${autoParam}::text,${c.p(tr.hash)}::text,r.id::text,g.rung`,
+		kept = `ON CONFLICT (${TIMER_COLS}) DO NOTHING`;
+	return tr.every !== undefined
+		? `${timer},occ.k,occ.instant,occ.instant FROM ${from} ${everyLateral(tr, tr.every, `(${rDue}+g.step)`, rZone, nowExpr, wsTz)} WHERE ${on} ${kept}`
+		: `${timer},NULL,i.at,i.at FROM ${from} CROSS JOIN LATERAL (SELECT ${instantExpr(tr, rDue, 'g.step', rZone, wsTz)} AS at) i WHERE ${on} AND i.at>=${nowExpr} ${kept}`;
+};
+
+/** Arms a dynamic-zone cron's next slot in each of the zones its model's rows hold; none that has a slot: nothing. */
+const armCron = (
+	c: Chain,
+	dc: CompiledDynamicCron,
+	zones: readonly { readonly zone: string }[],
+	nowMs: number,
+	isOn: IsOn
+): string | undefined => {
+	const entries: { readonly zone: string; readonly next: string }[] = [];
+	for (const { zone } of zones) {
+		const next = nextCronSlot(dc.cron, zone, nowMs);
+		if (next !== null) entries.push({ zone, next });
+	}
+	if (entries.length === 0) return undefined;
+	const autoParam = `${c.p(dc.automation)}::text`;
+	return `INSERT INTO fus_timer (${TIMER_ALL})
+					SELECT 'cron', ${autoParam}, ${c.p(dc.hash)}::text, v.zone, 0, NULL, v.next::timestamptz, v.next::timestamptz
+					FROM jsonb_to_recordset(${c.p(entries)}::jsonb) AS v(zone text, next text)
+					WHERE ${isOn(autoParam)}
+					ON CONFLICT (${TIMER_COLS}) DO NOTHING`;
+};
+
+/** Gives each record a time trigger of `timers` (SQL: `trigger`, `row_id`) was armed for its generation, where it has none. */
+const keepEpochs = (timers: string): string => `INSERT INTO fus_timer_epoch (trigger,row_id,epoch)
+				SELECT DISTINCT trigger,row_id,pg_current_xact_id()::text::bigint FROM ${timers}
+				ON CONFLICT (trigger,row_id) DO NOTHING`;
+
+/**
+ * Arms what `compiled` declares in the statement that turns its automations on, which itself still reads them as off.
+ * Answers the pieces that armed something (`due_at`).
+ */
+export const armTurnedOn = (
+	c: Chain,
+	m: EngineManifest,
+	compiled: Pick<CompiledTimers, 'time' | 'dynamicCrons'>,
+	/** Each dynamic-zone cron's zones (`cronZonesSql`), in the crons' order. */
+	zones: readonly (readonly { readonly zone: string }[])[],
+	nowIso: string
+): readonly string[] => {
+	const turnedOn: IsOn = () => 'true';
+	const time = compiled.time.map((tr, i) =>
+		c.cte(
+			`armed_time_${i}`,
+			`${armTime(c, m, tr, nowIso, turnedOn)} RETURNING trigger,row_id,due_at`
+		)
+	);
+	if (time.length > 0)
+		c.cte(
+			'armed_epochs',
+			keepEpochs(
+				`(${time.map((name) => `SELECT trigger,row_id FROM ${name}`).join(' UNION ALL ')}) a`
+			)
+		);
+	const crons = compiled.dynamicCrons.flatMap((dc, i) => {
+		const arm = armCron(c, dc, zones[i] ?? [], Date.parse(nowIso), turnedOn);
+		return arm === undefined ? [] : [c.cte(`armed_cron_${i}`, `${arm} RETURNING due_at`)];
+	});
+	return [...time, ...crons];
+};
+
 /** A reconcile's statements: `drop` retires what the manifest no longer declares, `arms` arm what it does. */
 export const reconcileSql = (
 	m: EngineManifest,
@@ -187,8 +275,6 @@ export const reconcileSql = (
 	zones: readonly (readonly { readonly zone: string }[])[],
 	nowIso: string
 ): { readonly drop: Sql; readonly arms: readonly Sql[] } => {
-	const nowMs = Date.parse(nowIso);
-
 	const activeTimeKeys = compiled.time.map((t) => `${t.automation}:${t.hash}`);
 	const activeCronKeys = compiled.dynamicCrons.map((d) => `${d.automation}:${d.hash}`);
 
@@ -206,59 +292,21 @@ export const reconcileSql = (
 			JSON.stringify(compiled.time.map((tr) => tr.hash))
 		]
 	};
+	// each over the rows and zones there now; none of them arms an automation that is off
 	const arms: Sql[] = [];
-
-	// Arm each time trigger over existing matching rows (future instants >= now only; idempotent via ON CONFLICT DO NOTHING)
 	for (const tr of compiled.time) {
 		const c = new Chain();
-		const nowExpr = `${c.p(nowIso)}::timestamptz`;
-		const wsTz = () => c.shared('ws_tz', m.workspace.tz);
-		const rungsParam = c.p(tr.offsets.map((o) => o.pgInterval));
-		const liveWhere = whereSql(tr, 'r', c);
-		const rDue = atExpr(tr, 'r');
-		const rZone = zoneLookupExpr(tr, 'r', c);
-		const autoParam = c.p(tr.automation);
-		if (tr.every !== undefined) {
-			arms.push({
-				text: `INSERT INTO fus_timer (${TIMER_ALL}) SELECT 'time',${autoParam}::text,${c.p(tr.hash)}::text,r.id::text,g.rung,occ.k,occ.instant,occ.instant FROM ${q(tr.model)} r CROSS JOIN (${rungsSource(rungsParam)}) g ${everyLateral(tr, tr.every, `(${rDue}+g.step)`, rZone, nowExpr, wsTz)} WHERE (${liveWhere}) AND ${rDue} IS NOT NULL AND NOT ${isDisabledSql(`${autoParam}::text`)} ON CONFLICT (${TIMER_COLS}) DO NOTHING`,
-				params: c.params
-			});
-		} else {
-			const inst = instantExpr(tr, rDue, 'g.step', rZone, wsTz);
-			arms.push({
-				text: `INSERT INTO fus_timer (${TIMER_ALL}) SELECT 'time',${autoParam}::text,${c.p(tr.hash)}::text,r.id::text,g.rung,NULL,i.at,i.at FROM ${q(tr.model)} r CROSS JOIN (${rungsSource(rungsParam)}) g CROSS JOIN LATERAL (SELECT ${inst} AS at) i WHERE (${liveWhere}) AND ${rDue} IS NOT NULL AND i.at>=${nowExpr} AND NOT ${isDisabledSql(`${autoParam}::text`)} ON CONFLICT (${TIMER_COLS}) DO NOTHING`,
-				params: c.params
-			});
-		}
+		arms.push({ text: armTime(c, m, tr, nowIso, unlessOff), params: c.params });
 	}
-
-	// Arm dynamic-zone crons for every distinct non-null zone currently held in each model
 	for (const [index, dc] of compiled.dynamicCrons.entries()) {
-		const entries: { readonly zone: string; readonly next: string }[] = [];
-		for (const { zone } of zones[index] ?? []) {
-			const next = nextCronSlot(dc.cron, zone, nowMs);
-			if (next !== null) entries.push({ zone, next });
-		}
-		if (entries.length > 0)
-			arms.push({
-				text: `INSERT INTO fus_timer (kind, automation, trigger, row_id, rung, step, instant, due_at)
-					SELECT 'cron', $1::text, $2::text, v.zone, 0, NULL, v.next::timestamptz, v.next::timestamptz
-					FROM jsonb_to_recordset($3::jsonb) AS v(zone text, next text)
-					WHERE NOT ${isDisabledSql('$1::text')}
-					ON CONFLICT (kind, automation, trigger, row_id, rung) DO NOTHING`,
-				params: [dc.automation, dc.hash, JSON.stringify(entries)]
-			});
+		const c = new Chain(),
+			text = armCron(c, dc, zones[index] ?? [], Date.parse(nowIso), unlessOff);
+		if (text !== undefined) arms.push({ text, params: c.params });
 	}
 
 	// Keep existing generations on an idempotent reconcile, including already dispatched work.
-	if (compiled.time.length > 0) {
-		arms.push({
-			text: `INSERT INTO fus_timer_epoch (trigger,row_id,epoch)
-				SELECT DISTINCT trigger,row_id,pg_current_xact_id()::text::bigint FROM fus_timer WHERE kind='time'
-				ON CONFLICT (trigger,row_id) DO NOTHING`,
-			params: []
-		});
-	}
+	if (compiled.time.length > 0)
+		arms.push({ text: keepEpochs(`fus_timer WHERE kind='time'`), params: [] });
 	return { drop, arms };
 };
 

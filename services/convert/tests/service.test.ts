@@ -2,8 +2,16 @@ import { parser } from './parsers.ts';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	statSync,
+	utimesSync,
+	writeFileSync
+} from 'node:fs';
 import { createServer } from 'node:net';
+import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +22,7 @@ import { ConversionFailed, pandoc, processFailure, type Converter } from '../src
 import { openQueue } from '../src/queue.ts';
 import { spawned } from '../src/job.ts';
 import { SpentCpu } from '../src/process.ts';
-import { service, type Options } from '../src/server.ts';
+import { service, sweepSpool, type Options } from '../src/server.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'convert-test-'));
 let n = 0;
@@ -119,9 +127,14 @@ test('a listed client signs its requests: each is answered once, and only as it 
 	// no API key at all: this server answers signatures alone
 	const s = await start({ keys: [], clients: [mine.listed, other.listed], convert: echo });
 	/** One request's headers as a client signs it: the lines written out, as `src/server.ts` words them. */
-	const signed = (method: string, target: string, body?: string, by = mine.key) => {
-		const at = Date.now(),
-			nonce = crypto.randomUUID().replaceAll('-', ''),
+	const signed = (
+		method: string,
+		target: string,
+		body?: string,
+		by = mine.key,
+		at = Date.now()
+	) => {
+		const nonce = crypto.randomUUID().replaceAll('-', ''),
 			stated = body === undefined ? '' : createHash('sha256').update(body).digest('hex');
 		const text = `convert\n${method}\n${target}\n${at}\n${nonce}\n${stated}`;
 		return {
@@ -153,6 +166,22 @@ test('a listed client signs its requests: each is answered once, and only as it 
 		fetch(`${s.url}/v1/jobs/${id}`, { headers: signed('GET', `/v1/jobs/${id}`, undefined, by) });
 	assert.equal((await read(mine.key)).status, 200);
 	assert.equal((await read(other.key)).status, 404);
+	// a client whose clock runs a minute ahead signs what stays fresh for two: all that time it is answered once
+	const started = Date.now(),
+		clock = vi.spyOn(Date, 'now');
+	onTestFinished(() => clock.mockRestore());
+	const ahead = signed('GET', '/v1/jobs/none', undefined, mine.key, started + 60_000);
+	for (const [after, status] of [
+		[0, 404],
+		[60_000, 401],
+		[60_001, 401],
+		[120_000, 401],
+		[120_001, 401]
+	] as const) {
+		clock.mockReturnValue(started + after);
+		const again = await fetch(`${s.url}/v1/jobs/none`, { headers: ahead });
+		assert.equal(again.status, status, `sent ${after} ms after it was first answered`);
+	}
 });
 
 test('submits, watches to the end and fetches the converted bytes', async () => {
@@ -536,14 +565,101 @@ parser('pandoc and Typst write every target', async () => {
 		),
 		'PK'
 	);
-	await assert.rejects(
-		Effect.runPromise(
-			convert(
-				{ from: 'markdown', to: 'pdf', source: '```{=typst}\n#read("/etc/passwd")\n```' },
-				null
-			)
-		)
+	for (const hostile of [
+		'```{=typst}\n#read("/etc/passwd")\n```',
+		'```{=TYPST}\n#read("/etc/passwd")\n```',
+		'hello `#while true {}`{=typst}',
+		'hello `#while true {}`{=Typst}',
+		'---\nfontsize: "`10pt); #while true {}`{=typst}"\n---\nhi'
+	])
+		await assert.rejects(
+			Effect.runPromise(convert({ from: 'markdown', to: 'pdf', source: hostile }, null))
+		);
+	// typst:* attributes and non-allowlisted YAML metadata (margin, fontsize, mainfont, bad lang) are stripped/neutralized
+	const injected = [
+		'---',
+		'title: "Safe Title"',
+		'lang: "en\\"); #read(\\"/etc/passwd\\")"',
+		'fontsize: "10pt); #panic(\\"boom\\")"',
+		'margin:',
+		'  left: "1in); #panic(\\"margin\\")"',
+		'mainfont: "x\\"); #panic(\\"font\\")"',
+		'---',
+		'',
+		'# Heading {typst:text:fill="red); #panic(\\"h\\")" typst-label="bad"}',
+		'',
+		'[hi]{typst:text:fill="red); #panic(\\"span\\")" Typst:size="10pt"}',
+		'',
+		'::: {typst:block:fill="blue); #panic(\\"div\\")"}',
+		'`code`{typst:raw:block="true"}',
+		':::'
+	].join('\n');
+	const filter = new URL('../src/convert.lua', import.meta.url).pathname;
+	const typst = execFileSync('pandoc', ['--standalone', '-t', 'typst', `--lua-filter=${filter}`], {
+		input: injected
+	}).toString();
+	const bodyStart = typst.indexOf('#show: doc => conf(');
+	assert.ok(bodyStart >= 0);
+	const rendered = typst.slice(bodyStart);
+	assert.doesNotMatch(rendered, /#panic|#read|typst:|typst-label|margin:|fontsize:|font:|lang:/);
+	assert.match(rendered, /title: \[Safe Title\]/);
+	const sanitizedPdf = await Effect.runPromise(
+		convert({ from: 'markdown', to: 'pdf', source: injected }, null)
 	);
+	assert.equal(new TextDecoder().decode(sanitizedPdf.subarray(0, 4)), '%PDF');
+	const validLang = execFileSync(
+		'pandoc',
+		['--standalone', '-t', 'typst', `--lua-filter=${filter}`],
+		{ input: '---\nlang: zh-CN\n---\nhi' }
+	).toString();
+	assert.match(
+		validLang.slice(validLang.indexOf('#show: doc => conf(')),
+		/lang: "zh",\s+region: "CN",/
+	);
+
+	// Table cell `typst:*` attributes and `CodeBlock` fence-breakout classes are stripped while safe language tags stay
+	const htmlHostile =
+		`<table typst:table:fill='red); #panic("tbl")'>` +
+		`<thead><tr><th typst:text:fill='red); #panic("th")'>Head</th></tr></thead>` +
+		`<tbody><tr><td typst:text:fill='red); #panic("td")'>Body</td></tr></tbody>` +
+		`<tfoot><tr><td typst-label='bad' Typst:text:fill='red); #panic("tf")'>Foot</td></tr></tfoot>` +
+		`</table>` +
+		`<pre class='x\`\`\`#panic("fence")\`\`\` python' typst:raw:block='true'><code>print(1)</code></pre>`;
+	const htmlTypst = execFileSync(
+		'pandoc',
+		['--standalone', '-f', 'html', '-t', 'typst', `--lua-filter=${filter}`],
+		{ input: htmlHostile }
+	).toString();
+	const htmlRendered = htmlTypst.slice(htmlTypst.indexOf('#show: doc => conf('));
+	assert.doesNotMatch(htmlRendered, /#panic|typst:|typst-label/);
+	assert.match(htmlRendered, /```python\nprint\(1\)\n```/);
+	const htmlPdf = await Effect.runPromise(
+		convert({ from: 'html', to: 'pdf', source: htmlHostile }, null)
+	);
+	assert.equal(new TextDecoder().decode(htmlPdf.subarray(0, 4)), '%PDF');
+
+	const mdFenceHostile = [
+		'~~~ x#panic("cb")',
+		'int x = 1;',
+		'~~~',
+		'',
+		'~~~ {.cpp typst:raw:block="true"}',
+		'int y = 2;',
+		'~~~'
+	].join('\n');
+	const mdFenceTypst = execFileSync(
+		'pandoc',
+		['--standalone', '-t', 'typst', `--lua-filter=${filter}`],
+		{ input: mdFenceHostile }
+	).toString();
+	const mdFenceRendered = mdFenceTypst.slice(mdFenceTypst.indexOf('#show: doc => conf('));
+	assert.doesNotMatch(mdFenceRendered, /#panic|typst:/);
+	assert.match(mdFenceRendered, /```\nint x = 1;\n```/);
+	assert.match(mdFenceRendered, /```cpp\nint y = 2;\n```/);
+	const mdFencePdf = await Effect.runPromise(
+		convert({ from: 'markdown', to: 'pdf', source: mdFenceHostile }, null)
+	);
+	assert.equal(new TextDecoder().decode(mdFencePdf.subarray(0, 4)), '%PDF');
 });
 
 parser(
@@ -552,7 +668,7 @@ parser(
 		const convert = pandoc({ timeoutMs: 30_000, heap: '512m' });
 		const logo =
 			'![](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==)';
-		const md = `---\nheader-includes: "#let own = 1"\n---\n\n${logo}\n\n检测报告 Report\n\n| a | b |\n|---|---|\n| \\- none | 1\\. first |`;
+		const md = `---\nheader-includes: "#let own = 1"\ninclude-before: "#let pre = 1"\ninclude-after: "#let post = 1"\ntemplate: "/etc/passwd"\n---\n\n${logo}\n\n检测报告 Report\n\n| a | b |\n|---|---|\n| \\- none | 1\\. first |`;
 		const pdf = new TextDecoder('latin1').decode(
 			await Effect.runPromise(
 				convert({ from: 'markdown', to: 'pdf', source: md, landscape: true }, null)
@@ -567,7 +683,7 @@ parser(
 			{ input: md }
 		).toString();
 		assert.match(typst, /\[\\- none\], \[1\\\. first\]/);
-		assert.match(typst, /#let own = 1/);
+		assert.doesNotMatch(typst, /#let own = 1|#let pre = 1|#let post = 1|#import "\/etc\/passwd"/);
 		const out = join(dir, 'a4.docx');
 		writeFileSync(
 			out,
@@ -810,6 +926,180 @@ test('invalid ingest/raw options JSON or schema answers 400', async () => {
 		}
 	);
 	assert.equal(badSchema.status, 400);
+});
+
+test('queue scrubs request payloads on finish and terminal recovery, keeping them for retries', () => {
+	const dbPath = join(dir, `scrub-${n++}.db`);
+	let now = 0;
+	const q = openQueue(dbPath, 2, () => now);
+	onTestFinished(() => q.close());
+	const secret = JSON.stringify({ op: 'ingest', options: { password: 'top-secret-password' } });
+	const okJob = q.submit('o', 'ingest', secret, null);
+	const failJob = q.submit('o', 'ingest', secret, null);
+	const crashJob = q.submit('o', 'ingest', secret, new Uint8Array([1, 2, 3]));
+
+	assert.equal(q.claim('w1', 100)?.id, okJob.id);
+	q.finish(okJob.id, 'w1', { mime: 'application/json' }, 10);
+
+	assert.equal(q.claim('w1', 100)?.id, failJob.id);
+	q.finish(failJob.id, 'w1', { error: 'bad file' }, 5);
+
+	// First crash requeues and preserves the request for the retry.
+	assert.equal(q.claim('w1', 100)?.id, crashJob.id);
+	now += 101;
+	q.recover();
+	const retry = q.claim('w2', 100);
+	assert.equal(retry?.id, crashJob.id);
+	assert.equal(retry?.request, secret);
+
+	// Second crash reaches maxAttempts -> terminal failure scrubs request and reference.
+	now += 101;
+	q.recover();
+
+	const inspect = new DatabaseSync(dbPath, { readOnly: true });
+	try {
+		const row = (id: string) => ({
+			...inspect.prepare('SELECT state, request, reference FROM job WHERE id = ?').get(id)
+		});
+		assert.deepEqual(row(okJob.id), { state: 'succeeded', request: '', reference: null });
+		assert.deepEqual(row(failJob.id), { state: 'failed', request: '', reference: null });
+		assert.deepEqual(row(crashJob.id), { state: 'failed', request: '', reference: null });
+	} finally {
+		inspect.close();
+	}
+});
+
+test('raw streaming uploads enforce maxIngestBytes with 413 and unlink partial spool files', async () => {
+	const storage = mkdtempSync(join(dir, 'raw-cap-'));
+	const { url, call } = await start({
+		database: join(storage, 'jobs.db'),
+		convert: echo,
+		maxIngestBytes: 64
+	});
+	const big = 'x'.repeat(256);
+	const raw = await call('/v1/ingest/raw?name=a.txt&mime=text/plain', {
+		method: 'POST',
+		body: big
+	});
+	assert.equal(raw.status, 413);
+	const sha256 = createHash('sha256').update(big).digest('hex');
+	const kept = await call(`/v1/kept/${sha256}`, { method: 'PUT', body: big });
+	assert.equal(kept.status, 413);
+	const wrongHash = await call(`/v1/kept/${'a'.repeat(64)}`, { method: 'PUT', body: 'small' });
+	assert.equal(wrongHash.status, 400);
+	// Aborting mid-stream must also unlink the partial spool file.
+	const aborted = httpRequest(`${url}/v1/ingest/raw?name=a.txt&mime=text/plain`, {
+		method: 'POST',
+		headers: { authorization: 'Bearer k1', 'content-length': '48' }
+	});
+	aborted.on('error', () => {});
+	aborted.write('partial-body');
+	await vi.waitFor(() => assert.equal(readdirSync(join(storage, 'spool')).length, 1));
+	aborted.destroy();
+	await vi.waitFor(() => assert.deepEqual(readdirSync(join(storage, 'spool')), []));
+});
+
+test('JSON /v1/jobs and /v1/ingest cap bodies at maxBytes while /v1/ingest/raw allows maxIngestBytes', async () => {
+	const { call } = await start({
+		convert: echo,
+		ingest: (j) => Effect.sync(() => writeFileSync(j.out, '{}')),
+		maxBytes: 128,
+		maxIngestBytes: 1024 * 1024
+	});
+	const bigJson = JSON.stringify({
+		op: 'ingest',
+		name: 'a.txt',
+		mime: 'text/plain',
+		bytes: 'A'.repeat(256)
+	});
+	assert.equal((await call('/v1/jobs', { method: 'POST', body: bigJson })).status, 413);
+	assert.equal((await call('/v1/ingest', { method: 'POST', body: bigJson })).status, 413);
+	const raw = await call('/v1/ingest/raw?name=a.txt&mime=text/plain', {
+		method: 'POST',
+		body: 'x'.repeat(256)
+	});
+	assert.equal(raw.status, 202);
+});
+
+test('POST /v1/ingest/raw caps non-fromDisk formats at maxMemoryIngestBytes while allowing fromDisk formats up to maxIngestBytes', async () => {
+	const { call } = await start({
+		convert: echo,
+		ingest: (j) => Effect.sync(() => writeFileSync(j.out, '{}')),
+		maxIngestBytes: 1024,
+		maxMemoryIngestBytes: 64
+	});
+	const body = 'x'.repeat(128);
+	assert.equal(
+		(await call('/v1/ingest/raw?name=notes.txt&mime=text/plain', { method: 'POST', body })).status,
+		413
+	);
+	assert.equal(
+		(await call('/v1/ingest/raw?name=data.csv&mime=text/csv', { method: 'POST', body })).status,
+		413
+	);
+	assert.equal(
+		(await call('/v1/ingest/raw?name=doc.pdf&mime=application/pdf', { method: 'POST', body }))
+			.status,
+		202
+	);
+});
+
+test('sweepSpool ignores concurrent ENOENT from multi-replica unspooling and still sweeps remaining stale files', () => {
+	const removed: string[] = [];
+	const enoent = Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+	const eacces = Object.assign(new Error('EACCES'), { code: 'EACCES' });
+	sweepSpool(
+		'/spool',
+		1000,
+		() => ['gone', 'stale', 'fresh'],
+		(file) => {
+			if (file.endsWith('gone')) throw enoent;
+			return { mtimeMs: file.endsWith('stale') ? 500 : 1500 };
+		},
+		(file) => removed.push(file)
+	);
+	assert.deepEqual(removed, ['/spool/stale']);
+	assert.throws(
+		() =>
+			sweepSpool(
+				'/spool',
+				1000,
+				() => ['denied'],
+				() => {
+					throw eacces;
+				}
+			),
+		/EACCES/
+	);
+});
+
+test('POST /v1/ingest/raw refreshes a kept spool file mtime before enqueuing', async () => {
+	const storage = mkdtempSync(join(dir, 'kept-touch-'));
+	const payload = new TextEncoder().encode('%PDF kept-touch');
+	const sha256 = createHash('sha256').update(payload).digest('hex');
+	const { call, watch } = await start({
+		database: join(storage, 'jobs.db'),
+		convert: echo,
+		ingest: (j) => Effect.sync(() => writeFileSync(j.out, '{}'))
+	});
+	const first = await call(`/v1/ingest/raw?name=a.pdf&mime=application/pdf&sha256=${sha256}`, {
+		method: 'POST',
+		body: payload
+	});
+	await watch(job(await first.json()).id);
+	const spoolDir = join(storage, 'spool');
+	const [keptName] = readdirSync(spoolDir);
+	assert.ok(keptName !== undefined);
+	const keptFile = join(spoolDir, keptName);
+	const stale = new Date(Date.now() - 2 * 3_600_000);
+	utimesSync(keptFile, stale, stale);
+	const second = await call(`/v1/ingest/raw?name=a.pdf&mime=application/pdf&sha256=${sha256}`, {
+		method: 'POST',
+		body: ''
+	});
+	assert.equal(second.status, 202);
+	assert.ok(statSync(keptFile).mtimeMs > stale.getTime() + 60_000);
+	await watch(job(await second.json()).id);
 });
 
 parser(

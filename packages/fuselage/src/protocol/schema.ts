@@ -1,15 +1,16 @@
 // The wire's Schemas: every body and live frame of `/__fuselage/*`, the callables that are not a model's,
 // the integration offers, a sign-in code's request, and `norbital.template.json`. A body is
 // decoded once where it enters (the host's request, the client's answer); every wire type is its Schema's own.
-import { Effect, Option, Schema, SchemaTransformation, Struct } from 'effect';
-import { isArray } from 'effect/Array';
+import { Schema, SchemaTransformation, Struct } from 'effect';
 import {
 	PAPER_SIZES,
 	ProviderChoice,
 	RunBy,
 	STUDIO_ROLES,
 	ToolBehavior,
-	ToolView
+	ToolView,
+	listOf,
+	tolerant
 } from '@norbital-ai/host-api';
 import { KindSchema } from '@norbital-ai/store/kind';
 import { PermissionScopeSchema, RecordPermissionsSchema } from './record-contracts.ts';
@@ -204,22 +205,6 @@ export const RunTriggerViewSchema = Schema.Union([
 ]);
 /** A driver's name: one of Fuselage's kinds or one a definition declares. */
 export const Driver = Schema.String;
-/** An optional key whose value is dropped, not fatal, when it does not decode: one stray member never hides the rest. */
-const tolerant = <S extends Schema.Constraint>(schema: S) =>
-	Schema.optionalKey(Schema.catchDecoding<S>(() => Effect.succeedNone)(schema));
-/** The members of a list that decode as `item`, the others dropped; anything but a list is empty. */
-const listOf = <A>(item: Schema.Codec<A, unknown>): Schema.Codec<ReadonlyArray<A>, unknown> =>
-	Schema.Unknown.pipe(
-		Schema.decodeTo(
-			Schema.Array(Schema.toType(item)),
-			SchemaTransformation.transform<ReadonlyArray<A>, unknown>({
-				decode: (u) =>
-					isArray(u) ? u.flatMap((x) => Option.toArray(Schema.decodeUnknownOption(item)(x))) : [],
-				encode: (xs) => xs
-			})
-		)
-	);
-
 // ── reads, acts, live ──
 const READ_METHODS = [
 	'aggregate',
@@ -298,7 +283,7 @@ export const SyncControlBody = Schema.Struct({
 });
 export type SyncControlBody = typeof SyncControlBody.Type;
 
-/** A refusal's code: an authored `refused` or one of the platform's (`PlatformRefusal`). */
+/** A refusal's code: an authored `refused` or one of the platform's. */
 const REFUSAL_CODES = [
 	'refused',
 	'locked',
@@ -885,7 +870,9 @@ export const PreviewPdf = Schema.Struct({
 export const Describe = Schema.Struct({
 	model: Schema.String,
 	text: Schema.String,
-	fields: Schema.optionalKey(Schema.Array(LocalFilterField))
+	fields: Schema.optionalKey(Schema.Array(LocalFilterField)),
+	/** The language the page shows. */
+	locale: Schema.optionalKey(Schema.String)
 });
 /** One progress step streamed by `POST /__fuselage/filter/describe`. */
 const DescribeStepSchema = Schema.Struct({

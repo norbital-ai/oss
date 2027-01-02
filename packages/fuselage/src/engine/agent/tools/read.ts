@@ -1,7 +1,7 @@
 // Reads as the caller: what `ctx.query` and `ctx.history` run, the engine's own, and `read` as an inference is lent it.
-import { Effect, Schema } from 'effect';
+import { Effect } from 'effect';
+import { model_input } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
-import { FuselageError } from '../../../protocol/errors.ts';
 import type { ReadIR } from '../../../protocol/reads.ts';
 import { lower_read } from '../../query/engine.ts';
 import type { InferTool } from '../ai.ts';
@@ -22,37 +22,18 @@ export const clientRead = (
 	args: readonly Json[]
 ) => Effect.flatMap(lower_read(x.engine.manifest, method, args), readAs(x));
 
-const StoredRows = Schema.Record(
-	Schema.String,
-	Schema.Struct({
-		rows: Schema.Array(
-			Schema.StructWithRest(Schema.Struct({ id: Schema.String }), [
-				Schema.Record(Schema.String, Schema.Json)
-			])
-		)
-	})
-);
-/** Rows the caller reads, by a request the engine itself makes. */
-export const readStored = (x: ReadToolContext, request: { readonly [model: string]: Json }) =>
-	clientRead(x, 'view', [request]).pipe(
-		Effect.flatMap((rows) =>
-			Effect.mapError(Schema.decodeUnknownEffect(StoredRows)(rows), (cause) =>
-				FuselageError.make('internal', 'decode', 'Could not decode this read.', cause)
-			)
-		)
-	);
-
 /** `read` as a tool an inference is lent (`ai.sys_2.infer` naming `read`): the caller's `query`; none where they read nothing. */
 export function readInferTool(x: ReadToolContext): InferTool | undefined {
 	if (readPaths(x.engine.manifest, x.authority).length === 0) return undefined;
-	const { name, description, input, behavior, decode } = recordsTool;
+	const { name, description, input, behavior, decode } = recordsTool,
+		meant = model_input(input);
 	return {
 		name,
 		description,
 		input,
 		behavior,
 		call: (given) =>
-			decode(given).pipe(
+			decode(meant(given)).pipe(
 				Effect.matchEffect({
 					onFailure: (error) => Effect.succeed<Json>({ error: error.message }),
 					onSuccess: ({ model, read }) =>

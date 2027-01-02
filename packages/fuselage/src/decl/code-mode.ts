@@ -16,7 +16,7 @@ import type {
 	Request,
 	Web
 } from './runtime/facilities.ts';
-import type { FileRef, Id } from './values.ts';
+import type { FileRef, FileText, Id } from './values.ts';
 import type { WorkspaceClient } from './workspace-client.ts';
 
 /**
@@ -49,7 +49,7 @@ export type ScriptCtx<Kind extends Actor['kind'] = Actor['kind']> = Pick<
 		};
 		readonly convert: {
 			document: Call<[source: DocumentSource, options: DocumentOptions], FileRef>;
-			ingest: Call<[file: FileRef, options?: IngestOptions], Ingest>;
+			ingest: Call<[file: FileText, options?: IngestOptions], Ingest>;
 		};
 	};
 

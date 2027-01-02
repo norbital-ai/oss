@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@effect/vitest';
+import { ANSWERED, FIXED } from '../src/engine/agent/replies.ts';
 import { framework_text, use_framework_zh, workspace_text } from '../src/shell/i18n.ts';
 import * as shellZh from '../src/shell/i18n-zh.ts';
 import * as uiZh from '@norbital-ai/ui/i18n-zh';
@@ -81,6 +82,11 @@ test('SHELL_ZH has placeholder parity, no duplicate keys, and obeys canonical gl
 			expect(value, `forbidden term "${term}" in translation of "${key}"`).not.toContain(term);
 		}
 	}
+});
+
+test('SHELL_ZH holds each fixed reply of Norbius', () => {
+	for (const reply of [...Object.values(FIXED), ANSWERED])
+		expect(shellZh.SHELL_ZH[reply] ?? '', reply).toMatch(/\p{Script=Han}/u);
 });
 
 test('SHELL_ZH covers all static and ternary t() keys across shell, page, WorkspaceOperations, and system descriptions', () => {

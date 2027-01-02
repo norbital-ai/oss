@@ -1,5 +1,6 @@
 // Shared LogLine -> LogViewerEntry mapping, backend-capability FilterPanel helpers,
 // and AST lowering for server-filtered LogViewer & Audit views.
+import { isJsonObject } from '@norbital-ai/store';
 import {
 	format,
 	open_record,
@@ -79,20 +80,17 @@ export function fieldOffers(
 
 type PredicateMap = Readonly<Record<string, Json>>;
 
-const isRecord = (v: unknown): v is Record<string, Json> =>
-	typeof v === 'object' && v !== null && !Array.isArray(v);
-
 /** Flattens a `Where` AST (handling nested `and` arrays) into `[field, predicateMap]` pairs. */
 export function extractWherePredicates(where: Where | undefined): [string, PredicateMap][] {
-	if (where === undefined || !isRecord(where)) return [];
+	if (where === undefined || !isJsonObject(where)) return [];
 	const out: [string, PredicateMap][] = [];
 	const walk = (node: Record<string, Json>) => {
 		for (const [key, val] of Object.entries(node)) {
 			if (key === 'and' && Array.isArray(val)) {
 				for (const item of val) {
-					if (isRecord(item)) walk(item);
+					if (isJsonObject(item)) walk(item);
 				}
-			} else if (isRecord(val)) {
+			} else if (isJsonObject(val)) {
 				out.push([key, val]);
 			}
 		}

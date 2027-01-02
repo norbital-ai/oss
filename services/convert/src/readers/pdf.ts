@@ -6,11 +6,14 @@
 //   unruled   ≥ 3 consecutive lines whose gaps line up into ≥ 2 columns of short cells; anything less stays paragraphs
 //   pictures  in reading order, from Poppler: a JPEG as stored, anything else a PNG, a turned one rendered as shown
 // Every word lands once: in one table cell or in one line of text.
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { Effect } from 'effect';
-import { escape, inline, type Block, type Cell, type Images } from '../blocks.ts';
+import { escape, inline, picture, type Block, type Cell, type Images } from '../blocks.ts';
+import { drawnDpi, PDF_PAGES } from '../budget.kernel.ts';
+import { readRegularFile } from '../confined.ts';
+import { io } from '../process.ts';
 import { scratch, tool } from './tools.ts';
 import { tracePages, type H, type Paint, type Traced, type V, type Word } from './trace.ts';
 
@@ -571,10 +574,16 @@ const lineOf = (words: Word[]): Line | undefined => {
 type Picture = { box: Box; block: Block };
 type Page = { n: number; view: Box; words: Word[]; tables: Grid[]; pictures: Picture[] };
 type Placed = { box: Box; block: Block | null };
+/** What the pages read so far leave to the next: their pictures by object, their heading sizes, a table that may run on. */
+type Carried = {
+	readonly added: Map<string, string | undefined>;
+	readonly sizes: Set<number>;
+	open: { cols: number[]; rows: Cell[][] } | undefined;
+};
 /** A grid ending one page and one opening the next with the same columns are one table (`block` null on the later page). */
-function continued(pages: readonly Page[]): Placed[][] {
-	let open: { cols: number[]; rows: Cell[][] } | undefined;
-	return pages.map((p) => {
+function continued(pages: readonly Page[], carried: Carried): Placed[][] {
+	let { open } = carried;
+	const all = pages.map((p) => {
 		const sorted = [...p.tables].sort((a, b) => b.box.y1 - a.box.y1);
 		const band = 0.1 * (p.view.y1 - p.view.y0);
 		const free = (t: Grid) => p.words.filter((w) => !t.words.includes(w));
@@ -602,6 +611,8 @@ function continued(pages: readonly Page[]): Placed[][] {
 			return placed;
 		});
 	});
+	carried.open = open;
+	return all;
 }
 
 /** A run of a line's words, a table or a picture, where it stands on the page. */
@@ -645,33 +656,38 @@ const RANGE_PAGES = 64;
 /** A page's size in points, its 72 dpi. */
 const POINTS = 72;
 
-/** Page ranges a file is read across, each by its own process. */
-const rangesOf = (pages: number) => {
-	const ranges = Math.max(1, Math.min(READERS, Math.ceil(pages / RANGE_PAGES))),
+/** Page ranges pages `from` to `to` are read across, each by its own process. */
+const rangesOf = (from: number, to: number) => {
+	const pages = to - from + 1,
+		ranges = Math.max(1, Math.min(READERS, Math.ceil(pages / RANGE_PAGES))),
 		size = Math.ceil(pages / ranges);
 	return Array.from(
 		{ length: ranges },
-		(_, i) => [i * size + 1, Math.min(pages, (i + 1) * size)] as const
+		(_, i) => [from + i * size, Math.min(to, from + (i + 1) * size - 1)] as const
 	);
 };
-const pageCount = (path: string) =>
-	Effect.map(tool('pdfinfo', [path]), (info) =>
+
+const pageCount = (path: string, readPath = path) =>
+	Effect.map(tool('pdfinfo', [path], { reads: [readPath] }), (info) =>
 		Number(/^Pages:\s+(\d+)/m.exec(info.toString('utf8'))?.[1] ?? 0)
 	);
 type Stored = { page: number; width: number; height: number; object: string; file: string };
 /** The pictures of pages `first` to `last` as Poppler wrote them out, in painting order. */
-const stored = (path: string, first: number, last: number) =>
+const stored = (path: string, first: number, last: number, readPath = path) =>
 	Effect.gen(function* () {
 		const dir = yield* scratch,
 			range = ['-f', `${first}`, '-l', `${last}`];
-		yield* tool('pdfimages', ['-png', '-j', ...range, path, join(dir, 'p')]);
+		yield* tool('pdfimages', ['-png', '-j', ...range, path, join(dir, 'p')], {
+			reads: [readPath],
+			work: dir
+		});
 		const files = new Map(
 			(yield* Effect.tryPromise(() => readdir(dir))).map((name) => [
 				Number(/-(\d+)\./.exec(name)?.[1]),
 				name
 			])
 		);
-		const list = (yield* tool('pdfimages', ['-list', ...range, path]))
+		const list = (yield* tool('pdfimages', ['-list', ...range, path], { reads: [readPath] }))
 			.toString('utf8')
 			.split('\n')
 			.slice(2);
@@ -697,30 +713,60 @@ const box = ({ m }: Paint): Box => {
 		ys = [f, b + f, d + f, b + d + f];
 	return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
 };
-/** A picture turned on its page, as the page shows it, at its own resolution. */
-const rendered = (path: string, page: Pictured, paint: Paint, at: Box) => {
-	const longest = Math.max(paint.width, paint.height) / Math.max(at.x1 - at.x0, at.y1 - at.y0),
-		dpi = Math.max(36, Math.round(longest * POINTS)),
+const MIN_DPI = 36;
+const MAX_DPI = 2400;
+/** What pdftoppm draws of a page for a turned picture: its box, at the picture's own resolution, within `PICTURE_PIXELS`. */
+export const renderBounds = (
+	paint: Pick<Paint, 'width' | 'height'>,
+	pageHeight: number,
+	at: Box
+): {
+	readonly dpi: number;
+	readonly x: number;
+	readonly y: number;
+	readonly width: number;
+	readonly height: number;
+} => {
+	const width = at.x1 - at.x0,
+		height = at.y1 - at.y0,
+		longest = Math.max(width, height),
+		own = longest > 0 ? (Math.max(paint.width, paint.height) / longest) * POINTS : MIN_DPI,
+		dpi = drawnDpi(width, height, Math.min(MAX_DPI, Math.max(MIN_DPI, Math.round(own)))),
 		scale = dpi / POINTS;
-	return tool('pdftoppm', [
-		'-f',
-		`${page.n}`,
-		'-l',
-		`${page.n}`,
-		'-r',
-		`${dpi}`,
-		'-png',
-		'-singlefile',
-		'-x',
-		`${Math.round(at.x0 * scale)}`,
-		'-y',
-		`${Math.round((page.height - at.y1) * scale)}`,
-		'-W',
-		`${Math.round((at.x1 - at.x0) * scale)}`,
-		'-H',
-		`${Math.round((at.y1 - at.y0) * scale)}`,
-		path
-	]);
+	return {
+		dpi,
+		x: Math.max(0, Math.round(at.x0 * scale)),
+		y: Math.max(0, Math.round((pageHeight - at.y1) * scale)),
+		width: Math.max(1, Math.round(width * scale)),
+		height: Math.max(1, Math.round(height * scale))
+	};
+};
+/** A picture turned on its page, as the page shows it, at its own resolution. */
+const rendered = (path: string, page: Pictured, paint: Paint, at: Box, readPath = path) => {
+	const bounds = renderBounds(paint, page.height, at);
+	return tool(
+		'pdftoppm',
+		[
+			'-f',
+			`${page.n}`,
+			'-l',
+			`${page.n}`,
+			'-r',
+			`${bounds.dpi}`,
+			'-png',
+			'-singlefile',
+			'-x',
+			`${bounds.x}`,
+			'-y',
+			`${bounds.y}`,
+			'-W',
+			`${bounds.width}`,
+			'-H',
+			`${bounds.height}`,
+			path
+		],
+		{ reads: [readPath] }
+	);
 };
 /** What a page's pictures need of it, once its words are gone. */
 type Pictured = Pick<Traced, 'n' | 'height' | 'paints'>;
@@ -754,43 +800,52 @@ const planned = (pages: readonly Pictured[], files: readonly Stored[]) => {
 	});
 };
 
-export const readPdf = Effect.fn('Convert.pdf')(function* (
+/** Pages `from` to `to`, going on from those before them. */
+const readPages = Effect.fn('Convert.pdfPages')(function* (
 	path: string,
+	[from, to]: readonly [from: number, to: number],
 	images: Images,
-	pictures: boolean
+	carried: Carried,
+	pictures: boolean,
+	readPath: string
 ) {
-	const count = yield* pageCount(path),
-		pictured: Pictured[] = [],
+	const pictured: Pictured[] = [],
 		found: Page[] = [];
 	yield* Effect.forEach(
-		rangesOf(count),
+		rangesOf(from, to),
 		([first, last]) =>
-			tracePages(path, first, last, (page) => {
-				// a page's words become its tables as it ends; its glyphs are gone by then
-				const ruled = lattice(page, page.words),
-					used = new Set(ruled.flatMap((t) => t.words));
-				found[page.n - 1] = {
-					n: page.n,
-					view: { x0: 0, y0: 0, x1: page.width, y1: page.height },
-					words: page.words,
-					tables: [
-						...ruled,
-						...stream(
-							page.words.filter((w) => !used.has(w)),
-							page.v
-						)
-					],
-					pictures: []
-				};
-				if (pictures && page.paints.length > 0)
-					pictured.push({ n: page.n, height: page.height, paints: page.paints });
-			}),
+			tracePages(
+				path,
+				first,
+				last,
+				(page) => {
+					// a page's words become its tables as it ends; its glyphs are gone by then
+					const ruled = lattice(page, page.words),
+						used = new Set(ruled.flatMap((t) => t.words));
+					found[page.n - from] = {
+						n: page.n,
+						view: { x0: 0, y0: 0, x1: page.width, y1: page.height },
+						words: page.words,
+						tables: [
+							...ruled,
+							...stream(
+								page.words.filter((w) => !used.has(w)),
+								page.v
+							)
+						],
+						pictures: []
+					};
+					if (pictures && page.paints.length > 0)
+						pictured.push({ n: page.n, height: page.height, paints: page.paints });
+				},
+				readPath
+			),
 		{ concurrency: 'unbounded' }
 	);
 	if (pictured.length > 0) {
 		const files = yield* Effect.forEach(
-				rangesOf(count),
-				([first, last]) => stored(path, first, last),
+				rangesOf(from, to),
+				([first, last]) => stored(path, first, last, readPath),
 				{
 					concurrency: 'unbounded'
 				}
@@ -799,30 +854,32 @@ export const readPdf = Effect.fn('Convert.pdf')(function* (
 				pictured.sort((a, b) => a.n - b.n),
 				files.flat()
 			);
-		const bytes = yield* Effect.forEach(
-			plans,
-			(plan) =>
-				plan.upright
-					? Effect.tryPromise(() => readFile(plan.file.file))
-					: rendered(path, plan.page, plan.paint, plan.at),
-			{ concurrency: READERS }
-		);
-		// a logo on every page is one picture: one object of the file, its bytes returned once
-		const added = new Map<string, string>();
-		plans.forEach((plan, i) => {
+		// a logo on every page is one picture: one object of the file, read or rendered once
+		const { added } = carried;
+		for (const plan of plans) {
 			const key = `${plan.file.object}|${plan.upright}`,
-				mime = plan.upright && plan.file.file.endsWith('.jpg') ? 'image/jpeg' : 'image/png',
-				src =
-					(plan.file.object !== '0' && added.get(key)) ||
-					images.add(bytes[i] ?? new Uint8Array(), mime);
-			added.set(key, src);
-			const page = found[plan.page.n - 1];
-			if (page !== undefined)
-				page.pictures.push({ box: plan.at, block: { t: 'img', src, alt: '' } });
-		});
+				{ file, object } = plan.file;
+			// an inline picture is no object, and never the one before it
+			if (object === '0') added.delete(key);
+			let src = added.get(key);
+			if (!added.has(key)) {
+				if (!plan.upright)
+					src = images.add(
+						yield* rendered(path, plan.page, plan.paint, plan.at, readPath),
+						'image/png'
+					);
+				else if (images.fits((yield* io(() => stat(file))).size))
+					src = images.add(
+						yield* io(() => readRegularFile(file)),
+						file.endsWith('.jpg') ? 'image/jpeg' : 'image/png'
+					);
+				added.set(key, src);
+			}
+			found[plan.page.n - from]?.pictures.push({ box: plan.at, block: picture(src, '') });
+		}
 	}
 	const pages = found.filter((p) => p !== undefined);
-	const placed = continued(pages);
+	const placed = continued(pages, carried);
 	const free = pages.map((p) => {
 		const inTable = new Set(p.tables.flatMap((t) => t.words));
 		return p.words.filter((w) => !inTable.has(w));
@@ -834,17 +891,12 @@ export const readPdf = Effect.fn('Convert.pdf')(function* (
 			.flat()
 	);
 	const body = bodySize(sample.length > 0 ? sample : free.flat());
-	const levels = [
-		...new Set(
-			free.flatMap((ws) =>
-				linesOf(ws)
-					.filter((l) => joined(l).length <= HEADING_CHARS)
-					.flatMap((l) =>
-						l.filter((w) => w.size >= body * 1.15).map((w) => Math.round(w.size * 2) / 2)
-					)
-			)
-		)
-	].sort((a, b) => b - a);
+	for (const ws of free)
+		for (const line of linesOf(ws))
+			if (joined(line).length <= HEADING_CHARS)
+				for (const w of line)
+					if (w.size >= body * 1.15) carried.sizes.add(Math.round(w.size * 2) / 2);
+	const levels = [...carried.sizes].sort((a, b) => b - a);
 	return pages.map((p, i): Block => {
 		// Lines cut where a gutter parts them, so columns can be read one after another.
 		const pageFree = free[i] ?? [];
@@ -911,3 +963,20 @@ export const readPdf = Effect.fn('Convert.pdf')(function* (
 		};
 	});
 }, Effect.scoped);
+
+/** A PDF's pages, `PDF_PAGES` at a time. */
+export const readPdf = Effect.fn('Convert.pdf')(function* (
+	path: string,
+	images: Images,
+	pictures: boolean,
+	readPath = path
+) {
+	const count = yield* pageCount(path, readPath),
+		carried: Carried = { added: new Map(), sizes: new Set(), open: undefined },
+		pages: Block[] = [];
+	for (let from = 1; from <= count; from += PDF_PAGES) {
+		const to = Math.min(count, from + PDF_PAGES - 1);
+		pages.push(...(yield* readPages(path, [from, to], images, carried, pictures, readPath)));
+	}
+	return pages;
+});

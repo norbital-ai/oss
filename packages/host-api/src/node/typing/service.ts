@@ -780,7 +780,7 @@ export const makeService = Effect.fn('hostApi.types.service')(function* ({
 						beside = await s.aliased(file, 1),
 						diagnostics = found.filter(({ line }) => beside === undefined || line < beside.from);
 					if (diagnostics.length > 0) {
-						const lacks = diagnostics.find(({ code }) => code === 2694),
+						const lacks = diagnostics.find(({ code }) => code === 2694 || code === 2304),
 							guessed = diagnostics.find(({ code }) => code === 2307),
 							near =
 								lacks !== undefined

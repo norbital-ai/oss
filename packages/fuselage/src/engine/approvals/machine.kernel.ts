@@ -13,23 +13,26 @@ export type ApprovalMove =
 export type ApprovalRole = 'approver' | 'requester' | 'superseder';
 type Edge = {
 	readonly by: readonly ApprovalRole[];
-	/** `next`: the following step, or `Approved` after the last one; `resubmit` lands on the step its caller names. */
+	/** `next`: the following step, or `Approved` after the last one; `resubmit` lands on the first step. */
 	readonly to: ApprovalStatus | 'next';
 	readonly reason: 'required' | 'optional';
 	/** The provisional change is rolled back to the request's checkpoint. */
 	readonly rollback?: true;
 };
 const DECIDERS: readonly ApprovalRole[] = ['approver', 'superseder'];
+const approve: Edge = { by: ['approver'], to: 'next', reason: 'optional' };
+const supersede: Edge = { by: ['superseder'], to: 'Superseded', reason: 'required' };
 const reject: Edge = { by: DECIDERS, to: 'Rejected', reason: 'required', rollback: true };
 /** The requester takes their own open request back: the same restore as a rejection. */
 const withdraw: Edge = { by: ['requester'], to: 'Withdrawn', reason: 'optional', rollback: true };
 
-const MACHINE: { readonly [S in ApprovalStatus]: { readonly [M in ApprovalMove]?: Edge } } = {
+type Moves = { readonly [M in ApprovalMove]?: Edge };
+const MACHINE: { readonly [S in ApprovalStatus]: Moves } = {
 	Pending: {
-		approve: { by: ['approver'], to: 'next', reason: 'optional' },
+		approve,
 		reject,
 		request_changes: { by: DECIDERS, to: 'ChangesRequested', reason: 'required' },
-		supersede: { by: ['superseder'], to: 'Superseded', reason: 'required' },
+		supersede,
 		withdraw
 	},
 	ChangesRequested: {
@@ -42,8 +45,16 @@ const MACHINE: { readonly [S in ApprovalStatus]: { readonly [M in ApprovalMove]?
 	Superseded: {},
 	Withdrawn: {}
 };
+/**
+ * An open request whose requester cannot answer: nothing is sent back to them, and one that was is decided as it stands,
+ * like one that waits.
+ */
+const UNANSWERABLE: Moves = { approve, reject, supersede, withdraw };
 /** Pending and ChangesRequested hold the record's lock; every other status is final. */
 export const OPEN: readonly ApprovalStatus[] = ['Pending', 'ChangesRequested'];
+/** The moves of `status`, by whether the requester can answer (`route.kernel.ts` `answerable`). */
+const movesAt = (status: ApprovalStatus, answerable: boolean) =>
+	answerable || !OPEN.includes(status) ? MACHINE[status] : UNANSWERABLE;
 
 /** What a caller decides (`fuselage.approvals.decide`): the approve button is a superseder's supersede; `withdraw` is the requester's. */
 export type ApprovalDecision = 'approve' | 'reject' | 'request_changes' | 'withdraw';
@@ -56,33 +67,39 @@ export const moveOf = (
 		? 'supersede'
 		: decision;
 /** The decisions `roles` may take at `status`, with their reason requirement: the approval view's buttons. */
-export const decisionsFor = (status: ApprovalStatus, roles: ReadonlySet<ApprovalRole>) =>
+export const decisionsFor = (
+	status: ApprovalStatus,
+	roles: ReadonlySet<ApprovalRole>,
+	answerable: boolean
+) =>
 	(['approve', 'reject', 'request_changes', 'withdraw'] as const).flatMap((decision) => {
-		const edge = MACHINE[status][moveOf(decision, roles)];
+		const edge = movesAt(status, answerable)[moveOf(decision, roles)];
 		return edge !== undefined && edge.by.some((role) => roles.has(role))
 			? [{ decision, reason: edge.reason }]
 			: [];
 	});
 
 export type Step = { status: ApprovalStatus; step: number };
-/** The edge `move` takes from `at` (`resubmit` to step `to`), or why it is refused. */
+/** The edge `move` takes from `at`, or why it is refused. */
 export function transition(
 	at: Step,
 	steps: number,
 	move: ApprovalMove,
 	roles: ReadonlySet<ApprovalRole>,
 	reason: string,
-	to = 0
+	answerable: boolean
 ):
 	| { next: Step; edge: Edge }
 	| { refused: 'invalidMove' | 'forbidden' | 'reason'; message: string } {
-	const edge = MACHINE[at.status][move];
+	const edge = movesAt(at.status, answerable)[move];
 	if (edge === undefined)
 		return {
 			refused: 'invalidMove',
-			message: OPEN.includes(at.status)
-				? `A request in ${at.status} cannot ${move}.`
-				: `This request is ${at.status}; it no longer changes.`
+			message: !OPEN.includes(at.status)
+				? `This request is ${at.status}; it no longer changes.`
+				: move === 'request_changes' && !answerable
+					? 'Whoever asked for this can no longer change it. Approve or reject it instead.'
+					: `A request in ${at.status} cannot ${move}.`
 		};
 	if (!edge.by.some((role) => roles.has(role)))
 		return { refused: 'forbidden', message: `Only the ${edge.by.join(' or ')} may ${move}.` };
@@ -93,8 +110,6 @@ export function transition(
 			? at.step + 1 < steps
 				? { status: 'Pending', step: at.step + 1 }
 				: { status: 'Approved', step: at.step }
-			: move === 'resubmit'
-				? { status: 'Pending', step: to }
-				: { status: edge.to, step: at.step };
+			: { status: edge.to, step: move === 'resubmit' ? 0 : at.step };
 	return { next, edge };
 }

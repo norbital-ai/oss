@@ -34,6 +34,31 @@ function isLiveRegion(el: Element): boolean {
 	return live === 'polite' || live === 'assertive';
 }
 
+function hasScrollableAncestor(target: EventTarget | null, doc: Document): boolean {
+	let cur: Element | null =
+		target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+	const win = doc.defaultView;
+	if (win === null) return false;
+	while (cur !== null && cur !== doc.body && cur !== doc.documentElement) {
+		if (cur instanceof HTMLElement && cur.inert) return false;
+		const cs = win.getComputedStyle(cur);
+		const canScrollY =
+			/(auto|scroll|overlay)/.test(cs.overflowY) && cur.scrollHeight > cur.clientHeight;
+		const canScrollX =
+			/(auto|scroll|overlay)/.test(cs.overflowX) && cur.scrollWidth > cur.clientWidth;
+		if (canScrollY || canScrollX) {
+			let ancestor: Element | null = cur.parentElement;
+			while (ancestor !== null && ancestor !== doc.body && ancestor !== doc.documentElement) {
+				if (ancestor instanceof HTMLElement && ancestor.inert) return false;
+				ancestor = ancestor.parentElement;
+			}
+			return true;
+		}
+		cur = cur.parentElement;
+	}
+	return false;
+}
+
 function freezeDocumentScroll(doc: Document): () => void {
 	const root = doc.documentElement;
 	const body = doc.body;
@@ -44,9 +69,16 @@ function freezeDocumentScroll(doc: Document): () => void {
 		typeof CSS !== 'undefined' &&
 		typeof CSS.supports === 'function' &&
 		CSS.supports('scrollbar-gutter', 'stable');
+	const isIOS =
+		typeof CSS !== 'undefined' &&
+		typeof CSS.supports === 'function' &&
+		CSS.supports('-webkit-touch-callout', 'none');
 
 	const restores: (() => void)[] = [
+		setStyleProperty(root, 'overflow', 'hidden'),
+		setStyleProperty(root, 'overscroll-behavior', 'none'),
 		setStyleProperty(body, 'overflow', 'hidden'),
+		setStyleProperty(body, 'overscroll-behavior', 'none'),
 		setStyleProperty(root, 'scroll-behavior', 'auto')
 	];
 	if (scrollbarWidth > 0) {
@@ -56,6 +88,16 @@ function freezeDocumentScroll(doc: Document): () => void {
 			const pad = Number.parseFloat(getComputedStyle(body).paddingRight) || 0;
 			restores.push(setStyleProperty(body, 'padding-right', `${pad + scrollbarWidth}px`));
 		}
+	}
+	if (isIOS) {
+		const onTouchMove = (event: TouchEvent) => {
+			if (event.touches.length > 1 || event.defaultPrevented) return;
+			if (!hasScrollableAncestor(event.target, doc)) {
+				event.preventDefault();
+			}
+		};
+		doc.addEventListener('touchmove', onTouchMove, { passive: false });
+		restores.push(() => doc.removeEventListener('touchmove', onTouchMove));
 	}
 	return () => {
 		for (let i = restores.length - 1; i >= 0; i--) restores[i]?.();

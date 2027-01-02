@@ -1,11 +1,8 @@
-# Controller surfaces
+# Entity-scoped and effective-dated pages
 
-Multi-entity and effective-dated pages, without leaking system identifiers. Field visibility and forms: `references/app-structure.md`.
-
-- **Reactivity:** hold inputs in `$state` and derive reads in `$derived` (check `current` / `error` / `loading`; no `$effect` query wiring; never per-row lookups, see `references/data-access.md`). Inline one-off lookups, pickers and `—` fallbacks.
-- **Identifiers:** rely on `record_label` (UUID fallback; `—` when unresolved); never copy it into a field or paint raw IDs. Relation columns and pickers resolve target labels themselves.
-- **Custom transitions:** a custom button's write distinguishes `committed` from `pending_approval`, blocks transitions while the form is dirty, keeps a refused edit in the draft, and returns to `use_record_controller()?.current` after a committed transition.
-- **Kinds on views:** `Show` / `Field` format by kind; `Board` cards show at most 4 fields; `cell` snippets only for composite display (`{ row, value }`). Model `Table`s page by cursor; never pass a whole model as a local array.
-- **Entity and date scope:** sibling pages of one scope share one group-owned live read (`*.svelte.ts`) and one header `Picker` defaulting to the first in-force row (loading ≠ empty; cross-entity overviews show counts per entity, never mixed time series). Every sibling filters its `Table` / `Board` with `where` and opens `RecordShell mode="create"` with the scope ref in `values`; none is left unscoped. Effective-dated lists open active-only through an editable `initial_filter` (`contains` `ctx.clock('day').today`), not a fixed `where`.
-- **One home per model:** rarely-changed master data, rules, catalogues, and templates step out of daily ops into configuration/settings when cadence or authority diverges; operational surfaces follow the user's loop and mental object (never 1 sidebar page per table); owned children live inside their parent record hub. Never mount one model's `Table` in two apps, and never repeat a child's own children on the grandparent. Entity-scoped planners and boards filter strictly to the active entity scope.
-- Nested child operations use `ChildGrid`: the parent's write layer authorizes them without standalone child grants.
+- **One scope, shared:** sibling pages of one entity or period share one read, in a `.svelte.ts` the app group owns, and one picker in the header that defaults to the first row in force. Loading is not empty. An overview across entities shows counts for each, never one mixed series.
+- **Every sibling is scoped:** filter its table or board by `where`, and open create with the scope's ref in `values`.
+- **Effective dates:** open a list on what is in force, through an `initial_filter` the person can change, never a fixed `where`.
+- **One home per model:** never mount one model's table in two apps, or repeat a child's children on the grandparent. Master data, rules and templates that change rarely move to configuration. Owned children stay in their parent's record.
+- **Labels:** `record_label` names a record everywhere, and relation columns and pickers resolve it. Never copy it into a field or show an id. Show `—` for what does not resolve.
+- **Your own transition button:** tell `committed` from `pending_approval`, stay blocked while the form has unsaved edits, and keep a refused edit in the draft.

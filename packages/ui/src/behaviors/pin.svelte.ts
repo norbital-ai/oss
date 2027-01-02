@@ -34,6 +34,8 @@ export type PinInputOptions = {
 /** Return value of `create_pin_input`. */
 export type PinInputBehavior = ReturnType<typeof create_pin_input>;
 
+const DEFAULT_PIN_PATTERN = /^\d$/;
+
 /**
  * Headless PIN / OTP input behavior exposing reactive `cells`, `value` and native `input_attrs()`.
  */
@@ -47,13 +49,12 @@ export function create_pin_input(options: PinInputOptions) {
 	);
 	const disabled = $derived(options.disabled?.() ?? false);
 	const value = $derived(options.value ? options.value() : internal);
+	const pattern = options.pattern ?? DEFAULT_PIN_PATTERN;
+	const allowsNonDigits =
+		options.pattern !== undefined && (options.pattern.test('a') || options.pattern.test('A'));
 
 	function sanitize(raw: string): string {
-		const pattern = options.pattern;
-		let cleaned = raw;
-		if (pattern !== undefined) {
-			cleaned = [...raw].filter((ch) => pattern.test(ch)).join('');
-		}
+		const cleaned = [...raw].filter((ch) => pattern.test(ch)).join('');
 		return cleaned.slice(0, maxLength);
 	}
 
@@ -99,8 +100,14 @@ export function create_pin_input(options: PinInputOptions) {
 		/** Spread onto the underlying `<input>` element that owns focus, typing, paste and autofill. */
 		input_attrs() {
 			return {
+				type: 'text' as const,
+				inputmode: allowsNonDigits ? ('text' as const) : ('numeric' as const),
+				autocomplete: 'one-time-code' as const,
+				enterkeyhint: 'done' as const,
+				autocapitalize: 'none' as const,
+				autocorrect: 'off' as const,
+				spellcheck: false,
 				value,
-				maxlength: maxLength,
 				disabled: disabled || undefined,
 				onfocus: (event: FocusEvent) => {
 					focused = true;

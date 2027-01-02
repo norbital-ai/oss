@@ -3,6 +3,26 @@
 import { untrack } from 'svelte';
 import type { Attachment } from 'svelte/attachments';
 import { inert_outside, lock_scroll } from './modal.svelte.js';
+import { is_focus_from_keyboard, pointer_kind_of } from './platform.svelte.js';
+
+const NON_KEYBOARD_INPUT_TYPES = new Set([
+	'button',
+	'checkbox',
+	'color',
+	'file',
+	'hidden',
+	'image',
+	'radio',
+	'range',
+	'reset',
+	'submit'
+]);
+
+function isEditableControl(el: HTMLElement): boolean {
+	if (el instanceof HTMLTextAreaElement) return true;
+	if (el instanceof HTMLInputElement) return !NON_KEYBOARD_INPUT_TYPES.has(el.type);
+	return el.isContentEditable;
+}
 
 const TABBABLE_SELECTOR = [
 	'a[href]',
@@ -31,6 +51,8 @@ export type FocusTrapOptions = {
 	readonly active: () => boolean;
 	/** Automatically move focus into the container when activated (default `true`). */
 	readonly auto_focus?: boolean | (() => boolean);
+	/** Allow initial autofocus onto editable inputs on coarse/touch pointers (default `false`, focusing the container instead so the mobile keyboard stays closed). */
+	readonly auto_focus_inputs_on_touch?: boolean | (() => boolean);
 	/** Restore focus to the previously active element on close (default `true`). */
 	readonly restore_focus?: boolean | (() => boolean);
 	/** Keep Tab / focusin strictly contained inside the container (default `true`). */
@@ -79,7 +101,17 @@ export function create_focus_trap(options: FocusTrapOptions) {
 			const openEvent = new CustomEvent('focusTrap.openAutoFocus', { cancelable: true });
 			untrack(() => options.on_open_auto_focus?.(openEvent));
 			if (!openEvent.defaultPrevented && !root.contains(document.activeElement)) {
-				const first = tabbable_elements(root)[0] ?? root;
+				const firstTabbable = tabbable_elements(root)[0];
+				const allowTouchInputs = untrack(() =>
+					resolveFlag(options.auto_focus_inputs_on_touch, false)
+				);
+				const skipEditableOnTouch =
+					!allowTouchInputs &&
+					!is_focus_from_keyboard() &&
+					pointer_kind_of().precision === 'coarse' &&
+					firstTabbable !== undefined &&
+					isEditableControl(firstTabbable);
+				const first = skipEditableOnTouch ? root : (firstTabbable ?? root);
 				if (first === root && !root.hasAttribute('tabindex')) root.tabIndex = -1;
 				first.focus({ preventScroll: true });
 			}

@@ -557,21 +557,6 @@ it('covers UI SDK platform, locale, IME, number math, create_popup, create_table
 			6
 		);
 		expect(afterNarrowWide.changed).toBe(false);
-		// Partition guard prevents crossing pinned boundary.
-		const blockedPin = resolve_horizontal_swap(
-			['pin', 'a', 'b'],
-			[
-				{ key: 'pin', left: 0, width: 100 },
-				{ key: 'a', left: 100, width: 100 },
-				{ key: 'b', left: 200, width: 100 }
-			],
-			'a',
-			0,
-			100,
-			(from, to) => (from === 'pin') === (to === 'pin'),
-			6
-		);
-		expect(blockedPin.changed).toBe(false);
 
 		// create_table_columns owns persisted order, widths, pinning and O(1) left offsets
 		const cols = create_table_columns({

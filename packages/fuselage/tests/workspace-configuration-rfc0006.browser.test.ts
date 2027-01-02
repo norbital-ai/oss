@@ -8,7 +8,6 @@ import { mount, unmount } from 'svelte';
 import { page, userEvent } from 'vitest/browser';
 import Configuration from './support/system-configuration.svelte';
 import RunsFixture from './support/runs-fixture.svelte';
-import type { WorkspaceAlerts } from '../src/protocol/shell-schemas.ts';
 import { WORKSPACE_SETTINGS_ID } from '../src/system/settings.ts';
 import type { Settings } from '../src/shell/settings/data.ts';
 import type { Json } from '../src/decl/values.ts';
@@ -663,7 +662,6 @@ it('Assistant: spend bar + inline alert sync, Paused confirm dialog, Auto-transl
 	const scope = Effect.runSync(Scope.make());
 	const fuselage = await makeFuselage(runtime, scope);
 	const writes: { name: string; input: Readonly<Record<string, Json>> }[] = [];
-	const savedAlerts: WorkspaceAlerts[] = [];
 	const navs: string[] = [];
 	const api = {
 		...nativeApi,
@@ -677,11 +675,6 @@ it('Assistant: spend bar + inline alert sync, Paused confirm dialog, Auto-transl
 				},
 				ai_monthly_cap: 100,
 				ai_monthly_spent: 25
-			}),
-		save_alerts: (next: WorkspaceAlerts) =>
-			Effect.sync(() => {
-				savedAlerts.push(next);
-				return next;
 			}),
 		agent: {
 			...nativeApi.agent,
@@ -744,6 +737,8 @@ it('Assistant: spend bar + inline alert sync, Paused confirm dialog, Auto-transl
 		await page
 			.getByRole('switch', { name: 'Allow members to connect personal MCP servers' })
 			.click();
+		// the alert of the month's spend, kept with the administrators' other alerts
+		await page.getByRole('checkbox', { name: 'Alert admins at' }).click();
 		// Pause Workspace monthly limit and Auto-translate
 		await page.getByRole('radio', { name: 'Paused', exact: true }).first().click();
 		await page.getByRole('radio', { name: 'Paused', exact: true }).nth(1).click();
@@ -773,9 +768,9 @@ it('Assistant: spend bar + inline alert sync, Paused confirm dialog, Auto-transl
 						triage: false,
 						personal_mcp: false
 					}
-				}
+				},
+				{ name: 'set_alerts', input: { ai_spend_threshold_pct: null } }
 			]);
-		expect(savedAlerts).toEqual([]);
 	} finally {
 		await unmount(view);
 		await runtime.runPromise(Scope.close(scope, Exit.void));

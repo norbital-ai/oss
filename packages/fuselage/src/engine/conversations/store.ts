@@ -243,14 +243,14 @@ export function cancel(
 	);
 	return source;
 }
-/** Declines the cards a conversation, or one `turn` of it, still holds for an answer. */
+/** Declines the cards a conversation, or one `turn` of it, still holds for an answer; each names what it left undone. */
 export const decline = (c: Chain, conversation: string, reason: string, turn?: string): string =>
 	move(
 		c,
 		'decline',
 		`m.conversation = ${c.p(conversation)} AND m.role = 'tool' AND m.meta->>'tag' = 'confirm'
 		${turn === undefined ? '' : `AND m.turn = ${c.p(turn)}`}`,
-		`content = m.content || jsonb_build_object('result', ${c.p({ declined: true, reason })}::jsonb, 'resumed', true)`
+		`content = m.content || jsonb_build_object('result', ${c.p({ declined: true, reason })}::jsonb || coalesce(m.meta->'undone', '{}'::jsonb), 'resumed', true)`
 	);
 /** A chat address may name its persisted conversation; email carries the provider thread. */
 export const threadOf = Effect.fn('Messages.threadOf')(function* (

@@ -136,7 +136,7 @@
 				<button
 					{...toggle.item_attrs(name)}
 					{@attach toggle.item(name)}
-					class="grid size-6 shrink-0 place-items-center rounded-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+					class="hit-expand grid size-6 shrink-0 place-items-center rounded-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
 					aria-label={t('Switch to {view}').replace('{view}', title)}
 					title={`${title} · ${count}`}
 				>

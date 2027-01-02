@@ -3,7 +3,13 @@ import { renderNoticeForLocale } from '../src/engine/notifications/i18n.ts';
 import { describe, expect, it } from 'vitest';
 import { groupNotices, hasNoticeUrl, noticeAge } from '../src/shell/notices.ts';
 import { SHELL_ZH } from '../src/shell/i18n-zh.ts';
-import { notice_path, notice_target, notice_url } from '../src/protocol/wire.ts';
+import {
+	is_safe_notice_path,
+	is_safe_notice_url,
+	notice_path,
+	notice_target,
+	notice_url
+} from '../src/protocol/wire.ts';
 import type { NoticeRow } from '../src/protocol/schema.ts';
 
 const notice = (id: string, fields: Partial<NoticeRow> = {}): NoticeRow => ({
@@ -104,6 +110,28 @@ describe('notice links and inline URL parsing', () => {
 	it('finds an http(s) URL inside a sentence', () => {
 		expect(hasNoticeUrl('Check https://app.norbital.ai/orders/42, then reply.')).toBe(true);
 		expect(hasNoticeUrl('Check order 42, then reply.')).toBe(false);
+	});
+	it('rejects protocol-relative // and backslash /\\ paths', () => {
+		for (const bad of ['//evil.example', '/\\evil.example', '/\\', '//', '/app\r\n', 'https://x'])
+			expect(is_safe_notice_path(bad), bad).toBe(false);
+		for (const good of ['/', '/app/crm/orders', '/personal/approvals?record=a/1'])
+			expect(is_safe_notice_path(good), good).toBe(true);
+		expect(notice_path({ path: '/\\evil.example' })).toBe('/personal/approvals');
+		expect(notice_target({ path: '/\\evil.example' })).toBeNull();
+	});
+	it('rejects ASCII control characters including tab, CR, and LF in notice paths and URLs', () => {
+		for (const bad of [
+			'/\t/evil.example',
+			'/\r/evil.example',
+			'/\n/evil.example',
+			'/\x00/foo',
+			'/\x1f/foo',
+			'/\x7f/foo'
+		]) {
+			expect(is_safe_notice_path(bad), bad).toBe(false);
+		}
+		expect(is_safe_notice_url('https://good.example/\tpath')).toBe(false);
+		expect(is_safe_notice_url('https://good.example/path')).toBe(true);
 	});
 });
 describe('a notice’s age', () => {

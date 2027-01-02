@@ -1,13 +1,9 @@
 # Dates and time
 
-| Meaning                | Kind                            | Value / behaviour                                                                                            |
-| ---------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Calendar day           | `date`                          | `PlainDate`; never shifted across zones                                                                      |
-| Absolute moment        | `instant`                       | UTC ISO `Z`; shown in configured zone, compared globally                                                     |
-| Local wall time        | `time`                          | `PlainTime` `HH:mm`; unattached to date/offset                                                               |
-| Span of days / moments | `period` of `date` or `instant` | inclusive `{ from, to \| null }` / half-open `{ start, end \| null }` (open end is `null`, never a sentinel) |
-| IANA zone              | `text` format `zone`            | zone name, never fixed offset                                                                                |
-
-- **Workspace zone:** `+workspace.ts` `tz` governs `ctx.today`, `seq` `{yyyy}` and default cron `zone`. Server uses `ctx.tz`, `ctx.today`, `ctx.now`, `ctx.today_in(zone)`; pages use `ctx.tz`. Never derive today from `toISOString()`.
-- **Clocks & filters:** read predicates/scopes take materialized values (`ctx.clock('day').today`, `ctx.clock('minute'|'hour').now`, `ctx.clock()` snapshot), never relative clock variables (only field defaults accept `{ var }` clocks). Helpers take time as an argument.
-- **Formatting & controls:** calendar-day math is `PlainDate.addDays(date, days)` and `PlainDate.diffDays(a, b)` (`a − b` in whole days) from `@norbital-ai/fuselage`; for the rest use Effect `DateTime`/`Duration` with authored calendar rules (reject unzoned instants/DST gaps at boundary; no permissive regexes). Use shared `TimeInput` (`of="month"` for months) and `TimeRangeInput` (never raw HTML date/month inputs or extra calendar libraries). Pass `ctx.tz` explicitly when formatting timestamps.
+- A calendar day is a `date` (`PlainDate`) and never shifts across zones. A moment is an `instant`, UTC, shown in a zone. A wall time is a `time` (`HH:mm`), tied to no day or offset.
+- A span is a `period`: of days `{ from, to }`, both included, or of instants `{ start, end }`, the end left out. An open end is `null`, never a far date.
+- A zone is a `text` with `format: 'zone'`, by its IANA name, never an offset.
+- `tz` in `+workspace.ts` decides today, document numbers and default cron times. Server code reads `ctx.today`, `ctx.now`, `ctx.today_in(zone)` and `ctx.tz`; a page reads `ctx.clock` and `ctx.tz`. Never derive a day from `toISOString()`.
+- Pass a query a value, never a relative clock: `ctx.clock('day').today`, or `ctx.clock('minute' | 'hour').now`. Only field defaults take `{ var }` clocks. A helper takes the time as an argument.
+- Do day arithmetic with `PlainDate.addDays` and `PlainDate.diffDays`, and the rest with Effect `DateTime` and `Duration`. Refuse an instant without a zone, and a time that a clock change skips.
+- Use `TimeInput` (`of="month"` for months) and `TimeRangeInput`, never a raw date input. Pass `ctx.tz` when formatting a moment.

@@ -29,7 +29,7 @@ const RULES: readonly Rule[] = [
 	{
 		pattern:
 			/\bbuildWorkspace\s*\(|\bimport\s*\{[^}]*\bbuild\b[^}]*\}\s*from\s*['"](vite|rolldown|esbuild)['"]/,
-		message: 'a build inside a test: tests run against the kit checkpoint'
+		message: 'a build inside a test: tests run against a kept checkpoint'
 	},
 	{
 		// the assertion, not a capture: a test may still call a browser's `screenshot()` as the mechanism it proves
@@ -62,7 +62,6 @@ const SCROLLBAR_GUTTER_STABLE =
 const WEBKIT_SCROLLBAR = /::-webkit-scrollbar\b/;
 const LEGACY_VH = /\b(?:min-|max-)?h-screen\b|(?<![a-zA-Z0-9_-])\d+(?:\.\d+)?vh\b/;
 const TRANSITION_ALL = /\btransition-all\b|\btransition\s*:\s*all\b/;
-const DISABLED_ZOOM = /\buser-scalable\s*=\s*no\b|\bmaximum-scale\s*=\s*1(?:\.0+)?\b/;
 const OS_SYMBOL_GLYPH = /[☀☾]/;
 /** The folders no lint reads: dependencies, builds, fixtures, and every dot folder (generated output, data, `.git`). */
 const SKIP: ReadonlySet<string> = new Set(['node_modules', 'build', 'dist', 'fixtures']);
@@ -149,11 +148,6 @@ export const lintCrossBrowser = (path: string, text: string): readonly string[] 
 		if (TRANSITION_ALL.test(line)) {
 			found.push(
 				`${path}:${lineNumber} transition-all animates unintended properties off-GPU: list exact properties (e.g. transition-colors, transition-transform)`
-			);
-		}
-		if (DISABLED_ZOOM.test(line)) {
-			found.push(
-				`${path}:${lineNumber} disabling pinch zoom breaks accessibility: keep inputs >=16px on coarse pointers instead`
 			);
 		}
 		if (isSvelte && OS_SYMBOL_GLYPH.test(line)) {

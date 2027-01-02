@@ -255,7 +255,7 @@ export const modelCall = Effect.fnUntraced(function* (
 export const ToolAnswer = Schema.Union([
 	Schema.Struct({
 		result: Schema.Json,
-		/** What the agent is told of the result beside it: a script's answer notes it, a confirmed call's holds it. */
+		/** What the agent is told of the result beside it: a script's answer and a confirmed call's both hold it, under the call that left it (`leftBy`). */
 		more: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
 		trace: Schema.optionalKey(Schema.Array(ScriptTraceEntry))
 	}),

@@ -60,11 +60,16 @@ row"; with nothing selected, the range.
 <!-- one row of one height whatever is selected, so choosing a record never moves the records: actions that do not fit
      scroll beside the count -->
 <div
-	class={['flex h-8 min-w-48 flex-1 basis-0 items-center gap-x-1.5', !on_page && 'pl-1']}
+	class={[
+		'flex min-h-8 min-w-0 flex-1 basis-0 items-center gap-x-1.5 pointer-coarse:min-h-10',
+		!on_page && 'pl-1'
+	]}
 	data-selection
 >
 	{#if on_page}
-		<label class="flex h-8 w-10 shrink-0 cursor-pointer items-center justify-center">
+		<label
+			class="flex h-8 w-10 shrink-0 cursor-pointer items-center justify-center pointer-coarse:min-h-10 pointer-coarse:min-w-11"
+		>
 			<input
 				type="checkbox"
 				class={SELECT_BOX}
@@ -84,14 +89,14 @@ row"; with nothing selected, the range.
 		<Button
 			size="icon"
 			variant="ghost"
-			class="size-7 shrink-0"
+			class="size-7 shrink-0 pointer-coarse:size-9"
 			hint={msg(text, 'table.clearSelection')}
 			aria-label={msg(text, 'table.clearSelection')}
 			onclick={on_clear}
 			data-select-clear><Glyph name="x" class="size-3.5" /></Button
 		>
 		<div
-			class="@container/acts flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overflow-y-hidden [scrollbar-width:none]"
+			class="@container/acts flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none]"
 			{@attach scrollAffordance()}
 			data-selection-actions
 		>
@@ -100,7 +105,7 @@ row"; with nothing selected, the range.
 				{@const askAgent = ctx.ui.ask_agent}
 				<Button
 					variant="outline"
-					class="h-7 shrink-0 gap-1 px-2 text-xs"
+					class="h-7 shrink-0 gap-1 px-2 text-xs pointer-coarse:h-9 pointer-coarse:px-2.5"
 					aria-label={msg(text, 'view.askNorbius')}
 					onclick={() => askAgent(ask)}
 					data-ask-norbius
@@ -112,7 +117,7 @@ row"; with nothing selected, the range.
 			{#if all && matching !== null && matching > count}
 				<Button
 					variant="outline"
-					class="h-7 shrink-0 px-2 text-xs"
+					class="h-7 shrink-0 px-2 text-xs pointer-coarse:h-9 pointer-coarse:px-2.5"
 					disabled={busy}
 					onclick={on_matching}
 					data-select-matching>{msg(text, 'table.selectMatching', { n: matching })}</Button

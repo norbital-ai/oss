@@ -5,8 +5,8 @@
 	import { KINDS } from './registry.js';
 	import { watch } from '../behaviors/index.js';
 	import Input from '../primitives/input/input.svelte';
-	import { ui_text } from '../primitives/utils.js';
-	import { format, parse, type Value, type Kind } from './kind.js';
+	import { cn, coarsePointer, ui_text } from '../primitives/utils.js';
+	import { parse, type Value, type Kind } from './kind.js';
 
 	let {
 		kind,
@@ -15,7 +15,8 @@
 		id,
 		disabled = false,
 		invalid = false,
-		placeholder
+		placeholder,
+		locale
 	}: {
 		kind: Kind;
 		value: Value;
@@ -24,6 +25,8 @@
 		disabled?: boolean;
 		invalid?: boolean;
 		placeholder?: string;
+		/** Viewer locale used for decimal separator normalization. */
+		locale?: string;
 	} = $props();
 
 	const t = ui_text();
@@ -43,17 +46,42 @@
 		}
 	);
 	const numeric = $derived(KINDS[kind.kind].numeric);
+	const min = $derived(
+		kind.kind === 'int' || kind.kind === 'number' || kind.kind === 'decimal' ? kind.min : undefined
+	);
+	const allowNegative = $derived(numeric && (min === undefined || min < 0));
+	const showSignToggle = $derived(allowNegative && coarsePointer.current);
+	const isEmail = $derived(kind.kind === 'text' && kind.format === 'email');
+	const isUrl = $derived(kind.kind === 'text' && kind.format === 'url');
+	const isPhone = $derived(kind.kind === 'text' && kind.format === 'phone');
+
 	function input(next: string) {
 		text = next;
-		const p = parse(kind, next, t);
+		const p = parse(kind, next, t, locale);
 		problem = 'error' in p ? p.error : null;
 		if ('value' in p) {
 			last = p.value;
 			on_change(p.value);
 		}
 	}
+	function toggleSign() {
+		if (disabled || !allowNegative) return;
+		if (text.startsWith('-')) {
+			input(text.slice(1));
+		} else if (text === '') {
+			text = '-';
+			problem = null;
+		} else {
+			input(`-${text}`);
+		}
+	}
 	/** A parsed number leaves the box in its canonical spelling ('.56' becomes '0.56') once typing pauses. */
 	function settle() {
+		if (text === '-') {
+			const p = parse(kind, text, t, locale);
+			problem = 'error' in p ? p.error : null;
+			return;
+		}
 		if (problem === null && last !== undefined) text = shown(last);
 	}
 </script>
@@ -64,20 +92,46 @@
 		value={text}
 		oninput={(e) => input(e.currentTarget.value)}
 		onblur={settle}
-		inputmode={kind.kind === 'int' ? 'numeric' : numeric ? 'decimal' : undefined}
-		type={kind.kind === 'text' && kind.format === 'email'
-			? 'email'
-			: kind.kind === 'text' && kind.format === 'url'
-				? 'url'
-				: kind.kind === 'text' && kind.format === 'phone'
-					? 'tel'
-					: 'text'}
+		inputmode={kind.kind === 'int'
+			? 'numeric'
+			: numeric
+				? 'decimal'
+				: isEmail
+					? 'email'
+					: isUrl
+						? 'url'
+						: isPhone
+							? 'tel'
+							: undefined}
+		type={isEmail ? 'email' : isUrl ? 'url' : isPhone ? 'tel' : 'text'}
+		autocapitalize={isEmail || isUrl ? 'none' : undefined}
+		autocorrect={isEmail || isUrl ? 'off' : undefined}
+		spellcheck={isEmail || isUrl || numeric ? false : undefined}
+		autocomplete={isPhone ? 'tel' : numeric ? 'off' : undefined}
+		enterkeyhint={isEmail || isUrl || isPhone || numeric ? 'next' : undefined}
 		maxlength={kind.kind === 'text' ? kind.max : undefined}
-		class={numeric ? 'tabular-nums' : undefined}
+		class={cn(numeric && 'tabular-nums', showSignToggle && 'pr-8')}
 		aria-invalid={invalid || problem !== null ? 'true' : undefined}
 		{disabled}
 		{placeholder}
 		title={problem}
 	/>
+	{#if showSignToggle}
+		<button
+			type="button"
+			class={cn(
+				'hit-expand hit-expand-end [--hit-target:0px] absolute top-1/2 right-1.5 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-sm text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground active:bg-accent disabled:pointer-events-none disabled:opacity-50',
+				text.startsWith('-') && 'bg-accent text-accent-foreground'
+			)}
+			aria-label="±"
+			aria-pressed={text.startsWith('-')}
+			{disabled}
+			data-sign-toggle
+			onpointerdown={(e) => e.preventDefault()}
+			onclick={toggleSign}
+		>
+			±
+		</button>
+	{/if}
 	{#if problem}<p class={PROBLEM} role="alert">{problem}</p>{/if}
 </div>

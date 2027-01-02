@@ -1,10 +1,9 @@
 // Who takes a conversation's turn: the agent, the envoys or triage, each registered here so none imports another.
-import { Context, Effect, Layer } from 'effect';
+import { Effect, Layer } from 'effect';
 import { FuselageError } from '../../protocol/errors.ts';
-import type { EngineError } from '../errors.ts';
 import { enqueue, visitorMark } from '../runs/queue.ts';
 import { runPiece } from '../runs/rows.ts';
-import { Turns, type SystemTask, type TurnVia } from '../services.ts';
+import { Turns, type TurnsShape, type TurnVia } from '../services.ts';
 import type { Chain } from '../write/sql.ts';
 
 export const TURN_RUN = 'agent.turn';
@@ -70,33 +69,29 @@ export const resumeInterrupted = (chain: Chain, now: string) => {
 	);
 };
 
-type Drain = (conversation: string) => Effect.Effect<{ readonly ran: boolean }, EngineError>;
-type Release = (conversation: string) => Effect.Effect<void, EngineError>;
-type StartTask = (task: SystemTask) => Effect.Effect<string, EngineError>;
-
-export class TurnHandlers extends Context.Service<
-	TurnHandlers,
-	{
-		readonly register: (via: TurnVia, drain: Drain) => Effect.Effect<void>;
-		readonly release: (release: Release) => Effect.Effect<void>;
-		readonly drain: (conversation: string, via: TurnVia) => ReturnType<Drain>;
-		readonly pending: Release;
-		readonly tasks: (start: StartTask) => Effect.Effect<void>;
-		readonly task: StartTask;
-	}
->()('fuselage/TurnHandlers') {}
+/** Who takes the turn of a conversation: an envoy's, which sends its replies to the chat it serves, or the agent's. */
+export const viaOf = (conversation: {
+	readonly envoy: string | null;
+	readonly integration: string | null;
+}): TurnVia =>
+	conversation.envoy !== null && conversation.integration !== null ? 'Envoy' : 'Agent';
 
 const absent = (message: string) => FuselageError.make('not_ready', 'guest', message);
 
-const handlers = Layer.sync(TurnHandlers, () => {
-	const drains = new Map<TurnVia, Drain>();
-	let release: Release = () => Effect.void;
-	let start: StartTask = () => Effect.fail(absent('the agent is not running here'));
+/** The bottom dispatcher lets agents, envoys and triage register without a dependency cycle. */
+export const TurnsLive = Layer.sync(Turns, () => {
+	const drains = new Map<TurnVia, Parameters<TurnsShape['register']>[1]>();
+	let release: TurnsShape['release'] = () => Effect.void;
+	let start: TurnsShape['task'] = () => Effect.fail(absent('the agent is not running here'));
 	return {
 		register: (via, drain) => Effect.sync(() => void drains.set(via, drain)),
-		release: (next) =>
+		on_release: (next) =>
 			Effect.sync(() => {
 				release = next;
+			}),
+		on_task: (next) =>
+			Effect.sync(() => {
+				start = next;
 			}),
 		drain: (conversation, via) =>
 			Effect.suspend(
@@ -104,17 +99,7 @@ const handlers = Layer.sync(TurnHandlers, () => {
 					drains.get(via)?.(conversation) ??
 					Effect.fail(absent(`the ${via} turn handler is not registered`))
 			),
-		pending: (conversation) => Effect.suspend(() => release(conversation)),
-		tasks: (next) =>
-			Effect.sync(() => {
-				start = next;
-			}),
+		release: (conversation) => Effect.suspend(() => release(conversation)),
 		task: (task) => Effect.suspend(() => start(task))
 	};
 });
-
-/** The bottom dispatcher lets agents, envoys and triage register without a dependency cycle. */
-export const TurnsLive = Layer.effect(
-	Turns,
-	Effect.map(TurnHandlers, ({ drain, pending, task }) => ({ drain, release: pending, task }))
-).pipe(Layer.provideMerge(handlers));

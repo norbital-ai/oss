@@ -550,13 +550,23 @@ export type McpServerLine = {
 	readonly server: string;
 	readonly label: string;
 	readonly tools: readonly string[];
+	/** Those that wait for their approval: how many are new and how many their server changed, and who approves where. */
+	readonly waiting:
+		{ readonly said: string; readonly names: readonly string[]; readonly once: string } | undefined;
 };
 /** As many characters of tool names as a server's line carries: past it the line says how many, and no more. */
 const MCP_NAMES = 320;
 /** A server costs one line of the catalogue, with three tools or three hundred. */
-const mcpLine = ({ server, label, tools }: McpServerLine): string => {
-	const names = tools.join(', ');
-	return `${server} (${label}) — ${tools.length} ${tools.length === 1 ? 'tool' : 'tools'}${names.length <= MCP_NAMES ? `: ${names}` : ''}`;
+const mcpLine = ({ server, label, tools, waiting }: McpServerLine): string => {
+	const named = (names: readonly string[]) => {
+		const said = names.join(', ');
+		return said !== '' && said.length <= MCP_NAMES ? `: ${said}` : '';
+	};
+	const held =
+		waiting === undefined
+			? ''
+			: `; ${waiting.said}, waiting for approval${named(waiting.names)}. Each runs once ${waiting.once}`;
+	return `${server} (${label}) — ${tools.length} ${tools.length === 1 ? 'tool' : 'tools'}${named(tools)}${held}`;
 };
 
 const SECTIONS = [

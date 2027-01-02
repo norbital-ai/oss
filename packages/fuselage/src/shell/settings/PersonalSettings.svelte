@@ -83,9 +83,7 @@
 		items: () => availableLanguages,
 		value: () => activeLanguage,
 		orientation: 'vertical',
-		on_change: (code) => {
-			if (code !== activeLanguage) on_locale(code);
-		}
+		on_change: (code) => on_locale(code)
 	});
 	const themeRadio = create_radio_group({
 		items: () => THEMES,
@@ -176,6 +174,7 @@
 								<button
 									{...langRadio.item_attrs(code)}
 									{@attach langRadio.item(code)}
+									onclick={() => on_locale(code)}
 									type="button"
 									class={cn(
 										'flex items-center justify-between gap-2 rounded-control border px-3 py-2 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',

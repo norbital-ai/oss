@@ -4,7 +4,7 @@ import type { Authority } from '../contracts.ts';
 import { CapturedResult, nativeCommit } from '../db/captured.ts';
 import { TenantDb } from '../db/tenant-db.ts';
 import type { makeParking } from '../parking.ts';
-import { Deadlines, Live, Manifest, RunEnds } from '../services.ts';
+import { Live, Manifest, RunEnds, Wake } from '../services.ts';
 import { canInspectRun, RowSchema, RunViewRow, run_view } from './rows.ts';
 import { iso } from './time.ts';
 import { FailedRun, type makeRunsEnded } from './ended.ts';
@@ -54,7 +54,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 	const m = yield* Manifest,
 		db = yield* TenantDb,
 		live = yield* Live,
-		deadlines = yield* Deadlines,
+		wake = yield* Wake,
 		ends = yield* RunEnds;
 	const ended = Effect.fn('Runs.ended')(function* (runs: readonly FailedRun[]) {
 		if (runs.length === 0) return;
@@ -75,7 +75,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 			yield* db.write(scopeSql(scope));
 		}
 		if (Option.isSome(checked) && !checked.value.dirty && !copied) {
-			yield* deadlines.settle(checked.value.next);
+			yield* wake.settle(checked.value.next);
 			return [];
 		}
 		const settled = bootCommit(m, nowIso);
@@ -86,9 +86,10 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 			BootResult,
 			settled.select
 		);
+		// before anything else is queued: what administrators are sent of a failure comes after what this read
+		yield* wake.settle(result.next);
 		yield* ended(result.failed);
 		if (result.stopped.length > 0) yield* PubSub.publish(ends, result.stopped);
-		yield* deadlines.settle(result.next);
 		return result.released;
 	});
 	const claim = Effect.fn('Runs.claim')(function* (now: number, pruned: boolean = false) {

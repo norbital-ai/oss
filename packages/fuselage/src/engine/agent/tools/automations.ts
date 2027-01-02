@@ -1,4 +1,5 @@
 // The runs a script's `ctx` starts, `run` and `sync_control`: each a job until it and what it scheduled have ended.
+import { isJsonList, isJsonObject } from '@norbital-ai/store';
 import { FacilityFailure } from '@norbital-ai/host-api';
 import { Clock, Effect, Option, PubSub, Schema } from 'effect';
 import type { Json } from '../../../decl/values.ts';
@@ -8,7 +9,7 @@ import type { EngineError } from '../../errors.ts';
 import { RunViewRow, run_view, runPending } from '../../runs/rows.ts';
 import { iso, schedule_due_at } from '../../runs/time.ts';
 import type { AgentEngine as Engine } from '../index.ts';
-import { given, isList, isObj } from '../json.ts';
+import { given } from '../json.ts';
 import { runSql, scheduledBySql } from './automations.sql.ts';
 import type { Consent } from './consent.ts';
 import { runAutomationTool, syncTool } from './definitions.ts';
@@ -39,8 +40,11 @@ const ScheduledRow = Schema.Struct({
 	later: Schema.Boolean
 });
 
+/** The ledger of runs, and the word of each end. */
+type Ledger = Pick<Engine, 'db' | 'runEnds'>;
+
 /** The runs `run` scheduled and theirs: `later` when one is still queued for after `at`. */
-const scheduledBy = (e: Engine, run: string, at: string) =>
+const scheduledBy = (e: Ledger, run: string, at: string) =>
 	e.db.rows(ScheduledRow, scheduledBySql(run, at));
 
 /** What the runs a run scheduled came to: counts by state, each failure, and those waiting for a later time. */
@@ -70,7 +74,7 @@ type Standing =
 	| { readonly kind: 'ended'; readonly end: Json };
 
 const standingOf = Effect.fnUntraced(function* (
-	e: Engine,
+	e: Ledger,
 	a: Authority,
 	run: string
 ): Effect.gen.Return<Standing, EngineError> {
@@ -98,7 +102,7 @@ const standingOf = Effect.fnUntraced(function* (
  * A run's end, once it and the runs it scheduled to start at once (theirs in turn) have ended: a run that fans its work
  * out ends with that work. Runs scheduled for a later time are counted, not waited for.
  */
-const runEnd = Effect.fnUntraced(function* (e: Engine, a: Authority, run: string) {
+const runEnd = Effect.fnUntraced(function* (e: Ledger, a: Authority, run: string) {
 	if (e.runEnds === undefined)
 		return yield* FuselageError.make('unavailable', 'facility', 'this host does not follow runs');
 	const ended = yield* PubSub.subscribe(e.runEnds);
@@ -111,7 +115,7 @@ const runEnd = Effect.fnUntraced(function* (e: Engine, a: Authority, run: string
 
 /** How a run's end reads in its job's line. */
 const endOf = (result: Json): string => {
-	const end = isObj(result) ? result : {};
+	const end = isJsonObject(result) ? result : {};
 	return [
 		String(end['status'] ?? 'succeeded'),
 		end['result'] === undefined ? '' : `: ${JSON.stringify(end['result'])}`,
@@ -129,7 +133,7 @@ const ENDS =
  */
 export const runJob = Effect.fn('AgentTool.runJob')(function* (
 	jobs: Jobs,
-	e: Engine,
+	e: Ledger,
 	a: Authority,
 	callable: string,
 	runs: readonly string[]
@@ -146,7 +150,7 @@ export const runJob = Effect.fn('AgentTool.runJob')(function* (
 		runs.length === 1
 			? runEnd(e, a, run)
 			: Effect.map(Effect.forEach(runs, each, { concurrency: 'unbounded' }), (ends) => {
-					const failed = ends.filter((one) => isObj(one) && one['status'] === 'failed');
+					const failed = ends.filter((one) => isJsonObject(one) && one['status'] === 'failed');
 					return {
 						status: `${ends.length - failed.length} succeeded, ${failed.length} failed`,
 						...(failed.length === 0 ? {} : { result: failed.slice(0, 10) })
@@ -154,7 +158,7 @@ export const runJob = Effect.fn('AgentTool.runJob')(function* (
 				});
 	const job = yield* jobs.add(label, end, {
 		detach: true,
-		alias: run,
+		runs,
 		...(jobs.has(run) ? {} : { id: run }),
 		done: (id, result) => `[job ${id} done] ${label} ${of} → ${endOf(result)}`,
 		more: `Read the run whole with ctx.runs.list({ where: { id: { eq: ${JSON.stringify(run)} } } }) in run_js.`
@@ -209,7 +213,9 @@ function* startRun(
 		return err(`You may not run '${automation}'. Yours: ${automations.join(', ')}`);
 	// (a list is one run for each of its inputs, which a call takes none of)
 	const each =
-		isList(input) && x.engine.manifest.automations[automation]?.mode !== 'call' ? input : [input];
+		isJsonList(input) && x.engine.manifest.automations[automation]?.mode !== 'call'
+			? input
+			: [input];
 	if (each.length === 0)
 		return err(`'${automation}' was given no inputs: there is nothing to start.`);
 	const held = consent.ask('run', i, 'start an automation');

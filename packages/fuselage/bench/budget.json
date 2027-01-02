@@ -53,7 +53,7 @@
 		"p95": 1.017
 	},
 	"churn/25": {
-		"statements": 2,
+		"statements": 1,
 		"frames": 2,
 		"live_bytes": 17572,
 		"cpu": 0.285,
@@ -121,7 +121,7 @@
 		"p95": 1.211
 	},
 	"churn/250": {
-		"statements": 2,
+		"statements": 1,
 		"frames": 2,
 		"live_bytes": 173708,
 		"cpu": 1.065,
@@ -189,7 +189,7 @@
 		"p95": 1.124
 	},
 	"churn/2500": {
-		"statements": 2,
+		"statements": 1,
 		"frames": 2,
 		"live_bytes": 1718259,
 		"cpu": 8.115,

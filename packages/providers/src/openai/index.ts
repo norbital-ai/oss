@@ -17,7 +17,8 @@ import {
 	Port,
 	type PortFailure,
 	provide_http,
-	type HttpOptions
+	type HttpOptions,
+	json_of_text
 } from '@norbital-ai/host-api';
 import type { Json } from 'effect/Schema';
 import { AiAssistantContent, AiToolResult, HOST_LIMITS, textOf } from '@norbital-ai/host-api';
@@ -123,9 +124,9 @@ const applyAnthropicCaching = (messages: Wire[], tools: Wire[] | undefined): voi
 
 /**
  * Engine messages (`{ text, toolCalls }` assistant rows, `{ id, name, result }` tool rows) as chat messages. A file a call
- * opened follows that call's results as a user message, on the one request after it: at the end, where no later prefix
- * holds it. Loose request files (`call === undefined`) anchor on the first user message so later nudges/repairs preserve
- * the cached prefix; one whose call is no longer in the history rides the last user message.
+ * opened follows that call's results as a user message, on each request that carries it: the turn's, so the next turn's
+ * cached prefix ends there. Loose request files (`call === undefined`) anchor on the first user message so later
+ * nudges/repairs preserve the cached prefix; one whose call is no longer in the history rides the last user message.
  */
 function messagesOf(r: AiRequest): Wire[] {
 	const out: Wire[] = r.system === undefined ? [] : [{ role: 'system', content: r.system }];
@@ -260,7 +261,6 @@ const Chunk = Schema.Struct({
 	)
 });
 const decodeChunk = Schema.decodeUnknownEffect(Schema.fromJsonString(Chunk));
-const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 
 /**
  * Model inference over an OpenAI-compatible endpoint: each request is one streamed completion whose text deltas arrive
@@ -524,7 +524,7 @@ export function open_ai_chat(config: OpenAiChatConfig, options: HttpOptions = {}
 				);
 				const { input, output, cost } = computeCost(false);
 				const toolCalls = calls.map((c) =>
-					Option.match(parseJson(c.args === '' ? '{}' : c.args), {
+					Option.match(json_of_text(c.args === '' ? '{}' : c.args), {
 						onSome: (input) => ({
 							id: c.id === '' ? `call_${crypto.randomUUID()}` : c.id,
 							name: c.name,
@@ -541,7 +541,7 @@ export function open_ai_chat(config: OpenAiChatConfig, options: HttpOptions = {}
 				const content =
 					request.output === undefined || toolCalls.length > 0
 						? text
-						: Option.getOrElse(parseJson(text), () => text);
+						: Option.getOrElse(json_of_text(text), () => text);
 				const response: AiResponse = {
 					content,
 					tool_calls: toolCalls,

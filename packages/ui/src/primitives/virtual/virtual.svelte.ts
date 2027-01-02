@@ -87,9 +87,31 @@ const SETTLE_MS = 140;
 const VELOCITY_EMA = 0.4;
 const MAX_DT_MS = 120;
 
+function viewportSpan(horizontal: boolean): { readonly lo: number; readonly hi: number } {
+	const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+	if (horizontal) {
+		const lo = vv?.offsetLeft ?? 0;
+		const width =
+			vv !== null && vv !== undefined && vv.width > 0
+				? vv.width
+				: typeof innerWidth === 'number' && innerWidth > 0
+					? innerWidth
+					: 1024;
+		return { lo, hi: lo + width };
+	}
+	const lo = vv?.offsetTop ?? 0;
+	const height =
+		vv !== null && vv !== undefined && vv.height > 0
+			? vv.height
+			: typeof innerHeight === 'number' && innerHeight > 0
+				? innerHeight
+				: 800;
+	return { lo, hi: lo + height };
+}
+
 function initialBand(horizontal: boolean): number {
-	if (horizontal) return typeof innerWidth === 'number' && innerWidth > 0 ? innerWidth : 1024;
-	return typeof innerHeight === 'number' && innerHeight > 0 ? innerHeight : 800;
+	const span = viewportSpan(horizontal);
+	return Math.max(0, span.hi - span.lo);
 }
 
 /**
@@ -219,8 +241,7 @@ export function virtual_list(o: VirtualOptions) {
 
 	function measureBand(): { nextPos: number; nextBand: number } | null {
 		if (anchorEl === null) return null;
-		let lo = 0;
-		let hi = horizontal ? innerWidth : innerHeight;
+		let { lo, hi } = viewportSpan(horizontal);
 		for (const c of clips) {
 			const b = c.getBoundingClientRect();
 			if (horizontal) {
@@ -520,8 +541,11 @@ export function virtual_list(o: VirtualOptions) {
 			for (const sc of scrollClips) {
 				sc.addEventListener('scroll', onPortScroll, { passive: true });
 			}
+			const vv = typeof window !== 'undefined' ? window.visualViewport : null;
 			window.addEventListener('scroll', onWindowScroll, { passive: true });
 			addEventListener('resize', schedule, { passive: true });
+			vv?.addEventListener('resize', schedule, { passive: true });
+			vv?.addEventListener('scroll', schedule, { passive: true });
 			const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
 			for (const c of clips) ro?.observe(c);
 
@@ -541,6 +565,8 @@ export function virtual_list(o: VirtualOptions) {
 				}
 				window.removeEventListener('scroll', onWindowScroll);
 				removeEventListener('resize', schedule);
+				vv?.removeEventListener('resize', schedule);
+				vv?.removeEventListener('scroll', schedule);
 				ro?.disconnect();
 				for (const { el: portEl, prev } of anchoredPorts) {
 					portEl.style.overflowAnchor = prev;
@@ -589,9 +615,10 @@ export function virtual_list(o: VirtualOptions) {
 			const [a, b] = [origin + itemStart, origin + itemEnd];
 			const box =
 				port === null
-					? horizontal
-						? { lo: insetStart, hi: innerWidth }
-						: { lo: insetStart, hi: innerHeight }
+					? (() => {
+							const vp = viewportSpan(horizontal);
+							return { lo: vp.lo + insetStart, hi: vp.hi };
+						})()
 					: (() => {
 							const r = port.getBoundingClientRect();
 							return horizontal

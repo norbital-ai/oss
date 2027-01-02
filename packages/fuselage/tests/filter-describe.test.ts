@@ -5,11 +5,27 @@
 import { describe, expect, it } from '@effect/vitest';
 import * as BunCrypto from '@effect/platform-bun/BunCrypto';
 import type { Arm, Authority, ModelAuthority } from '../src/engine/contracts.ts';
-import { Effect, Layer } from 'effect';
+import { Effect, Layer, Option, Stream } from 'effect';
+import { SecureRandom } from 'effect/crypto';
+import { HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { clock_probe } from './support/clock-probe.ts';
-import { Ai, Logs } from '../src/engine/ports.ts';
+import { Ai, Convert, Logs } from '../src/engine/ports.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
-import { Manifest, Reads, type ReadsShape } from '../src/engine/services.ts';
+import { RateLimits } from '../src/engine/access/limits.ts';
+import { SpendActor } from '../src/engine/agent/settings.ts';
+import {
+	Agents,
+	Approvals,
+	Automations,
+	Callables,
+	Guest,
+	Live,
+	Manifest,
+	Reads,
+	type ReadsShape
+} from '../src/engine/services.ts';
+import { AgentCallTable, fuselage_routes, SessionAuthority } from '../src/protocol/http.ts';
+import { PATHS } from '../src/protocol/wire.ts';
 import {
 	type AiPort,
 	type AiRequest,
@@ -360,8 +376,13 @@ function system2(
 	};
 }
 
+/** The language the caller's record says they selected. */
+let savedLanguage: string | null = null;
 const db = TenantDb.typed({
-	read: () => Effect.fail(DbError.make('XX000', 'Unexpected filter fixture database read')),
+	read: (statements) =>
+		statements.every(({ text }) => text.includes("preferences->>'locale'"))
+			? Effect.succeed([{ rows: [{ locale: savedLanguage }], affected: 1 }])
+			: Effect.fail(DbError.make('XX000', 'Unexpected filter fixture database read')),
 	write: () => Effect.succeed({ rows: [], affected: 1 }),
 	transaction: () => Effect.fail(DbError.make('XX000', 'Unexpected filter fixture transaction'))
 });
@@ -542,6 +563,38 @@ describe('filter.describe uses ai.infer over the caller exposure with strict val
 						}
 					}
 				});
+			})
+	);
+
+	it.effect(
+		'a refusal is asked for in the caller’s language: their saved choice, else their page’s, else the workspace’s',
+		() =>
+			Effect.gen(function* () {
+				const spoken = {
+					...manifest,
+					workspace: { ...manifest.workspace, languages: ['en', 'zh', 'ja'] }
+				};
+				const asked = Effect.fnUntraced(function* (saved: string | null, page?: string) {
+					savedLanguage = saved;
+					const port = system2([turn({ name: 'refuse', input: { message: 'No.' } })]);
+					yield* nativeDescriber(port, spoken).describe({
+						model: 'jobs',
+						text: 'sort by pay',
+						authority: caller(),
+						bindings,
+						...(page === undefined ? {} : { page })
+					});
+					const request = present(port.requests[0]);
+					expect(request.system).toContain('in the language of `locale`');
+					return /"locale":"([^"]*)"/.exec(
+						JSON.stringify(request.messages).replaceAll('\\"', '"')
+					)?.[1];
+				});
+				expect(yield* asked(null, 'zh-CN')).toBe('zh');
+				expect(yield* asked('ja', 'zh')).toBe('ja');
+				expect(yield* asked(null, 'fr')).toBe('en');
+				expect(yield* asked(null)).toBe('en');
+				savedLanguage = null;
 			})
 	);
 
@@ -786,5 +839,111 @@ describe('filter.describe uses ai.infer over the caller exposure with strict val
 					content: { result: { error: expect.stringContaining("bare 'not' inside a union arm") } }
 				});
 			})
+	);
+});
+
+describe('whose words describe a filter', () => {
+	/** What `authority` is answered, how often it was counted, and whose spend the model call was. */
+	const asks = (authority: Authority) =>
+		Effect.gen(function* () {
+			const seen: { charges: number; spent: unknown } = { charges: 0, spent: undefined };
+			const spends = Effect.map(SpendActor, (actor) => void (seen.spent = actor));
+			const answered = yield* fuselage_routes(
+				HttpServerRequest.fromWeb(
+					new Request(`https://ws.example${PATHS.filter_describe}`, {
+						method: 'POST',
+						headers: { 'content-type': 'application/json' },
+						body: JSON.stringify({ model: 'jobs', text: 'open jobs' })
+					})
+				)
+			).pipe(
+				Effect.provide(
+					Layer.mergeAll(
+						Layer.succeed(SessionAuthority, { of: () => Effect.succeed(Option.some(authority)) }),
+						Layer.succeed(Manifest, manifest),
+						Layer.succeed(
+							TenantDb,
+							TenantDb.typed({
+								read: (statements) =>
+									Effect.succeed(
+										statements.map(({ text }) =>
+											text.includes("preferences->>'locale'")
+												? { rows: [{ locale: null }], affected: 1 }
+												: { rows: [], affected: 0 }
+										)
+									),
+								write: () => Effect.succeed({ rows: [], affected: 0 }),
+								transaction: () => Effect.succeed([])
+							})
+						),
+						Layer.mock(Ai, {
+							models: ['fast', 'default'],
+							maxChoices: undefined,
+							infer: () => Stream.unwrap(Effect.as(spends, Stream.empty))
+						}),
+						Layer.mock(RateLimits, {
+							charge: () =>
+								Effect.sync(() => {
+									seen.charges++;
+									return { ok: true, retryAfter: 0 };
+								}),
+							save: () => Effect.void
+						}),
+						Layer.mock(Reads, { run: () => Effect.succeed([]) }),
+						Layer.mock(Callables, {}),
+						Layer.mock(Automations, {}),
+						Layer.mock(Approvals, {}),
+						Layer.mock(Live, { publish: () => 0, identityEpoch: () => 0, written: () => 0 }),
+						Layer.mock(Agents, {}),
+						Layer.mock(Guest, {}),
+						Layer.mock(AgentCallTable, {}),
+						Layer.mock(Convert, { targets: [] }),
+						SecureRandom.layerWebCrypto
+					)
+				)
+			);
+			const response = HttpServerResponse.toWeb(Option.getOrThrow(answered));
+			yield* Effect.promise(() => response.text());
+			return { status: response.status, ...seen };
+		});
+
+	it.effect('an internal member’s, on their own spend', () =>
+		Effect.gen(function* () {
+			expect(yield* asks(caller())).toEqual({
+				status: 200,
+				charges: 1,
+				spent: { member: 'u1', policies: ['dispatch'] }
+			});
+		})
+	);
+
+	it.effect.each<readonly [string, Partial<Authority>]>([
+		['a visitor', { actor: { kind: 'visitor', app: 'portal', visitor: 'v-1' } }],
+		[
+			'an external member',
+			{
+				actor: {
+					kind: 'member',
+					id: 'ext',
+					email: 'ext@example.com',
+					phone: null,
+					external: true,
+					teams: [],
+					team_path: [],
+					admin: false,
+					party: null
+				}
+			}
+		],
+		['a kiosk', { kiosk: 'front-desk' }],
+		['a print', { render: true }]
+	])('never those of %s, which are not counted either', ([, over]) =>
+		Effect.gen(function* () {
+			expect(yield* asks({ ...caller(), ...over })).toEqual({
+				status: 403,
+				charges: 0,
+				spent: undefined
+			});
+		})
 	);
 });

@@ -19,6 +19,8 @@ overnight and is marked `+1`.
 		readonly?: boolean;
 		disabled?: boolean;
 		invalid?: boolean;
+		/** When true, hides the Clear button in the picker popover. */
+		required?: boolean;
 		class?: string;
 		'aria-label'?: string;
 	};
@@ -44,6 +46,7 @@ overnight and is marked `+1`.
 		readonly,
 		disabled: ownDisabled,
 		invalid = false,
+		required = false,
 		class: className,
 		'aria-label': ariaLabel
 	}: TimeOfDayRangeInputProps = $props();
@@ -73,10 +76,12 @@ overnight and is marked `+1`.
 
 	let fieldAnchor = $state<HTMLElement | null>(null);
 	let wheels = $state<HTMLElement | null>(null);
+	let open = $state(false);
 	/** An empty start rests on the hour the wheels opened in, an empty end an hour after the start. */
 	let restHour = $state(now(getLocalTimeZone()).hour);
 	const start = $derived(timeValue(value.start));
 	const end = $derived(timeValue(value.end));
+	const hasValue = $derived(value.start !== null || value.end !== null);
 	const restStart = $derived(new Time(restHour));
 	const restEnd = $derived((start ?? restStart).add({ hours: 1 }));
 	const overnight = $derived(
@@ -93,8 +98,9 @@ overnight and is marked `+1`.
 	>
 {:else}
 	<Popover.Root
-		on_open_change={(open) => {
-			if (open) restHour = now(getLocalTimeZone()).hour;
+		bind:open
+		on_open_change={(next) => {
+			if (next) restHour = now(getLocalTimeZone()).hour;
 		}}
 	>
 		<div
@@ -102,7 +108,7 @@ overnight and is marked `+1`.
 			{id}
 			class={cn(
 				SEGMENTS,
-				'w-auto pr-1 max-md:h-auto max-md:flex-wrap',
+				'w-auto flex-nowrap items-center justify-between gap-1 pr-1',
 				invalid && 'border-destructive',
 				className
 			)}
@@ -110,33 +116,35 @@ overnight and is marked `+1`.
 			aria-label={ariaLabel}
 			data-time-range
 		>
-			<span class="inline-flex items-center">
-				{#each startField.segments as seg, i (i)}
-					<span
-						{@attach startField.segment_ref(seg.part)}
-						{...startField.segment_attrs(seg)}
-						class={SEGMENT}>{seg.value}</span
+			<div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-1 gap-y-0.5">
+				<span class="inline-flex items-center">
+					{#each startField.segments as seg, i (i)}
+						<span
+							{@attach startField.segment_ref(seg.part)}
+							{...startField.segment_attrs(seg)}
+							class={SEGMENT}>{seg.value}</span
+						>
+					{/each}
+				</span>
+				<span class="px-1 text-muted-foreground" aria-hidden="true">→</span>
+				<span class="inline-flex items-center">
+					{#each endField.segments as seg, i (i)}
+						<span
+							{@attach endField.segment_ref(seg.part)}
+							{...endField.segment_attrs(seg)}
+							class={SEGMENT}>{seg.value}</span
+						>
+					{/each}
+				</span>
+				{#if overnight}
+					<span class="pl-0.5 text-meta tabular-nums" data-overnight=""
+						>+1<span class="sr-only"> {t('nextDay')}</span></span
 					>
-				{/each}
-			</span>
-			<span class="px-2 text-muted-foreground" aria-hidden="true">→</span>
-			<span class="inline-flex items-center">
-				{#each endField.segments as seg, i (i)}
-					<span
-						{@attach endField.segment_ref(seg.part)}
-						{...endField.segment_attrs(seg)}
-						class={SEGMENT}>{seg.value}</span
-					>
-				{/each}
-			</span>
-			<span
-				class={cn('pl-1 text-meta tabular-nums', !overnight && 'invisible')}
-				data-overnight={overnight ? '' : undefined}
-				>+1<span class="sr-only"> {t('nextDay')}</span></span
-			>
+				{/if}
+			</div>
 			<Popover.Trigger
 				{disabled}
-				class="ml-1 grid size-6 shrink-0 place-items-center rounded-control text-muted-foreground hover:bg-accent hover:text-foreground"
+				class="hit-expand hit-expand-end [--hit-target:0px] grid size-6 shrink-0 place-items-center rounded-control text-muted-foreground hover:bg-accent hover:text-foreground"
 				aria-label={t('pickTimes')}
 			>
 				<Icon icon="lucide:clock" class="size-3.5" />
@@ -146,13 +154,13 @@ overnight and is marked `+1`.
 			custom_anchor={fieldAnchor}
 			align="start"
 			side_offset={4}
-			class="w-auto p-3"
+			class="w-auto max-w-[calc(100vw-1rem)] p-3"
 			on_open_auto_focus={() =>
 				requestAnimationFrame(() =>
 					wheels?.querySelector<HTMLElement>('[data-wheel]')?.focus({ preventScroll: true })
 				)}
 		>
-			<div bind:this={wheels} class="flex gap-4" data-time-range-wheels>
+			<div bind:this={wheels} class="flex flex-wrap justify-center gap-4" data-time-range-wheels>
 				<div class="grid justify-items-center gap-2">
 					<span class="text-xs text-muted-foreground">{t('from')}</span>
 					<TimeWheel
@@ -176,6 +184,19 @@ overnight and is marked `+1`.
 					/>
 				</div>
 			</div>
+			{#if !required && !disabled && hasValue}
+				<div class="mt-2 flex justify-end border-t border-border pt-2">
+					<button
+						type="button"
+						class="rounded-sm px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+						data-time-range-clear
+						onclick={() => {
+							on_change({ start: null, end: null });
+							open = false;
+						}}>{t('clear')}</button
+					>
+				</div>
+			{/if}
 		</Popover.Content>
 	</Popover.Root>
 {/if}

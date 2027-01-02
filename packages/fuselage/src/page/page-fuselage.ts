@@ -257,7 +257,8 @@ export interface PageFuselage<P extends PolicyBound = never> extends ScopedWrite
 		/**
 		 * Decides the request's current step as the viewer: `approve` (a superseder's approve supersedes, reason
 		 * required), `reject` (rolls the held change back), or `request_changes` (the requester edits and saves to
-		 * resubmit); `reason` is required for the last two. `withdraw` is the requester's own: it takes their open
+		 * resubmit, so it is refused where they cannot: an automation, a visitor, a member who has left); `reason` is
+		 * required for the last two. `withdraw` is the requester's own: it takes their open
 		 * request back, restoring the record as a rejection does. Offer what the view's `moves` lists. The answer's
 		 * `skipped` names what the decision left as it is: a record whose model is gone, a field it could not restore.
 		 */
@@ -270,7 +271,10 @@ export interface PageFuselage<P extends PolicyBound = never> extends ScopedWrite
 				reason?: string;
 			}
 		): PageDecision<ApprovalDecided>;
-		/** One request's view (its steps, timeline and the viewer's moves); `null` when not visible. */
+		/**
+		 * One request's view (its steps, timeline and the viewer's moves); `null` when not visible. Its requester and
+		 * whoever decided a step see what it held for as long as it is kept, also once it has closed.
+		 */
 		get(id: RequestId): PageCall<ApprovalView | null, TransportFailed | ProtocolFailed>;
 		/** The requests the viewer may see, newest first: live by every request's moves where a component reads it. */
 		list(filter?: ApprovalFilter): Query<readonly ApprovalView[]>;

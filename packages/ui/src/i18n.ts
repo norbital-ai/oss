@@ -198,6 +198,7 @@ export const UI_TEXT = {
 	openPdfNewTab: 'Open PDF in new tab',
 	pdfPreviewError: 'Unable to preview PDF',
 	loadingPdf: 'Loading PDF…',
+	pdfElsewhere: 'Only a document of this workspace can be shown here.',
 	noPdfAvailable: 'No PDF available',
 	noPdfAvailableHint: 'Provide PDF bytes or a document URL to preview.',
 	reattachDerived: 'Enable auto-tracking',

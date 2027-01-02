@@ -38,9 +38,14 @@ import type { InferTool } from '../agent/ai.ts';
 import type { InferProgress } from '../agent/infer-turns.ts';
 import { infer_facility } from '../agent/infer.ts';
 import { catalog_of } from '../access/pred.ts';
+import { acting_member } from '../access/actor.ts';
 import { readsAny, viewQuery } from '../access/authority.ts';
+import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
+import { localeSql } from '../identity/members.sql.ts';
 import { midnight, startOfDate } from '../query/eval.ts';
 import { materialize } from '../runs/time.ts';
+import { languagesOf } from '../runs/translation.ts';
+import { selectedLanguage } from '../../shell/locale.kernel.ts';
 import {
 	can_aggregate_where,
 	catalog_for,
@@ -50,7 +55,9 @@ import {
 	UNSORTABLE,
 	type Catalog,
 	type ExposureInfo,
-	type FieldInfo
+	type FieldInfo,
+	isJsonList,
+	isJsonObject
 } from '@norbital-ai/store';
 import * as ir from '../../protocol/reads.ts';
 import { order, where as decodeWhere } from '@norbital-ai/store';
@@ -113,13 +120,11 @@ type FilterDescribeConfig = {
 	manifest: EngineManifest;
 	read: ReadsShape['run'];
 	ai: Ai['Service'];
+	db: TenantDbShape;
 };
 
 const human = (s: string) => s.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
 const esc = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
-const isJsonArray = (v: Json | undefined): v is readonly Json[] => Array.isArray(v);
-const isJsonObject = (v: Json | undefined): v is { readonly [key: string]: Json } =>
-	typeof v === 'object' && v !== null && !Array.isArray(v);
 const isPoint = Schema.is(Schema.Struct({ lat: Schema.Number, lng: Schema.Number }));
 const isVarObject = (v: Json | undefined): v is { readonly var: string } =>
 	isJsonObject(v) && Object.keys(v).length === 1 && typeof v['var'] === 'string';
@@ -294,7 +299,7 @@ const FILTER_SYSTEM_PROMPT = `You translate a user's natural-language view descr
 ## Output rules
 - Call \`submit\` with \`{ value: { where?, order_by? } }\` (or return the JSON object directly) in a single turn whenever no lookup is needed.
 - Only set \`/order_by\` when the user explicitly asks to sort or order.
-- If the request cannot be expressed on this view, call \`refuse\` immediately with a concise 1–2 sentence plain-language message (in the user's language, no markdown, no raw JSON/operator syntax, no follow-up chat questions like "Want me to..." since this is a single-shot filter bar). Explain briefly why and suggest 1 concrete alternative phrase they can type. Never guess or substitute an unrelated field.
+- If the request cannot be expressed on this view, call \`refuse\` immediately with a concise 1–2 sentence plain-language message (in the language of \`locale\`, no markdown, no raw JSON/operator syntax, no follow-up chat questions like "Want me to..." since this is a single-shot filter bar). Explain briefly why and suggest 1 concrete alternative phrase they can type. Never guess or substitute an unrelated field.
 - Use the \`lookup\` tool first whenever the user names a specific record (person, company, site, location) or a named holiday/event day whose ID, coordinates, or date is not already in the schema.
 - Only use fields, relations, enum/state values, search indexes, and sort keys explicitly listed in the provided schema.
 
@@ -381,7 +386,7 @@ function validateLocal(
 			return `${path}: expected non-empty predicate object`;
 		for (const [k, v] of Object.entries(w)) {
 			if (k === 'and' || k === 'or') {
-				if (!isJsonArray(v) || v.length === 0) return `${path}.${k}: expected non-empty array`;
+				if (!isJsonList(v) || v.length === 0) return `${path}.${k}: expected non-empty array`;
 				for (const [i, item] of v.entries()) {
 					const err = checkWhere(item, `${path}.${k}[${i}]`);
 					if (err !== undefined) return err;
@@ -442,7 +447,7 @@ function validateLocal(
 		if (err !== undefined) return err;
 	}
 	if (candidate.order_by !== undefined) {
-		const items = isJsonArray(candidate.order_by) ? candidate.order_by : [candidate.order_by];
+		const items = isJsonList(candidate.order_by) ? candidate.order_by : [candidate.order_by];
 		if (items.length === 0 || items.length > ORDER_MAX_KEYS)
 			return `order_by: expected 1 to ${ORDER_MAX_KEYS} sort keys`;
 		const seen = new Set<string>();
@@ -494,7 +499,7 @@ function checkInlineUi(
 	}
 	for (const [op, val] of Object.entries(v)) {
 		if (op === 'contains' || op === 'is_null') continue;
-		if ((op === 'and' || op === 'or') && isJsonArray(val)) {
+		if ((op === 'and' || op === 'or') && isJsonList(val)) {
 			for (const [i, item] of val.entries()) {
 				if (!isJsonObject(item)) return `${at}.${op}[${i}]: expected object`;
 				const err = checkInlineUi(k, item, insideArm, `${at}.${op}[${i}]`);
@@ -566,7 +571,7 @@ function checkUiCompatible(
 		if (!isJsonObject(w)) return `${at}: expected object`;
 		for (const [k, v] of Object.entries(w)) {
 			if (k === 'and' || k === 'or') {
-				if (!isJsonArray(v) || v.length === 0) return `${at}.${k}: expected non-empty array`;
+				if (!isJsonList(v) || v.length === 0) return `${at}.${k}: expected non-empty array`;
 				for (const [i, item] of v.entries()) {
 					const err = walk(item, x, oneHops, `${at}.${k}[${i}]`);
 					if (err !== undefined) return err;
@@ -643,7 +648,7 @@ function checkUiCompatible(
 		if (err !== undefined) return err;
 	}
 	if (q.order_by !== undefined) {
-		const items = isJsonArray(q.order_by) ? q.order_by : [q.order_by];
+		const items = isJsonList(q.order_by) ? q.order_by : [q.order_by];
 		if (items.length === 0 || items.length > ORDER_MAX_KEYS)
 			return `order_by: at most ${ORDER_MAX_KEYS} sort keys are allowed`;
 		const seen = new Set<string>();
@@ -1378,6 +1383,8 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 		authority: Authority;
 		bindings: Bindings;
 		localFields?: readonly LocalFilterField[];
+		/** The language the page it is typed on shows. */
+		page?: string;
 		onStep?: (step: DescribeStep) => void;
 	}): Effect.fn.Return<Described, EngineError> {
 		const steps: DescribeStep[] = [];
@@ -1466,11 +1473,16 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 			});
 
 		const system = `${FILTER_SYSTEM_PROMPT}\n\n## Exposed schema\n\`\`\`json\n${JSON.stringify(context.schema)}\n\`\`\``;
+		const member = acting_member(o.authority.actor),
+			saved =
+				member === null
+					? null
+					: yield* cfg.db.value(Schema.NullOr(Schema.String), localeSql(member.id));
 		const prompt = JSON.stringify({
 			description: o.text.trim(),
 			today: o.bindings.today,
 			timezone: o.bindings.tz,
-			locale: m.workspace.locale,
+			locale: selectedLanguage([saved, o.page], languagesOf(m)) ?? m.workspace.locale,
 			weekStartsOn: 'Monday'
 		});
 		const tools: InferTool[] =
@@ -1532,7 +1544,7 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 					const info = activeLookups.get(event.id);
 					const title = modelTitle(info?.model ?? 'records');
 					const rows =
-						isJsonObject(event.result) && isJsonArray(event.result['rows'])
+						isJsonObject(event.result) && isJsonList(event.result['rows'])
 							? event.result['rows']
 							: undefined;
 					const errText =
@@ -1692,8 +1704,9 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 export const filter_describe = Effect.gen(function* () {
 	const manifest = yield* Manifest,
 		reads = yield* Reads,
-		ai = yield* Ai;
-	return make_filter_describe({ manifest, read: reads.run, ai });
+		ai = yield* Ai,
+		db = yield* TenantDb;
+	return make_filter_describe({ manifest, read: reads.run, ai, db });
 });
 
 const refuse = (message: string) => FuselageError.make('invalid', 'decode', message);

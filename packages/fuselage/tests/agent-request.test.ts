@@ -68,6 +68,7 @@ it('fingerprints the complete port request while retaining only metadata', () =>
 		messages: [{ role: 'user', content: 'Private message' }],
 		tools: [{ name: 'read', description: 'Private description', input: { type: 'object' } }],
 		output: { type: 'string' },
+		reasoning_effort: 'low',
 		files: [{ mime: 'image/png', bytes: new Uint8Array([0, 128, 255]), call: 'read-1' }],
 		continuation: 'Private continuation'
 	};
@@ -92,6 +93,7 @@ it('fingerprints the complete port request while retaining only metadata', () =>
 		characters: 'Private instructions 世界'.length,
 		bytes: Buffer.byteLength('Private instructions 世界')
 	});
+	expect(evidence.effort).toBe('low');
 	expect(evidence.tools?.items).toEqual([
 		{ name: 'read', sha256: sha256(JSON.stringify(request.tools?.[0])) }
 	]);
@@ -111,6 +113,7 @@ it('fingerprints the complete port request while retaining only metadata', () =>
 			files: [{ mime: 'image/png', bytes: new Uint8Array([0, 128, 254]), call: 'read-1' }]
 		},
 		{ ...request, output: { type: 'number' } },
+		{ ...request, reasoning_effort: 'none' },
 		{ ...request, continuation: 'Changed' }
 	];
 	expect(

@@ -254,6 +254,20 @@ const PALETTE_PRESETS: Record<ThemePalette, ModeMap> = {
 	}
 };
 
+const brandScale = (base: string, mid: string, strong: string): Record<string, string> => ({
+	'brand-50': `color-mix(in oklab, ${base} 8%, white)`,
+	'brand-100': `color-mix(in oklab, ${base} 16%, white)`,
+	'brand-200': `color-mix(in oklab, ${base} 30%, white)`,
+	'brand-300': `color-mix(in oklab, ${base} 52%, white)`,
+	'brand-400': `color-mix(in oklab, ${base} 76%, white)`,
+	'brand-500': mid,
+	'brand-600': `color-mix(in oklab, ${base} 86%, black)`,
+	'brand-700': strong,
+	'brand-800': `color-mix(in oklab, ${base} 60%, black)`,
+	'brand-900': `color-mix(in oklab, ${base} 46%, black)`,
+	'brand-950': `color-mix(in oklab, ${base} 30%, black)`
+});
+
 const accentTokens = (
 	lightBrand: string,
 	lightText: string,
@@ -261,12 +275,12 @@ const accentTokens = (
 	lightFg: string,
 	darkBrand: string,
 	darkMuted: string,
-	darkFg: string
+	darkFg: string,
+	scaleBase: string = lightBrand
 ): ModeMap => ({
 	light: {
+		...brandScale(scaleBase, lightBrand, lightText),
 		brand: lightBrand,
-		'brand-500': lightBrand,
-		'brand-700': lightText,
 		'brand-text': lightText,
 		'brand-muted': lightMuted,
 		'brand-foreground': lightFg,
@@ -275,8 +289,8 @@ const accentTokens = (
 		'sidebar-ring': lightBrand
 	},
 	dark: {
+		...brandScale(scaleBase, darkBrand, `color-mix(in oklab, ${scaleBase} 72%, black)`),
 		brand: darkBrand,
-		'brand-500': darkBrand,
 		'brand-text': darkBrand,
 		'brand-muted': darkMuted,
 		'brand-foreground': darkFg,
@@ -388,7 +402,8 @@ function hexAccentTokens(hex: string): ModeMap {
 		fg,
 		darkBrand,
 		`color-mix(in oklab, ${hex} 24%, black)`,
-		'#08090a'
+		'#08090a',
+		hex
 	);
 }
 
@@ -810,55 +825,371 @@ export const THEME_PRESETS: readonly {
 	{
 		id: 'default',
 		name: 'Warm Paper',
-		swatches: ['#fdfdfc', '#f4f4f3', '#ea6c28', '#181816'],
+		swatches: ['#fdfdfc', '#fafaf9', '#ea6c28', '#181816'],
 		theme: null
 	},
 	{
 		id: 'slate',
 		name: 'Slate',
-		swatches: ['#f4f5f7', '#e8eaee', '#475569', '#181a1f'],
-		theme: { palette: 'neutral', accent: 'slate', radius: 'default' }
+		swatches: ['#f4f5f7', '#e8ecf2', '#475569', '#1e293b'],
+		theme: {
+			palette: 'neutral',
+			accent: 'slate',
+			radius: 'default',
+			light: {
+				primary: '#1e293b',
+				'primary-foreground': '#f8fafc',
+				sidebar: '#e8ecf2',
+				'sidebar-accent': '#dbe2ec',
+				'sidebar-border': '#cfd7e3',
+				'sidebar-primary': '#1e293b',
+				'sidebar-primary-foreground': '#f8fafc',
+				border: '#d6dde8',
+				input: '#c7d1df',
+				'chart-2': '#64748b',
+				'chart-3': '#334155'
+			},
+			dark: {
+				primary: '#e2e8f0',
+				'primary-foreground': '#0b0f17',
+				sidebar: '#0e131c',
+				'sidebar-accent': '#192231',
+				'sidebar-border': '#253145',
+				'sidebar-primary': '#e2e8f0',
+				'sidebar-primary-foreground': '#0b0f17',
+				'chart-2': '#94a3b8',
+				'chart-3': '#64748b'
+			}
+		}
 	},
 	{
 		id: 'crisp',
 		name: 'Crisp Mono',
 		swatches: ['#ffffff', '#f4f4f5', '#09090b', '#09090b'],
-		theme: { palette: 'crisp', accent: 'slate', radius: 'sharp' }
+		theme: {
+			palette: 'crisp',
+			accent: 'slate',
+			radius: 'sharp',
+			light: {
+				primary: '#09090b',
+				'primary-foreground': '#ffffff',
+				sidebar: '#f4f4f5',
+				'sidebar-accent': '#e4e4e7',
+				'sidebar-border': '#d4d4d8',
+				border: '#d4d4d8',
+				input: '#a1a1aa'
+			},
+			dark: {
+				primary: '#ffffff',
+				'primary-foreground': '#000000',
+				sidebar: '#09090b',
+				'sidebar-accent': '#18181b',
+				'sidebar-border': '#27272a'
+			}
+		}
 	},
 	{
 		id: 'ocean',
 		name: 'Ocean Blue',
-		swatches: ['#f4f5f7', '#ffffff', '#1467a6', '#181a1f'],
+		swatches: ['#f0f5fa', '#e5eef7', '#1467a6', '#0f4c81'],
 		theme: {
 			palette: 'neutral',
 			accent: '#1467a6',
-			light: { primary: '#1467a6', 'primary-foreground': '#ffffff' },
-			dark: { primary: '#3b8fd4', 'primary-foreground': '#0b0e13' }
+			light: {
+				background: '#f0f5fa',
+				card: '#ffffff',
+				popover: '#ffffff',
+				secondary: '#e3edf7',
+				muted: '#e7f0f9',
+				accent: '#d6e6f5',
+				border: '#c9dceb',
+				input: '#b6cfe4',
+				primary: '#1467a6',
+				'primary-foreground': '#ffffff',
+				sidebar: '#e5eef7',
+				'sidebar-accent': '#d4e4f4',
+				'sidebar-border': '#c4d8ea',
+				'sidebar-primary': '#1467a6',
+				'sidebar-primary-foreground': '#ffffff',
+				'chart-2': '#0ea5e9',
+				'chart-3': '#0f4c81'
+			},
+			dark: {
+				background: '#08111b',
+				card: '#0e1b29',
+				popover: '#132436',
+				secondary: '#15283d',
+				muted: '#122234',
+				accent: '#1a314a',
+				border: '#1d3550',
+				input: '#254263',
+				primary: '#3b8fd4',
+				'primary-foreground': '#0b0e13',
+				sidebar: '#0b1623',
+				'sidebar-accent': '#15293e',
+				'sidebar-border': '#1b324b',
+				'sidebar-primary': '#3b8fd4',
+				'sidebar-primary-foreground': '#0b0e13',
+				'chart-2': '#38bdf8',
+				'chart-3': '#60a5fa'
+			}
 		}
 	},
 	{
 		id: 'forest',
 		name: 'Forest',
-		swatches: ['#fdfdfc', '#f4f4f3', '#059669', '#181816'],
-		theme: { palette: 'warm', accent: 'emerald', radius: 'default' }
+		swatches: ['#f2f6f3', '#e6efe9', '#059669', '#14532d'],
+		theme: {
+			palette: 'warm',
+			accent: 'emerald',
+			radius: 'default',
+			light: {
+				background: '#f2f6f3',
+				foreground: '#142019',
+				card: '#fbfdfb',
+				'card-foreground': '#142019',
+				popover: '#ffffff',
+				'popover-foreground': '#142019',
+				secondary: '#e5efe8',
+				'secondary-foreground': '#142019',
+				muted: '#e8f1eb',
+				'muted-foreground': '#4f6558',
+				accent: '#d9e8de',
+				'accent-foreground': '#142019',
+				border: '#cadbd0',
+				input: '#b7cebf',
+				primary: '#166534',
+				'primary-foreground': '#f7fcf9',
+				sidebar: '#e6efe9',
+				'sidebar-foreground': '#142019',
+				'sidebar-accent': '#d5e5da',
+				'sidebar-accent-foreground': '#142019',
+				'sidebar-border': '#c4d7ca',
+				'sidebar-primary': '#166534',
+				'sidebar-primary-foreground': '#f7fcf9',
+				'chart-2': '#14b8a6',
+				'chart-3': '#15803d'
+			},
+			dark: {
+				background: '#07110c',
+				foreground: '#edf5f0',
+				card: '#0d1b14',
+				'card-foreground': '#edf5f0',
+				popover: '#12241b',
+				'popover-foreground': '#edf5f0',
+				secondary: '#152a1f',
+				'secondary-foreground': '#cbe0d3',
+				muted: '#12241b',
+				'muted-foreground': '#86a392',
+				accent: '#1a3427',
+				'accent-foreground': '#edf5f0',
+				border: '#1d3a2c',
+				input: '#254a38',
+				primary: '#34d399',
+				'primary-foreground': '#06140d',
+				sidebar: '#0a1610',
+				'sidebar-foreground': '#edf5f0',
+				'sidebar-accent': '#14291e',
+				'sidebar-accent-foreground': '#edf5f0',
+				'sidebar-border': '#1b3628',
+				'sidebar-primary': '#34d399',
+				'sidebar-primary-foreground': '#06140d',
+				'chart-2': '#2dd4bf',
+				'chart-3': '#4ade80'
+			}
+		}
 	},
 	{
 		id: 'indigo',
 		name: 'Indigo Studio',
-		swatches: ['#f4f5f7', '#ffffff', '#4f46e5', '#181a1f'],
-		theme: { palette: 'neutral', accent: 'indigo', radius: 'soft' }
+		swatches: ['#f4f5fc', '#eaecfa', '#4f46e5', '#3730a3'],
+		theme: {
+			palette: 'neutral',
+			accent: 'indigo',
+			radius: 'soft',
+			light: {
+				background: '#f4f5fc',
+				foreground: '#17192b',
+				card: '#ffffff',
+				'card-foreground': '#17192b',
+				popover: '#ffffff',
+				'popover-foreground': '#17192b',
+				secondary: '#e8eaf8',
+				'secondary-foreground': '#17192b',
+				muted: '#eceefa',
+				'muted-foreground': '#5a5f7d',
+				accent: '#dde1f6',
+				'accent-foreground': '#17192b',
+				border: '#d1d6ef',
+				input: '#bfc6e8',
+				primary: '#4338ca',
+				'primary-foreground': '#ffffff',
+				sidebar: '#eaecfa',
+				'sidebar-foreground': '#17192b',
+				'sidebar-accent': '#dce0f7',
+				'sidebar-accent-foreground': '#17192b',
+				'sidebar-border': '#ccd2ee',
+				'sidebar-primary': '#4338ca',
+				'sidebar-primary-foreground': '#ffffff',
+				'chart-2': '#8b5cf6',
+				'chart-3': '#3b82f6'
+			},
+			dark: {
+				background: '#0a0b16',
+				foreground: '#f0f1fa',
+				card: '#111326',
+				'card-foreground': '#f0f1fa',
+				popover: '#171a33',
+				'popover-foreground': '#f0f1fa',
+				secondary: '#1a1e3a',
+				'secondary-foreground': '#ced2ec',
+				muted: '#161931',
+				'muted-foreground': '#8e94b8',
+				accent: '#22274a',
+				'accent-foreground': '#f0f1fa',
+				border: '#262b52',
+				input: '#323868',
+				primary: '#818cf8',
+				'primary-foreground': '#0a0b16',
+				sidebar: '#0e1021',
+				'sidebar-foreground': '#f0f1fa',
+				'sidebar-accent': '#1b1f3d',
+				'sidebar-accent-foreground': '#f0f1fa',
+				'sidebar-border': '#24294e',
+				'sidebar-primary': '#818cf8',
+				'sidebar-primary-foreground': '#0a0b16',
+				'chart-2': '#a78bfa',
+				'chart-3': '#60a5fa'
+			}
+		}
 	},
 	{
 		id: 'rose',
 		name: 'Rose Editorial',
-		swatches: ['#fdfdfc', '#f4f4f3', '#e11d48', '#181816'],
-		theme: { palette: 'warm', accent: 'rose', radius: 'soft' }
+		swatches: ['#fbf5f6', '#f5eaec', '#e11d48', '#be123c'],
+		theme: {
+			palette: 'warm',
+			accent: 'rose',
+			radius: 'soft',
+			light: {
+				background: '#fbf5f6',
+				foreground: '#241519',
+				card: '#fffcfd',
+				'card-foreground': '#241519',
+				popover: '#ffffff',
+				'popover-foreground': '#241519',
+				secondary: '#f4e8eb',
+				'secondary-foreground': '#241519',
+				muted: '#f6ecef',
+				'muted-foreground': '#755860',
+				accent: '#eedbe0',
+				'accent-foreground': '#241519',
+				border: '#e5ced4',
+				input: '#d9bcc4',
+				primary: '#be123c',
+				'primary-foreground': '#fffafb',
+				sidebar: '#f5eaec',
+				'sidebar-foreground': '#241519',
+				'sidebar-accent': '#ebd7dc',
+				'sidebar-accent-foreground': '#241519',
+				'sidebar-border': '#e2c9d0',
+				'sidebar-primary': '#be123c',
+				'sidebar-primary-foreground': '#fffafb',
+				'chart-2': '#f43f5e',
+				'chart-3': '#a855f7'
+			},
+			dark: {
+				background: '#130a0d',
+				foreground: '#faf0f2',
+				card: '#1d1014',
+				'card-foreground': '#faf0f2',
+				popover: '#26151b',
+				'popover-foreground': '#faf0f2',
+				secondary: '#2b181f',
+				'secondary-foreground': '#e4ccd3',
+				muted: '#24141a',
+				'muted-foreground': '#a88892',
+				accent: '#361e27',
+				'accent-foreground': '#faf0f2',
+				border: '#3f232d',
+				input: '#512d3a',
+				primary: '#fb7185',
+				'primary-foreground': '#17090d',
+				sidebar: '#190d11',
+				'sidebar-foreground': '#faf0f2',
+				'sidebar-accent': '#2e1921',
+				'sidebar-accent-foreground': '#faf0f2',
+				'sidebar-border': '#3b212b',
+				'sidebar-primary': '#fb7185',
+				'sidebar-primary-foreground': '#17090d',
+				'chart-2': '#fda4af',
+				'chart-3': '#c084fc'
+			}
+		}
 	},
 	{
 		id: 'amber',
 		name: 'Amber Ledger',
-		swatches: ['#fdfdfc', '#f4f4f3', '#d97706', '#181816'],
-		theme: { palette: 'warm', accent: 'amber', radius: 'sharp' }
+		swatches: ['#faf7ef', '#f3ede0', '#d97706', '#92400e'],
+		theme: {
+			palette: 'warm',
+			accent: 'amber',
+			radius: 'sharp',
+			light: {
+				background: '#faf7ef',
+				foreground: '#231b11',
+				card: '#fffdf8',
+				'card-foreground': '#231b11',
+				popover: '#fffdf9',
+				'popover-foreground': '#231b11',
+				secondary: '#f1e9d8',
+				'secondary-foreground': '#231b11',
+				muted: '#f4eee0',
+				'muted-foreground': '#6e5e49',
+				accent: '#e9dec8',
+				'accent-foreground': '#231b11',
+				border: '#dfd3ba',
+				input: '#d1c2a3',
+				primary: '#92400e',
+				'primary-foreground': '#fffdf8',
+				sidebar: '#f3ede0',
+				'sidebar-foreground': '#231b11',
+				'sidebar-accent': '#e7dcc5',
+				'sidebar-accent-foreground': '#231b11',
+				'sidebar-border': '#dbceb3',
+				'sidebar-primary': '#92400e',
+				'sidebar-primary-foreground': '#fffdf8',
+				'chart-2': '#b45309',
+				'chart-3': '#0f766e'
+			},
+			dark: {
+				background: '#120e08',
+				foreground: '#faf4ea',
+				card: '#1b150d',
+				'card-foreground': '#faf4ea',
+				popover: '#241c11',
+				'popover-foreground': '#faf4ea',
+				secondary: '#282014',
+				'secondary-foreground': '#e3d6c1',
+				muted: '#221b11',
+				'muted-foreground': '#a8967c',
+				accent: '#332818',
+				'accent-foreground': '#faf4ea',
+				border: '#3c2f1d',
+				input: '#4d3d26',
+				primary: '#f59e0b',
+				'primary-foreground': '#140f08',
+				sidebar: '#17120a',
+				'sidebar-foreground': '#faf4ea',
+				'sidebar-accent': '#2b2215',
+				'sidebar-accent-foreground': '#faf4ea',
+				'sidebar-border': '#382c1b',
+				'sidebar-primary': '#f59e0b',
+				'sidebar-primary-foreground': '#140f08',
+				'chart-2': '#fbbf24',
+				'chart-3': '#2dd4bf'
+			}
+		}
 	}
 ];
 

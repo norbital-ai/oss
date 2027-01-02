@@ -118,7 +118,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 	import { claimFieldControl, cn, coarsePointer, ui_text, use_controls } from '../utils.js';
 	import { create_listbox, virtual_list, watch } from '../../behaviors/index.js';
 
-	const GHOST = `${CONTROL_SIZE} flex items-center justify-between rounded-md bg-transparent text-left font-normal outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:text-destructive`;
+	const GHOST = `${CONTROL_SIZE} flex items-center justify-between whitespace-nowrap rounded-md bg-transparent text-left font-normal outline-none transition-[color,background-color] duration-[var(--motion-fast)] ease-out hover:bg-muted active:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:text-destructive`;
 
 	const props: ComboboxProps<V, M> = $props();
 	function isMultiple(p: ComboboxProps<V, M>): p is ComboboxProps<V, M> & ComboboxProps<V, true> {
@@ -386,7 +386,10 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 				: ariaLabel}
 			title={props.multiple ? selectionText : undefined}
 			aria-invalid={invalid ? 'true' : undefined}
-			class={cn(variant === 'ghost' ? GHOST : SELECT_TRIGGER, className)}
+			class={cn(
+				variant === 'ghost' ? GHOST : cn(SELECT_TRIGGER, 'whitespace-nowrap active:bg-accent/60'),
+				className
+			)}
 		>
 			{#if trigger}{@render trigger(current ?? null)}{:else}
 				<span
@@ -436,24 +439,55 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 				{@render overlay()}
 			{:else}
 				{#if withSearch}
-					<input
-						bind:this={search}
-						role="combobox"
-						aria-autocomplete="list"
-						aria-expanded={open}
-						aria-controls={lb.id}
-						aria-activedescendant={activeOptionId}
-						class="h-8 w-full rounded-sm border-b bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground"
-						placeholder={search_placeholder ?? t('search')}
-						value={query}
-						oninput={(e) => {
-							query = e.currentTarget.value;
-							on_first = true;
-							const first = firstRow();
-							if (first !== undefined) lb.highlight(rowKey(first));
-							on_search?.(query);
-						}}
-					/>
+					<div class="relative flex items-center border-b">
+						<input
+							bind:this={search}
+							type="search"
+							inputmode="search"
+							enterkeyhint="search"
+							autocomplete="off"
+							autocapitalize="none"
+							autocorrect="off"
+							spellcheck={false}
+							role="combobox"
+							aria-autocomplete="list"
+							aria-expanded={open}
+							aria-controls={lb.id}
+							aria-activedescendant={activeOptionId}
+							class={cn(
+								'h-8 w-full min-w-0 rounded-sm bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground',
+								query !== '' && 'pe-7'
+							)}
+							placeholder={search_placeholder ?? t('search')}
+							value={query}
+							oninput={(e) => {
+								query = e.currentTarget.value;
+								on_first = true;
+								const first = firstRow();
+								if (first !== undefined) lb.highlight(rowKey(first));
+								on_search?.(query);
+							}}
+						/>
+						{#if query !== ''}
+							<button
+								type="button"
+								tabindex="-1"
+								aria-label={t('clear')}
+								data-combobox-clear
+								class="hit-expand text-muted-foreground hover:text-foreground active:bg-accent absolute end-1 grid size-6 shrink-0 place-items-center rounded-sm transition-colors duration-[var(--motion-fast)] [--hit-target:0px]"
+								onclick={() => {
+									query = '';
+									on_first = true;
+									const first = firstRow();
+									if (first !== undefined) lb.highlight(rowKey(first));
+									on_search?.('');
+									search?.focus({ preventScroll: true });
+								}}
+							>
+								<Icon name="lucide:x" class="size-3.5" />
+							</button>
+						{/if}
+					</div>
 				{/if}
 				{@render header?.()}
 				<ul
@@ -578,7 +612,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 									tabindex="-1"
 									title={optionTitle}
 									class={cn(
-										'flex w-full min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-sm text-left text-sm',
+										'flex w-full min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-sm text-left text-sm active:bg-accent/80',
 										actions && row !== null ? 'px-1.5' : 'px-2',
 										row?.description ? 'h-12' : 'h-8'
 									)}

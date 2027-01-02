@@ -1,4 +1,5 @@
 // A conversation's ingests: a file read into HTML and images, or into data, by a job its output entry follows.
+import { json_of_text } from '@norbital-ai/host-api';
 import { Deferred, Effect, Option, Schema } from 'effect';
 import { sha256_hex } from '@norbital-ai/store';
 import type { Json } from '../../../decl/values.ts';
@@ -204,7 +205,7 @@ const stored = Effect.fnUntraced(function* (x: ToolContext, files: Files, readin
 });
 
 const runOf = (file: StoredFile) =>
-	`${file.name.split('/').pop()} ${file.id} — run_js { files: [{ id }] }`;
+	`${file.name.split('/').pop()} ${file.id} — run_js { code, input: { files: [{ id }] } }`;
 
 /** What a finished ingest tells the agent: a document's counts and outline, or its data's size, and what run_js computes from. */
 const linesOf = Effect.fnUntraced(function* (files: Files, made: Stash, how: Reading['how']) {
@@ -212,7 +213,7 @@ const linesOf = Effect.fnUntraced(function* (files: Files, made: Stash, how: Rea
 		new TextDecoder().decode(bytes)
 	);
 	if (made.kind === 'data') {
-		const json = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))(yield* main);
+		const json = json_of_text(yield* main);
 		return [
 			`  ${Option.isNone(json) ? 'unreadable data' : dataLine(json.value)}`,
 			`  Compute from it with run_js, never retype: ${runOf(made.main)}`

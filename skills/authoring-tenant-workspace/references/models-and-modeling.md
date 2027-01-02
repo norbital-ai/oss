@@ -1,43 +1,50 @@
-# Models and modeling
+# Models
 
-Every field is required unless `optional: true`. Exact shape: `import('@norbital-ai/fuselage').ModelLiteral`, `Kind`.
+Every field is required unless `optional: true`. Exact shapes: `import('@norbital-ai/fuselage').ModelLiteral`, `Kind`, and `fuselage-contract` `model.md`.
 
 ## Field kinds
 
-| Kind                                  | Rule                                                                                                                                                                                                                                                                                      |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `text`                                | `format`: `email` (case-folded), `phone`, `url`, `zone`, `markdown` (edited as it reads; `images: '<many file field>'` stores pasted pictures there), `cel`; `many`; `translate: true` on a plain text keeps it in every language of the workspace (`references/internationalization.md`) |
-| `int`, `number`, `decimal`, `money`   | `decimal`/`money` are exact (Effect `BigDecimal`, never floats); `money` rounds to currency minor unit unless `scale`                                                                                                                                                                     |
-| `currency`, `bool`, `point`, `vector` | `point` `{ lat, lng }`; `vector` `dim` ≤2000, `metric`                                                                                                                                                                                                                                    |
-| `date`, `instant`, `time`, `period`   | see `references/dates-and-time.md`; `instant` named `*_on`/`*_date` is refused                                                                                                                                                                                                            |
-| `enum`, `state`                       | `enum`: `values`, `many`, `transitions`; `state`: `initial`, `states: { s: { to, stamp? } }` (edit exceptions via `locked` constraint)                                                                                                                                                    |
-| `seq`                                 | patterned number, never reused; `{yyyy}` in workspace zone; `per` scope; `start` floor                                                                                                                                                                                                    |
-| `sum`, `count`                        | roll-ups over relationship `inverse`, optional `where`                                                                                                                                                                                                                                    |
-| `json`, `file`, `custom`              | `json` typed by `shape`; `file` requires `accept` + `max` (≤20 MiB); `custom` `of` workspace or built-in datatype                                                                                                                                                                         |
+- **Text:** `text` with `format` (`email`, `phone`, `url`, `zone`, `markdown`, `cel`), `many`, and `translate: true` (`references/internationalization.md`).
+- **Numbers:** `int` and `number`. `decimal` and `money` are exact: they read and write as strings, and compute with Effect `BigDecimal`, never floats.
+- **Time:** `date`, `instant`, `time`, `period` (`references/dates-and-time.md`). Never name an instant `*_on` or `*_date`.
+- **Choices:** `enum` with `values` and optional `transitions`. `state` with `initial` and its `states`, each with its `to` and an optional `stamp`.
+- **Numbering:** `seq`, never reused. Its pattern takes one `{0…}` counter with `{yyyy}`, `{yy}` and `{mm}`; `per` gives each scope its own.
+- **Roll-ups:** `sum` and `count` over a relation's `inverse`, with an optional `where`.
+- **Structures:** `json` typed by its `shape`, `custom` of a custom field, `file` with `accept` and a `max` up to 20 MiB.
+- **Others:** `currency`, `bool`, `point`, `vector`.
 
-- Common keys: `optional`, `default`, `hidden`, `many`, `was` (rename-safe). System columns (`id`, `revision`, `created_at`, `created_by`, `updated_at`, `updated_by`) are reserved. No inline `label`/`help` (use message catalog).
-- Date/instant defaults accept `{ var }` clocks; ref defaults accept `{ var: 'actor.id' | 'actor.party' }`.
-- `record_label`: pure CEL over own fields (materialized as `fus_record_label` and text-indexed automatically) or one-hop single-target `ref` fields (resolved at read time from the query read; its unscoped text is kept for search and text-indexed, each reader matching only the label it reads; no clocks; use conditionals for optionals and `string()` for numbers); queries must expose its dependencies or UI falls back to UUID.
+Common keys are `optional`, `default`, `hidden`, `many`, and `was` for a rename that keeps its data. A default may be a clock on a date or instant, and the actor or their party on a ref. System columns are reserved.
 
-## Relations, constraints & layers
+`record_label` is a pure expression over the model's own fields or fields one link away. Every query must carry what it uses. Guard an optional field with a conditional and wrap a number in `string()`; otherwise the label falls back to the id.
 
-- Foreign key: `{ kind: 'ref', to, inverse, optional?, owned?, on_delete?, where?, default? }` (`to` array = polymorphic; two refs on a join model = M:N). `on_delete`: `restrict` (default), `cascade`, or `set_null` (optional only); owned refs cascade.
-- Named `constraints`: `unique` (array; one `import_key: true` enables `import`), `check`, `no_overlap` (periods), `locked` (`except` lists editable fields; blocks all writers including admins; own direct fields only; children need own lock), optional `message: '<catalogue key>'`. `computed` lives on fields.
-- `queries`: the model's named reads, the only shapes anything reads it in. Each is a `{ fields, <rel>: { ... } }` tree whose relations come with every row; shorthands `queries: { default: 'all' }` and `<name>: { fields: { exclude: [...] } }` (absent `queries` keeps the model unexposed; a narrower audience or a heavy list gets a narrower query). `create`/`update`: column trees (`fields` array or root shorthands `'all'` / `{ exclude: [...] }`, auto-excluding `computed`/`seq`/`sum`/`count` and, on `update`, `owned` refs; plus nested many-relation layers up to 5 levels, `transform`, `effect`; `create.filled` marks transform-filled fields). Updates name explicit child ops `{ create, update, delete, link, unlink }` (nothing deleted by omission). Root model's policies govern every layer. Policies that read the same queries share those grants by spreading one constant (`grants: { ...reads, orders: { create: {}, update: {} } }`).
-- `erase: { fields: [...] }`: only on a model whose records hold personal data a law may require erasing (a customer under PDPA or GDPR); records otherwise belong to the workspace and are archived, never erased. `fields` are its personal stored values (no single `ref`, `seq`, roll-up, `state` or computed field). `<model>.erase` takes `{ target }` (a row or rows) to remove them with every revision of their history, or `{ target, set }` to overwrite some of `fields` and purge their earlier values; it runs no transform, verdict or effect, is never held for approval, and only anonymises a `locked` record. An administrator erases, and so does a holder of a policy's `erase: {}` grant on the rows that policy reads; `ctx.catalog?.<model>?.erase` says whether the viewer may.
+## Relations and constraints
 
-## Write callbacks, operations & search
+- `{ kind: 'ref', to, inverse, on_delete?, owned?, where? }`. A list in `to` is a link to one of several models, and a model with two refs joins many to many. One-to-many needs only the child's ref. `on_delete` is `restrict` by default, `cascade`, or `set_null` on an optional ref. An owned ref cascades.
+- `constraints`: `unique` (with `import_key: true` on the one that `import` matches by), `check`, `no_overlap` for periods, and `locked`, which stops every writer, administrators included, except on the fields in `except`. A child needs a lock of its own. Give each a `message`.
 
-- Create/update `transform(changes, ctx)` receives `{ before, set, after, changed }` (`after` has `set` applied; read `c.after.x`, never `c.set.x ?? c.before.x`). Return sets in order or `{ sets, with, on_approved }`; delete transforms receive `before` and return void or `{ with, on_approved }`.
-- `with`/`on_approved` carry storage writes `{ [model]: { create?, update?: [{ target, set }] } }` (no target transforms/verdicts/effects/triggers; native constraints/locks/history apply). Final approval reruns the transform as the reviewer (`ctx.approving`). Updates replay with an empty `set` and identical `before` and `after`. Recompute lookups from the held row even when nothing changed. Compare current evidence with the reviewed proposal. Refuse a changed basis and require fresh review. Preserve the return shape. The replay does not apply replacement sets. Only `on_approved` writes then, plus `with` for held deletes.
-- Batch lookups in ≤2 reads per chunk. `as_of: 'write'` includes the rows being written. `as_of: 'approved'` excludes held writes (pages may read it too). Chunks of up to 1,000 rows share one transaction. Budget 3s CPU per callback. Put pure domain logic in `src/service/<domain>/+service.ts` beside `+verify.tla.ts`, and keep thin shared server `ctx` glue in `src/service/<domain>/io.ts` (never `src/lib/`).
-- Business operations are automations (`+<model>_<op>.automation.ts`) taking `{ kind: 'rows', of: '<model>' }` inputs; no named model actions or public upserts.
-- `indexes`: `{ text: [...] }`, `{ semantic: { fields, model, dim } }`, `{ on: [...] }`, or custom vector (`description`, `dim`, `metric`, pure `vector`, `input`, `probe`, optional `rerank`, `candidates` 1–16).
+## Reads and writes
 
-## Syncs, notices & custom fields
+- `queries` are the only shapes anything reads the model in. Each names fields and the relations that come with every row. A model without `queries` cannot be read. Give a narrower audience or a heavy list a narrower query.
+- `create` and `update` name their `fields`, as a list, `'all'` or `{ exclude }`, and nested layers for children. Derived fields are left out. Name what a `transform` fills in `create.filled`.
+- An update names what it does to children: `{ create, update, delete, link, unlink }`. Nothing is deleted by being left out.
+- `erase: { fields }` belongs only on a model whose records hold personal data that a law may require erasing. `fields` are its personal values. `<model>.erase` removes a record with its whole history, or with `set` overwrites those fields and purges what they were. It runs no callback and waits for no approval. An administrator may erase, and a holder of `erase: {}` on the rows they read. Everything else is archived.
 
-- `+<sync>.sync.ts` beside `+model.ts`: `sync('<model>', '<sync>', { ... })`.
-- **Remote sync:** `with: '<integration>'`, required `policies` (no `actor.*` except `actor.instance`), optional partitions (how often it is read is the integration's `every`), `read` (`rows` with `$id`/`$version`/`$deleted`, `cursor`, `more`), batched `write: function* (changes, ctx)` returning positional `SyncWriteAck[]` (`{ id, $id, $version? } | null` per change). The engine handles no-echo, FIFO batches (default 100, max 500), backoff, approvals, rollback, dead letters and fan-out. Declare `http.idempotent_writes: true` only when the provider deduplicates every HTTP sync mutation by `Idempotency-Key` throughout the retry window. Otherwise send the change’s `$key` as the provider’s client reference. On `reconcile`, only GET is allowed. Check the committed status and payload, then return `{id: row.id, $id, $version, $receipt}` using the remote ID, version and echoed key from one journal entry. Leave uncertain results for review.
-- **File sync:** `with: 'file'`, `parser` (or custom IANA `type`/extensions/generator), optional schema/context; runs under caller's grants/scope; one refusal rolls back the file. `read` reports every problem of the file at once as `findings` (`{ at: r.$at, field, message, severity }`, `message` a message key or `msg(key, values)` as a notice's title), so a person fixes the sheet in one pass; `ctx.refuse(key, { row, field })` stops at the first, at `records[row]`. A `text` column reads an xlsx cell formatted as a date or a time as written (`2026-03-26`, `08:00`, `2026-03-26 22:00`), a plain number as its digits.
-- Per-verb `effect` sends custom notices via `ctx.notify`; PDFs of records use `ctx.convert.record`.
-- `custom_field({ description, shape, validate? })` + optional light `+renderer.svelte` (`{ view }` with `on_change`).
+## Write callbacks
+
+- `transform(changes, ctx)` gets `{ before, set, after, changed }` for each row and returns the sets in order, or `{ sets, with, on_approved }`. Read `after`, never `set` or `before` in its place. A delete's gets `before`.
+- `with` and `on_approved` carry plain writes to other models: constraints, locks and history apply, callbacks and triggers do not.
+- A held write is transformed again at its final approval, with `ctx.approving`, an empty `set`, and `before` equal to `after`. Look everything up again from the held row, and refuse when the basis has changed since the review. That replay changes no field; only its `on_approved` writes, and a held delete's `with`.
+- Read at most twice for a whole batch, which may be 1,000 rows. `as_of: 'write'` sees the rows being written, and `as_of: 'approved'` leaves out held ones. A callback has 3 s of CPU.
+
+## Search
+
+- `indexes`: `{ text: [...] }` for words, `{ semantic: … }` for meaning (refused to a caller who cannot read every field it covers), `{ on: [...] }` for a filter or sort the platform does not index by itself, or a custom vector with its own `vector`, `input` and `probe`.
+
+## Syncs
+
+- **Remote:** `sync('<model>', '<sync>', { with: '<integration>', policies, read, write? })`. `read` returns `rows` with `$id`, `$version` and `$deleted`, a `cursor`, and `more`. `write` answers one acknowledgement for each change, in order. Batching, retries, approvals and echoes are handled for you. Declare `http.idempotent_writes: true` only when the provider itself deduplicates by `Idempotency-Key`. Everything else: `integration-sync`.
+- **File:** `with: 'file'` and a `parser`. It runs with its caller's grants, and one refusal rolls the whole file back. Report every problem at once as `findings`, each at its row and field, so that a person corrects the sheet in one pass. A `text` column takes a date or time cell as it is written.
+
+## Custom fields
+
+- `custom_field({ description, shape, validate? })`, with an optional `+renderer.svelte` that shows its `view` (`CustomFieldView`) and, in `edit` mode, reports through `view.on_change`. `validate` is pure and reads nothing: check against other records in the write callback.

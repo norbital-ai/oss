@@ -466,6 +466,36 @@ it('a row approval decodes once; a malformed `$approval` never reads as free', a
 	assert.throws(() => approvalOf({ $approval: { ...$approval, steps: [{ name: 'Review' }] } }));
 	assert.equal(approvalOf(null), null);
 });
+it('a waiting request lets nobody change its row; one sent back, its requester alone', async () => {
+	const { frozen, lockText } = await import('../src/approval/row.ts');
+	const row = (status: 'Pending' | 'ChangesRequested', extra = {}) => ({
+		$approval: {
+			revision: 1,
+			request_id: 'r1',
+			status,
+			step: 1,
+			steps: [
+				{ name: 'Review', teams: ['ops'], users: [], required: 1 },
+				{ name: 'Finance', teams: ['fin'], users: [], required: 1 }
+			],
+			requester: 'Ada',
+			...extra
+		}
+	});
+	assert.equal(frozen({ id: 'x' }), false);
+	assert.equal(frozen(row('Pending')), true);
+	assert.equal(frozen(row('ChangesRequested')), false);
+	assert.equal(frozen(row('ChangesRequested', { pending_delete: true })), true);
+	const words = { t: (key: string) => key };
+	assert.equal(
+		lockText(words, row('Pending').$approval),
+		'Under approval: nobody may change it while it waits for Finance.'
+	);
+	assert.equal(
+		lockText(words, row('ChangesRequested').$approval),
+		'Under approval: Ada may change it'
+	);
+});
 
 it.live('a failed decision says why in the pane and leaves the request decidable', () =>
 	Effect.gen(function* () {
@@ -574,30 +604,44 @@ const bulk: ApprovalView = {
 		{ model: 'shifts', id: 's3', op: 'create' }
 	]
 };
-const heldPanel = (requests: readonly ApprovalView[]) =>
+const heldPanel = (requests: readonly ApprovalView[], gone = false) =>
 	Effect.gen(function* () {
 		const { fuselage } = yield* browser(() =>
 			viewFixture({
 				catalog: shifts,
 				read: (model) =>
-					model === 'shift_definitions'
-						? {
-								rows: [
-									{ id: 'd-morn', revision: 1, code: 'MORN' },
-									{ id: 'd-rest', revision: 1, code: 'REST' }
-								],
-								next: null,
-								total: 2
-							}
-						: {
-								rows: [
-									{ id: 's1', revision: 2, code: 'D-01', hours: 8, shift_definition_id: 'd-rest' },
-									{ id: 's2', revision: 2, code: 'D-02', hours: 10, shift_definition_id: 'd-morn' },
-									{ id: 's3', revision: 1, code: 'D-03', hours: 6, shift_definition_id: 'd-morn' }
-								],
-								next: null,
-								total: 3
-							}
+					gone && model === 'shifts'
+						? { rows: [], next: null, total: 0 }
+						: model === 'shift_definitions'
+							? {
+									rows: [
+										{ id: 'd-morn', revision: 1, code: 'MORN' },
+										{ id: 'd-rest', revision: 1, code: 'REST' }
+									],
+									next: null,
+									total: 2
+								}
+							: {
+									rows: [
+										{
+											id: 's1',
+											revision: 2,
+											code: 'D-01',
+											hours: 8,
+											shift_definition_id: 'd-rest'
+										},
+										{
+											id: 's2',
+											revision: 2,
+											code: 'D-02',
+											hours: 10,
+											shift_definition_id: 'd-morn'
+										},
+										{ id: 's3', revision: 1, code: 'D-03', hours: 6, shift_definition_id: 'd-morn' }
+									],
+									next: null,
+									total: 3
+								}
 			})
 		);
 		const target = document.body.appendChild(document.createElement('div'));
@@ -659,6 +703,67 @@ it.live(
 			assert.equal(
 				textOf(element(target, '[data-view=approval-applies-all]')).trim(),
 				'Approving applies all 3 Shifts; rejecting rolls all 3 back.'
+			);
+			assert.deepEqual(
+				decisions(target).map((b) => textOf(b).trim()),
+				['Approve', 'Reject']
+			);
+		})
+);
+
+it.live(
+	'a closed request tells what it changed beside its rows, and that they are gone once they are',
+	() =>
+		Effect.gen(function* () {
+			const closed: ApprovalView = { ...bulk, status: 'Rejected', moves: [] };
+			const told = (target: HTMLElement) =>
+				[...target.querySelectorAll<HTMLElement>('[data-view=approval-kept] [data-changed]')].map(
+					(change) => [
+						change.dataset['changed'],
+						textOf(element(change, '[data-before]')).trim(),
+						textOf(element(change, '[data-after]')).trim()
+					]
+				);
+			const changes = [
+				['shift_definition_id', 'MORN', 'REST'],
+				['hours', '8', '10']
+			];
+			// its rows as they are now are not what it asked for: no cell of them is struck through as if they were
+			const there = yield* heldPanel([closed]);
+			const rows = element<HTMLElement>(there.target, '[data-view=approval-rows]');
+			assert.equal(rows.querySelectorAll('tbody tr').length, 3);
+			assert.equal(rows.querySelector('[data-before]'), null);
+			assert.deepEqual(told(there.target), changes);
+
+			const { target } = yield* heldPanel([closed], true);
+			assert.equal(
+				textOf(element(target, '[data-view=approval-rows] [data-rows-gone]')).trim(),
+				'This request held 3 Shifts. They no longer exist, or you may not read them.'
+			);
+			assert.deepEqual(told(target), changes);
+			// an open one marks its changes in the rows themselves
+			const open = yield* heldPanel([bulk]);
+			assert.equal(open.target.querySelector('[data-view=approval-kept]'), null);
+		})
+);
+
+it.live(
+	'a request sent back to someone who cannot answer says that it is decided as it stands',
+	() =>
+		Effect.gen(function* () {
+			const sent: ApprovalView = {
+				...request,
+				status: 'ChangesRequested',
+				moves: [{ decision: 'reject', reason: 'required' }]
+			};
+			const waiting = yield* panel([sent]);
+			assert.equal(waiting.target.querySelector('[data-view=approval-unanswerable]'), null);
+			const { target } = yield* panel([
+				{ ...sent, moves: [{ decision: 'approve', reason: 'optional' }, ...sent.moves] }
+			]);
+			assert.equal(
+				textOf(element(target, '[data-view=approval-unanswerable]')).trim(),
+				'Whoever asked can no longer make the changes. Decide the request as it stands.'
 			);
 			assert.deepEqual(
 				decisions(target).map((b) => textOf(b).trim()),

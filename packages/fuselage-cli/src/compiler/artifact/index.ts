@@ -4,7 +4,8 @@
 // `server/**`, `assets/**`, `skills/**`, `migrations/**` with the `physical.json` derived from them, and `workspace/**`,
 // the agent's `workspace_grep` source and a host language tool's type setup), the SOURCE Studio edits (`source/`) and the
 // SEED packs (`seed/<pack>/`), each with its own digest in `release.json`. Every host activates the bundle through
-// `read_artifact`.
+// `read_artifact`. A file or folder whose name starts with a dot enters neither `assets/**` nor the source, where
+// `.gitignore` alone is kept: tools keep secrets in such files, and both are read by others.
 import { Effect, FileSystem, Option, Path, Schema } from 'effect';
 import { type EngineManifest, plan } from '@norbital-ai/fuselage/engine';
 import { templateMetadata } from '../template.ts';
@@ -14,7 +15,7 @@ import {
 	fingerprint,
 	schema_slice
 } from '@norbital-ai/fuselage/tooling';
-import { sourceEntries } from './sources.ts';
+import { isHidden, isSource, sourceEntries } from './sources.ts';
 import { constants, cpSync } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -419,7 +420,7 @@ export const writeArtifact = Effect.fn('fuselage.writeArtifact')(function* (
 		);
 		yield* fs.writeFileString(keyFile, key);
 	}
-	yield* cloneTree(join(root, 'assets'), join(out, 'assets'));
+	yield* cloneTree(join(root, 'assets'), join(out, 'assets'), (file) => !isHidden(file));
 	// each skill's folder as its tree: `+skill.md` is written as its `SKILL.md`
 	yield* fs.remove(join(out, 'skills'), { recursive: true, force: true });
 	for (const f of files.filter((x) => x.role === 'skill'))
@@ -432,7 +433,7 @@ export const writeArtifact = Effect.fn('fuselage.writeArtifact')(function* (
 		yield* cloneTree(
 			join(root, 'src'),
 			join(out, 'workspace', 'src'),
-			(file) => !TEST.test(file) && !isVerifySpecPath(`src/${file}`)
+			(file) => isSource(file) && !TEST.test(file) && !isVerifySpecPath(`src/${file}`)
 		);
 	yield* cloneTree(join(root, 'migrations'), join(out, 'workspace', 'migrations'));
 	// the type setup `check` wrote beside it: a host's language tool type-checks the release as built
@@ -476,7 +477,7 @@ export const writeSource = Effect.fn('fuselage.writeSource')(function* (root: st
 	yield* fs.remove(out, { recursive: true, force: true });
 	// entry by entry: `out` lies inside `root` (under `.norbital/`), and cp refuses to copy a tree into itself
 	for (const entry of yield* sourceEntries(root))
-		yield* cloneTree(join(root, entry), join(out, entry), (file) => !file.endsWith('.DS_Store'));
+		yield* cloneTree(join(root, entry), join(out, entry), isSource);
 	return yield* memoTreeHash(out);
 });
 

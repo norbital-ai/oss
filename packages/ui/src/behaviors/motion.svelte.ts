@@ -13,28 +13,53 @@ export function rubber_band(offset: number, dimension: number, constant = 0.55):
 	return (sign * (abs * d * constant)) / (d + constant * abs);
 }
 
+const STALE_VELOCITY_MS = 120;
+
+function nowWallMs(): number {
+	return typeof performance !== 'undefined' ? performance.now() : Date.now();
+}
+
 /** Exponentially weighted pointer velocity tracker (pixels per millisecond). */
 export function create_velocity_tracker() {
 	let lastPos: number | null = null;
 	let lastTime: number | null = null;
+	let lastWallTime: number | null = null;
+	let explicitTime = false;
 	let vel = 0;
 
 	return {
-		add(position: number, time = Date.now()): void {
+		add(position: number, time?: number): void {
+			const sampleTime = time ?? Date.now();
+			const wall = nowWallMs();
+			explicitTime = time !== undefined;
 			if (lastPos !== null && lastTime !== null) {
-				const dt = Math.max(1, time - lastTime);
-				const inst = (position - lastPos) / dt;
-				vel = vel * 0.4 + inst * 0.6;
+				const elapsed = sampleTime - lastTime;
+				if (elapsed > STALE_VELOCITY_MS) {
+					vel = 0;
+				} else {
+					const dt = Math.max(1, elapsed);
+					const inst = (position - lastPos) / dt;
+					vel = vel * 0.4 + inst * 0.6;
+				}
 			}
 			lastPos = position;
-			lastTime = time;
+			lastTime = sampleTime;
+			lastWallTime = wall;
 		},
-		velocity(): number {
+		velocity(now?: number): number {
+			if (lastTime === null) return 0;
+			if (now !== undefined) {
+				return now - lastTime > STALE_VELOCITY_MS ? 0 : vel;
+			}
+			if (!explicitTime && Date.now() - lastTime > STALE_VELOCITY_MS) return 0;
+			if (lastWallTime !== null && nowWallMs() - lastWallTime > STALE_VELOCITY_MS) return 0;
 			return vel;
 		},
 		reset(): void {
 			lastPos = null;
 			lastTime = null;
+			lastWallTime = null;
+			explicitTime = false;
 			vel = 0;
 		}
 	};
@@ -185,6 +210,8 @@ export function create_drawer(options: DrawerOptions = {}) {
 
 	const handle = bind_drag({
 		threshold: 4,
+		touch_action: 'none',
+		axis: vertical ? 'y' : 'x',
 		on_start: () => {
 			if (!open) return false;
 			const rect = surfaceEl?.getBoundingClientRect();

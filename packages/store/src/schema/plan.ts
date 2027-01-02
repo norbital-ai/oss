@@ -19,7 +19,7 @@ import {
 } from './plan.kernel.ts';
 import type { SchemaSpec } from './spec.ts';
 
-export type { StepClass, StepRisk };
+export type { StepRisk };
 /**
  * One migration step: `drop`, `create`, `replace` (`drop` then `create`), `rename` (one RENAME statement), or `widen`
  * (a proven lossless storage widening via `alter`).

@@ -19,6 +19,11 @@ bun run check
 | `bun run build`             | every package builds                                                                                 |
 | `bun run publication:check` | each packed archive is complete, installs in a clean graph, and every export imports                 |
 
+A decision is proved by the spec beside its kernel: a pure `src/**/<name>.kernel.ts`, and a `<name>.verify.tla.ts` that calls
+every function the kernel exports and fails when the decision is broken. SQL is written in `src/**/*.sql.ts` builders with
+`*.verify.sql.ts` cases, which PostgreSQL describes and never runs. Both run with `bun run test`. A test is for what a spec
+cannot show; it is stateless, sets no timeout and opens no database.
+
 Package changes merge only after `publication:check`. A change to a published package needs a version and a changelog
 entry: [RELEASING.md](RELEASING.md).
 

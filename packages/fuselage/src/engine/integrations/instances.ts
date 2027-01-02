@@ -685,7 +685,7 @@ export const instanceRequest = (
 		const { output, ...plain } = 'output' in wire ? wire : { ...wire, output: undefined };
 		// every request waits its turn under the definition's `rate`, and after a provider's `Retry-After`
 		const pace = paceOf(cfg.db, to),
-			rate = cfg.links.unpaced === true ? undefined : instance.definition.rate,
+			rate = instance.definition.rate,
 			now = yield* Clock.currentTimeMillis;
 		let start = Math.max(now, pace.next, pace.blocked);
 		pace.next = start + spacing(rate);

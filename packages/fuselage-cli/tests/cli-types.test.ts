@@ -320,3 +320,63 @@ export default app({
 			expect((yield* types(root, index)).errors).toEqual([]);
 		}).pipe(Effect.provide(BunServices.layer))
 );
+
+it.live('a write outside its own read is sound where a policy it extends shows those rows', () =>
+	Effect.gen(function* () {
+		const { root, write } = yield* workspace;
+		symlinkSync(NODE_MODULES, join(root, 'node_modules'));
+		write('tsconfig.json', JSON.stringify({ ...CONFIG, include: ['src/**/*.ts', NAMES_INDEX] }));
+		write(
+			'src/+workspace.ts',
+			"import { workspace } from '@norbital-ai/fuselage';\nexport default workspace({ tz: 'UTC', locale: 'en' });\n"
+		);
+		write(
+			'src/data/model/orders/+model.ts',
+			`import { model } from '@norbital-ai/fuselage';
+export default model('orders', {
+	description: 'Orders',
+	record_label: 'record.code',
+	fields: { code: { kind: 'text' }, region: { kind: 'enum', values: ['north', 'south'] } },
+	queries: { default: { fields: 'all' } },
+	update: { fields: ['code'] }
+});
+`
+		);
+		const policyFile = (name: string) => `src/access_control/policy/+${name}.policy.ts`;
+		write(
+			policyFile('reader'),
+			`import { policy } from '@norbital-ai/fuselage';
+export default policy({
+	audience: 'member',
+	description: 'Reads every order.',
+	grants: { orders: { read: true } }
+});
+`
+		);
+		/** The type errors of a desk that reads the north and writes the south, with `parents` declared. */
+		const desk = Effect.fnUntraced(function* (parents: string) {
+			write(
+				policyFile('desk'),
+				`import { policy } from '@norbital-ai/fuselage';
+export default policy({
+	audience: 'member',${parents}
+	description: 'Works on the southern orders.',
+	grants: {
+		orders: {
+			read: { where: { region: { eq: 'north' } } },
+			update: { where: { region: { eq: 'south' } } }
+		}
+	}
+});
+`
+			);
+			const found = yield* discover(root),
+				loaded = yield* load(root, found.files);
+			expect(loaded.errors).toEqual([]);
+			const { errors } = yield* types(root, namesIndex(found.files, loaded.manifest));
+			return errors.flatMap(({ path }) => (path === policyFile('desk') ? [path] : []));
+		});
+		expect(yield* desk('')).toEqual([policyFile('desk')]);
+		expect(yield* desk("\n\textends: ['reader'],")).toEqual([]);
+	}).pipe(Effect.provide(BunServices.layer))
+);

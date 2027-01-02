@@ -16,7 +16,7 @@ import {
 
 export { label_read, listRequest, MANY_SHOWN, refLabel, refOf, type Ref, type Refs };
 
-/** Rows read by `listSelect` back to their FK ids (a many-relation to its ids, its first `MANY_SHOWN` unless `all`), each target's label beside them in `$refs` (the default cell's link). */
+/** Rows read by `listRequest` back to their FK ids (a many-relation to its ids, its first `MANY_SHOWN` unless `all`), each target's label beside them in `$refs` (the default cell's link). */
 export function unref(
 	cat: Catalog,
 	of: string,

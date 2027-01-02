@@ -1,6 +1,7 @@
 // Seed packs as hosts read them: `pack.json` plus `rows/<model>.jsonl`, written by `fuselage build`
 // (fuselage-cli's compiler/artifact/seed.ts). Loading one is a restore into a database with no workspace rows. Here, not in the
 // compiler, so any host (tethered or untethered) loads packs through `@norbital-ai/fuselage/engine` without the build toolchain.
+import { isJsonObject, isJsonList } from '@norbital-ai/store';
 import { EMBED } from '../integrations/embed.ts';
 import { INDEX } from './index-run.ts';
 import { SYSTEM } from '../../system/index.ts';
@@ -22,7 +23,6 @@ import { cyclic } from '../identity/graph.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { restorer, SYNC_SEED } from './seed.ts';
 import { storedField } from '../db/stored.ts';
-import { jsonArray } from './shared.ts';
 export { SYNC_SEED };
 import { decodeConfiguration, definitionOf } from '../integrations/instances.ts';
 import { scope_of } from '../../decl/runtime/integration.ts';
@@ -42,15 +42,7 @@ import {
 /** A seed pack's decoded `pack.json`: its name, hash, starting automations, row counts per model and asset list. */
 export type PackJson = typeof PackSchema.Type;
 export type SeedAsset = PackJson['assets'][number];
-export type Pack = {
-	dir: string;
-	meta: PackJson;
-	rows: {
-		readonly [model: string]: readonly {
-			readonly [field: string]: Json;
-		}[];
-	};
-};
+type PackRows = { readonly [model: string]: readonly RowData[] };
 /** The system models a pack may seed, in load order: teams, their members, then integration instances (a personal one names its member). */
 export const IDENTITY = ['sys_team', 'sys_user', 'sys_integration'] as const;
 /** Runtime config table seedable exclusively for non-secret initial display settings (`theme`). */
@@ -84,8 +76,8 @@ const IDENTITY_COLUMNS = {
  */
 export function decode_identity(
 	m: Pick<EngineManifest, 'models' | 'policies' | 'integrations'>,
-	rows: Pack['rows']
-): Pack['rows'] {
+	rows: PackRows
+): PackRows {
 	const unknown = Object.keys(rows).find(
 		(c) =>
 			!Object.hasOwn(m.models, c) &&
@@ -114,7 +106,7 @@ export function decode_identity(
 		const { id, parent, policies } = row;
 		if (typeof id !== 'string' || typeof row['name'] !== 'string')
 			fail('a team carries its id and name');
-		const policyList = jsonArray(policies) ? policies : [policies];
+		const policyList = isJsonList(policies) ? policies : [policies];
 		if (policyList.length > 1)
 			fail('a team may hold at most one policy; compose policies with extends in source');
 		const unknown = policyList.find(
@@ -262,14 +254,12 @@ function* linesOf(bytes: Uint8Array, from = 0, checkpoints: number[] = [0]) {
 		if (line >= from) yield { slice: bytes.subarray(start), line };
 	}
 }
-const isPlainRow = (value: unknown): value is RowData =>
-	typeof value === 'object' && value !== null && !Array.isArray(value);
 const parseSeedLine = (raw: string): Effect.Effect<RowData, FuselageError> =>
 	Effect.try({
 		try: () => {
 			// JSON.parse can only produce valid JSON values (`Schema.Json`), so verifying a plain object avoids recursive Schema.Json traversal on every row.
 			const parsed: unknown = JSON.parse(raw);
-			if (!isPlainRow(parsed)) throw new Error('Expected a JSON object row');
+			if (!isJsonObject(parsed)) throw new Error('Expected a JSON object row');
 			return parsed;
 		},
 		catch: (cause) => FuselageError.make('seed_decode', 'decode', String(cause), cause)
@@ -290,18 +280,13 @@ const assetAt = (dir: string) => (path: string) =>
 					FuselageError.make('seed_decode', 'decode', cause.message, cause)
 				)
 			);
-export const source_of = (pack: Pack): PackSource => ({
-	meta: pack.meta,
-	rows: (model, from) => Stream.fromIterable((pack.rows[model] ?? []).slice(from)),
-	asset: assetAt(pack.dir)
-});
 /**
  * Rows a host holds in memory (`fuselage seed`'s, never written to its disk) as a pack named `name`; each asset's bytes come
  * from `asset`, the host's store of what the seeding run uploaded.
  */
 export const memory_source = (
 	name: string,
-	rows: Pack['rows'],
+	rows: PackRows,
 	start: readonly string[],
 	assets: readonly SeedAsset[],
 	asset: (path: string) => Effect.Effect<Uint8Array, FuselageError>
@@ -374,19 +359,6 @@ export const read_pack_source = Effect.fn('Fuselage.read_pack_source')(function*
 						)
 					: Stream.empty
 	} satisfies PackSource;
-});
-/** Every model's rows in memory, for in-process hosts and test kits. */
-export const read_pack = Effect.fn('Fuselage.read_pack')(function* (dir: string) {
-	const source = yield* read_pack_source(dir);
-	const entries = yield* Effect.forEach(
-		Object.keys(source.meta.rows),
-		(c) =>
-			Stream.runCollect(source.rows(c, 0)).pipe(
-				Effect.map((rows) => [c, Array.from(rows)] as const)
-			),
-		{ concurrency: 'unbounded' }
-	);
-	return { dir, meta: source.meta, rows: Object.fromEntries(entries) } satisfies Pack;
 });
 /** A pack load's step: `more` while steps remain; `loaded`, or `hadRows` when the database had rows and nothing changed. */
 /**
@@ -500,23 +472,13 @@ export const packLoader = Effect.fn('Fuselage.packLoader')(function* (
 	});
 	return { step };
 });
-/** A loader's steps one after another, to its answer (test kits; a host enters each alone). */
+/** A loader's steps one after another, to its answer; a host enters each alone. */
 export const drain = <E, R>(step: Effect.Effect<PackStep, E, R>) =>
 	Effect.gen(function* () {
 		let answer = yield* step;
 		while (answer === 'more') answer = yield* step;
 		return answer;
 	});
-/** `packLoader` whole: `false` when the database had rows and nothing changed. */
-export const load_pack = Effect.fn('Fuselage.load_pack')(function* (
-	db: TenantDb,
-	m: EngineManifest,
-	pack: PackSource,
-	now: string
-) {
-	return (yield* drain((yield* packLoader(db, m, pack, now)).step)) === 'loaded';
-});
-
 /** The models a capture reads, in load order: identity, then the workspace's own. */
 const captured_models = (m: EngineManifest): readonly string[] => [
 	...IDENTITY,
@@ -574,7 +536,7 @@ export const capture_pack = Effect.fn('Fuselage.capture_pack')(function* (
 	);
 	const fileFields = fields.filter((field) => declared[field.name]?.kind === 'file');
 	const fileIds = (value: Json | undefined): readonly string[] =>
-		jsonArray(value)
+		isJsonList(value)
 			? value.flatMap(fileIds)
 			: typeof value === 'object' && value !== null && typeof value['id'] === 'string'
 				? [value['id']]
@@ -591,7 +553,7 @@ export const capture_pack = Effect.fn('Fuselage.capture_pack')(function* (
 	);
 	const assets = new Map<string, SeedAsset>();
 	const asset = (value: Json): Effect.Effect<Json, FuselageError> => {
-		if (jsonArray(value)) return Effect.forEach(value, asset);
+		if (isJsonList(value)) return Effect.forEach(value, asset);
 		const [id] = fileIds(value);
 		if (id === undefined) return Effect.succeed(value);
 		const file = files.get(id);

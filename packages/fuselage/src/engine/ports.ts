@@ -26,7 +26,6 @@ import {
 	AiPortResponseSchema,
 	type AiRequest,
 	type ArtifactPort,
-	type ArtifactStat,
 	type Blob,
 	type BrowserCaller,
 	type BrowserPort,
@@ -101,7 +100,6 @@ import { sendRefusal } from './conversations/status.ts';
 import type { OutboundFile } from './services.ts';
 import { FuselageError, CODES } from '../protocol/errors.ts';
 import { linkFailure } from './integrations/abi.ts';
-import { corpus, type DocsCorpus } from './docs-corpus.ts';
 
 /** Adapt typed ABI methods whose last argument is the interruption signal. */
 const lift =
@@ -593,8 +591,6 @@ export class Drivers extends Context.Service<
 			to: string,
 			on: boolean
 		) => Effect.Effect<void, PortFailure>;
-		/** A fake remote: it has no provider for a definition's `rate` to protect, and a test's clock would never wake the wait. */
-		readonly unpaced?: true;
 		readonly request: (instance: string, op: Json) => Effect.Effect<Json, PortFailure | Fenced>;
 		readonly read: (
 			instance: string,
@@ -769,111 +765,98 @@ export class Ai extends Context.Service<
 }
 
 // ── kernel ports (wave 1) ──
-/** The release's files, read-only (`ArtifactPort`): the engine's `FileSystem` is built over it. */
-export class ArtifactFiles extends Context.Service<
-	ArtifactFiles,
-	{
-		readonly read: (path: string) => Effect.Effect<Uint8Array, PortFailure>;
-		readonly list: (dir: string) => Effect.Effect<readonly string[], PortFailure>;
-		readonly stat: (path: string) => Effect.Effect<ArtifactStat | null, PortFailure>;
-	}
->()('fuselage/ArtifactFiles') {
-	static fromAbi(port: ArtifactPort): Layer.Layer<ArtifactFiles> {
-		return Layer.succeed(ArtifactFiles, {
-			read: lift('artifact', port.read.bind(port)),
-			list: lift('artifact', port.list.bind(port)),
-			stat: lift('artifact', port.stat.bind(port))
-		});
-	}
-	/**
-	 * The engine's `FileSystem` and `Path` over the release: `''` is its root, reads only. The host resolves symlinks
-	 * and refuses paths outside the release and its seed packs, so `realPath` is the identity.
-	 */
-	static fileSystem(port: ArtifactPort): Layer.Layer<FileSystem.FileSystem | Path.Path> {
-		return Layer.effect(
-			FileSystem.FileSystem,
-			Effect.gen(function* () {
-				const files = yield* ArtifactFiles,
-					path = yield* Path.Path;
-				const clean = (at: string) => {
-					const normal = path.normalize(at).replace(/\/+$/, '');
-					return normal === '.' ? '' : normal;
-				};
-				const failed = (method: string, at: string) => (cause: PortFailure) =>
-					PlatformError.systemError({
-						_tag: 'Unknown',
-						module: 'FileSystem',
-						method,
-						pathOrDescriptor: at,
-						cause
-					});
-				const stat = (at: string) =>
-					files.stat(clean(at)).pipe(Effect.mapError(failed('stat', at)));
-				const readFile = (at: string) =>
-					files.read(clean(at)).pipe(Effect.mapError(failed('readFile', at)));
-				const fileInfo = (at: string) =>
-					Effect.flatMap(stat(at), (info) =>
-						info === null
-							? Effect.fail(
-									PlatformError.systemError({
-										_tag: 'NotFound',
-										module: 'FileSystem',
-										method: 'stat',
-										pathOrDescriptor: at
-									})
-								)
-							: Effect.succeed({
-									type: info.kind === 'file' ? 'File' : 'Directory',
-									mtime: Option.none(),
-									atime: Option.none(),
-									birthtime: Option.none(),
-									dev: 0n,
-									ino: Option.none(),
-									mode: 0o444,
-									nlink: Option.none(),
-									uid: Option.none(),
-									gid: Option.none(),
-									rdev: Option.none(),
-									size: ByteSize.bytes(info.size),
-									blksize: Option.none(),
-									blocks: Option.none()
-								} satisfies FileSystem.File.Info)
-					);
-				return FileSystem.makeNoop({
-					readFile,
-					readFileString: (at, encoding) =>
-						Effect.flatMap(readFile(at), (bytes) =>
-							Effect.try({
-								try: () => new TextDecoder(encoding).decode(bytes),
-								catch: (cause) =>
-									PlatformError.badArgument({
-										module: 'FileSystem',
-										method: 'readFileString',
-										description: 'invalid encoding',
-										cause
-									})
-							})
-						),
-					exists: (at) => Effect.map(stat(at), (info) => info !== null),
-					realPath: (at) => Effect.succeed(clean(at)),
-					stat: fileInfo,
-					// the store holds no links: a path's own info is its target's
-					lstat: fileInfo,
-					// `list` is recursive; one level is its distinct first segments
-					readDirectory: (at, options) =>
-						files.list(clean(at)).pipe(
-							Effect.mapError(failed('readDirectory', at)),
-							Effect.map((names) =>
-								options?.recursive === true
-									? [...names]
-									: [...new Set(names.map((name) => name.split('/')[0] ?? name))]
-							)
-						)
+/**
+ * The engine's `FileSystem` and `Path` over the release's files (`ArtifactPort`): `''` is its root, reads only. The host
+ * resolves symlinks and refuses paths outside the release and its seed packs, so `realPath` is the identity.
+ */
+export const artifact_file_system = (
+	port: ArtifactPort
+): Layer.Layer<FileSystem.FileSystem | Path.Path> =>
+	Layer.effect(
+		FileSystem.FileSystem,
+		Effect.gen(function* () {
+			const path = yield* Path.Path;
+			const files = {
+				read: lift('artifact', port.read.bind(port)),
+				list: lift('artifact', port.list.bind(port)),
+				stat: lift('artifact', port.stat.bind(port))
+			};
+			const clean = (at: string) => {
+				const normal = path.normalize(at).replace(/\/+$/, '');
+				return normal === '.' ? '' : normal;
+			};
+			const failed = (method: string, at: string) => (cause: PortFailure) =>
+				PlatformError.systemError({
+					_tag: 'Unknown',
+					module: 'FileSystem',
+					method,
+					pathOrDescriptor: at,
+					cause
 				});
-			})
-		).pipe(Layer.provide(ArtifactFiles.fromAbi(port)), Layer.provideMerge(Path.layer));
-	}
-}
+			const stat = (at: string) => files.stat(clean(at)).pipe(Effect.mapError(failed('stat', at)));
+			const readFile = (at: string) =>
+				files.read(clean(at)).pipe(Effect.mapError(failed('readFile', at)));
+			const fileInfo = (at: string) =>
+				Effect.flatMap(stat(at), (info) =>
+					info === null
+						? Effect.fail(
+								PlatformError.systemError({
+									_tag: 'NotFound',
+									module: 'FileSystem',
+									method: 'stat',
+									pathOrDescriptor: at
+								})
+							)
+						: Effect.succeed({
+								type: info.kind === 'file' ? 'File' : 'Directory',
+								mtime: Option.none(),
+								atime: Option.none(),
+								birthtime: Option.none(),
+								dev: 0n,
+								ino: Option.none(),
+								mode: 0o444,
+								nlink: Option.none(),
+								uid: Option.none(),
+								gid: Option.none(),
+								rdev: Option.none(),
+								size: ByteSize.bytes(info.size),
+								blksize: Option.none(),
+								blocks: Option.none()
+							} satisfies FileSystem.File.Info)
+				);
+			return FileSystem.makeNoop({
+				readFile,
+				readFileString: (at, encoding) =>
+					Effect.flatMap(readFile(at), (bytes) =>
+						Effect.try({
+							try: () => new TextDecoder(encoding).decode(bytes),
+							catch: (cause) =>
+								PlatformError.badArgument({
+									module: 'FileSystem',
+									method: 'readFileString',
+									description: 'invalid encoding',
+									cause
+								})
+						})
+					),
+				exists: (at) => Effect.map(stat(at), (info) => info !== null),
+				realPath: (at) => Effect.succeed(clean(at)),
+				stat: fileInfo,
+				// the store holds no links: a path's own info is its target's
+				lstat: fileInfo,
+				// `list` is recursive; one level is its distinct first segments
+				readDirectory: (at, options) =>
+					files.list(clean(at)).pipe(
+						Effect.mapError(failed('readDirectory', at)),
+						Effect.map((names) =>
+							options?.recursive === true
+								? [...names]
+								: [...new Set(names.map((name) => name.split('/')[0] ?? name))]
+						)
+					)
+			});
+		})
+	).pipe(Layer.provideMerge(Path.layer));
 
 /**
  * The tenant's secrets key, held by the host (`KeysPort`): `open` is `None` for an envelope that does not open under
@@ -1019,28 +1002,5 @@ export class Images extends Context.Service<
 			crop: lift('files.image', port.crop.bind(port)),
 			preview: lift('files.image', port.preview.bind(port))
 		});
-	}
-}
-
-/**
- * The release's docs corpus for the agent's `docs` tool, read through its artifact port (`../docs/<file>`) once per
- * activation on first use: the index, then every namespace and skill it lists.
- */
-export class Docs extends Context.Service<
-	Docs,
-	{ readonly corpus: Effect.Effect<DocsCorpus, PortFailure> }
->()('fuselage/Docs') {
-	static fromAbi(port: ArtifactPort): Layer.Layer<Docs> {
-		const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
-		const read = (file: string) =>
-			Port.attempt('docs', (signal) => port.read(`../docs/${file}`, signal)).pipe(
-				Effect.flatMap((bytes) =>
-					decodeJson(new TextDecoder().decode(bytes)).pipe(Effect.mapError(Port.failure('docs')))
-				)
-			);
-		return Layer.effect(
-			Docs,
-			Effect.map(Effect.cached(corpus(read)), (loaded) => ({ corpus: loaded }))
-		);
 	}
 }

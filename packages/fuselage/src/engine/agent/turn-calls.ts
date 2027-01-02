@@ -1,13 +1,13 @@
 // A step's tool calls: which may run side by side, the row each call and its answer share, the card one waits on, and
 // how the step ends.
-import { Clock, Effect } from 'effect';
-import type { AgentQuestion } from '../../protocol/schema.ts';
+import { isJsonObject } from '@norbital-ai/store';
+import { Duration, Effect } from 'effect';
+import type { AgentQuestion, ScriptTraceEntry } from '../../protocol/schema.ts';
 import type { ToolAnswer } from './ai.ts';
 import { callKey } from './calls.ts';
-import { scriptCall } from './client-calls.ts';
+import { changesAfter, changesOf, notOffered } from './client-calls.ts';
 import { permissionScopeOf } from './permission-scope.ts';
-import { bound, wholeResult } from './context.ts';
-import { isObj } from './json.ts';
+import { bound, broughtIntoView, wholeResult } from './context.ts';
 import { clip, type FileRef, type MessageRow, type Meta, type ToolCall } from './schema.ts';
 import { invalidCall } from './step.ts';
 import { CallOrigin } from './tools/types.ts';
@@ -36,7 +36,7 @@ const PARALLEL_READS: ReadonlySet<string> = new Set([
 const PARALLEL_EDITS: ReadonlySet<string> = new Set(['workspace_write', 'workspace_edit']);
 
 const editPathOf = (call: ToolCall): string | null => {
-	if (!PARALLEL_EDITS.has(call.name) || call.invalid !== undefined || !isObj(call.input))
+	if (!PARALLEL_EDITS.has(call.name) || call.invalid !== undefined || !isJsonObject(call.input))
 		return null;
 	const raw = call.input['path'];
 	if (typeof raw !== 'string') return null;
@@ -73,8 +73,7 @@ const prepare = Effect.fn('Agents.prepareCall')(function* (
 	call: ToolCall
 ) {
 	const { agent, id, turn, state } = yield* Turn;
-	const startedAt = yield* Clock.currentTimeMillis,
-		args = clip(call.input, 8000),
+	const args = clip(call.input, 8000),
 		{ name, input, behavior, studio, view } = toolset.presentation(call.name, call.input);
 	const content = {
 		id: call.id,
@@ -95,19 +94,13 @@ const prepare = Effect.fn('Agents.prepareCall')(function* (
 	});
 	const key = callKey(call.name, call.input),
 		repeats = state.guard.refuses(key, call.name, args, behavior.pure === true),
-		offered = toolset.direct.some((tool) => tool.name === call.name),
-		inScript = scriptCall(call.name, call.input);
-	const missing =
-		inScript === undefined
-			? `No tool '${call.name}'.`
-			: `'${call.name}' runs inside run_js: await ${inScript}(…).`;
+		offered = toolset.direct.some((tool) => tool.name === call.name);
 	const refusal = !offered
-		? { error: missing }
+		? { error: notOffered(call.name, call.input, toolset.direct) }
 		: (invalidCall(call) ?? (repeats === undefined ? undefined : { error: repeats }));
 	return {
 		call,
 		key,
-		startedAt,
 		made: new Array<FileRef>(),
 		content,
 		row,
@@ -118,6 +111,24 @@ const prepare = Effect.fn('Agents.prepareCall')(function* (
 });
 type Prepared = Effect.Success<ReturnType<typeof prepare>>;
 
+/** The calls of a script that change something: one that ran before its card stands, whatever becomes of the card. */
+const CHANGING: ReadonlySet<string> = new Set(['act', 'settings', 'decide', 'run']);
+/** What a card that closes unapproved leaves undone of its call and its script, and what the script had done by then. */
+const undoneOf = (
+	call: ToolCall,
+	asked: Pick<ToolCall, 'name' | 'input'>,
+	trace: readonly ScriptTraceEntry[]
+) => {
+	const held = changesOf(asked),
+		code = isJsonObject(call.input) ? call.input['code'] : undefined,
+		done = trace.flatMap(({ ok, summary, tool }) =>
+			ok && CHANGING.has(tool) ? [summary ?? tool] : []
+		);
+	return {
+		not_done: [...held, ...(typeof code === 'string' ? changesAfter(code, held) : [])],
+		...(done.length === 0 ? {} : { done_before: done })
+	};
+};
 /** The card a held call waits on: the call as approval runs it, and how a script's own inner call reads. */
 const cardOf = (
 	{ toolset, sender }: Step,
@@ -134,9 +145,10 @@ const cardOf = (
 		call: stored,
 		...(revision === undefined ? {} : { revision }),
 		...(inner === undefined ? {} : { inner }),
-		...(isObj(asked.input) && isObj(asked.input['acts'])
+		...(isJsonObject(asked.input) && isJsonObject(asked.input['acts'])
 			? { acts: Object.keys(asked.input['acts']) }
 			: {}),
+		undone: undoneOf(call, asked, held.trace ?? []),
 		// a host-started admin task takes a person's approval call by call: "Allow similar" is never offered
 		scope: 'run' in sender && sender.admin === true ? `task:${scope}` : scope
 	};
@@ -153,7 +165,8 @@ const cardOf = (
 const finish = Effect.fn('Agents.finishCall')(function* (
 	step: Step,
 	entry: Prepared,
-	answer: ToolAnswer
+	answer: ToolAnswer,
+	took: Duration.Duration
 ) {
 	const { state } = yield* Turn;
 	const { call, row, made } = entry,
@@ -163,8 +176,7 @@ const finish = Effect.fn('Agents.finishCall')(function* (
 			...entry.content,
 			...(trace.length === 0 ? {} : { trace }),
 			...(made.length === 0 ? {} : { made })
-		},
-		ms = (yield* Clock.currentTimeMillis) - entry.startedAt;
+		};
 	// what the call opened goes right after the call's result, on the next request
 	for (const file of state.files) file.call ??= call.id;
 	if ('confirm' in answer) {
@@ -190,12 +202,18 @@ const finish = Effect.fn('Agents.finishCall')(function* (
 	// the transcript takes the result within its bound; a cut one keeps the whole for `read_output`
 	const shown = bound(result, wholeResult(call.id));
 	// a live approval card (`workspace_merge`, `workspace_rollback`) pauses the main turn until the person decides
-	const approval = conv.parent === null && isObj(result) ? result['approval'] : undefined,
-		approval_id = isObj(approval) ? approval['id'] : undefined,
+	const approval = conv.parent === null && isJsonObject(result) ? result['approval'] : undefined,
+		approval_id = isJsonObject(approval) ? approval['id'] : undefined,
 		waits = typeof approval_id === 'string';
 	yield* wrote(
 		yield* rewrite(row, {
-			content: { ...content, ms, result: shown, ...(waits ? { approval_id } : {}) },
+			content: {
+				...content,
+				...broughtIntoView(state.files, call),
+				ms: Math.round(Duration.toMillis(took)),
+				result: shown,
+				...(waits ? { approval_id } : {})
+			},
 			meta: shown === result ? null : { tag: 'output', full: result }
 		})
 	);
@@ -240,11 +258,13 @@ export const executeCalls = Effect.fn('Agents.calls')(function* (
 		const prepared = yield* Effect.forEach(batch, (call) => prepare(step, reply, call));
 		const answered = yield* Effect.forEach(
 			prepared,
-			(entry) => Effect.map(invoke(entry), (answer) => ({ entry, answer })),
+			// its own time: the answers of a batch are written once all of them are there
+			(entry) =>
+				Effect.map(Effect.timed(invoke(entry)), ([took, answer]) => ({ entry, answer, took })),
 			{ concurrency: PARALLEL_CONCURRENCY }
 		);
-		for (const { entry, answer } of answered)
-			if (yield* finish(step, entry, answer)) waiting = true;
+		for (const { entry, answer, took } of answered)
+			if (yield* finish(step, entry, answer, took)) waiting = true;
 	}
 	if (waiting) {
 		if (!(yield* agent.store.active(id, turn))) yield* agent.store.declinePending(id, turn);

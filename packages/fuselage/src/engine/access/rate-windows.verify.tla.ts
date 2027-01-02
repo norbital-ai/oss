@@ -1,6 +1,6 @@
 // Direct-import formal verification of production `rate-windows.kernel.ts`.
 // Replays bounded charge/tick traces through the real `RateWindows` class to prove memory bound (`size <= max`),
-// exact expired-first + FIFO half-drop eviction enforcement (zero skipped full-cache checks), and `retryAfter >= 1`.
+// exact eviction (every expired window, else one bucket of the soonest to end), and `retryAfter >= 1`.
 import { RateWindows, resetAfter, windowStart, type Charge } from './rate-windows.kernel.ts';
 
 type Bucket = 'a' | 'b' | 'c';
@@ -19,7 +19,7 @@ const replay = () => {
 	let retryAfterValid = true;
 	let limitEnforced = true;
 
-	// Exact shadow of open windows (`win -> Map<bucket, count>`) matching `RateWindows` expired-first + half-drop eviction.
+	// Exact shadow of open windows (`win -> Map<bucket, count>`) matching `RateWindows` eviction.
 	const windows = new Map<number, Map<Bucket, number>>();
 	let shadowSize = 0;
 
@@ -37,15 +37,13 @@ const replay = () => {
 						windows.delete(w);
 					}
 				}
-				// Drop oldest buckets until <= max/2
-				for (const [w, map] of [...windows].sort(([a], [b]) => a - b)) {
-					for (const b of [...map.keys()]) {
-						if (shadowSize <= MAX_BUCKETS / 2) break;
-						map.delete(b);
-						shadowSize -= 1;
-					}
-					if (map.size === 0) windows.delete(w);
-					if (shadowSize <= MAX_BUCKETS / 2) break;
+				// Every bucket is open: one of the window that ends soonest goes
+				const [soonest] = [...windows].sort(([a], [b]) => a - b);
+				const [first] = soonest?.[1].keys() ?? [];
+				if (shadowSize >= MAX_BUCKETS && soonest !== undefined && first !== undefined) {
+					soonest[1].delete(first);
+					shadowSize -= 1;
+					if (soonest[1].size === 0) windows.delete(soonest[0]);
 				}
 			}
 			shadowSize += 1;

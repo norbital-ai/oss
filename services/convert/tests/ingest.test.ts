@@ -2,6 +2,7 @@
 // Fixtures are small files written by python-docx, openpyxl, python-pptx and reportlab, and LibreOffice for the
 // odt, ods, odp, doc and xls copies of the same tables.
 import { parser } from './parsers.ts';
+import { zip } from './zip.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
@@ -10,6 +11,7 @@ import {
 	openSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 	writeSync
 } from 'node:fs';
@@ -18,13 +20,16 @@ import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { crc32, deflateRawSync, gzipSync } from 'node:zlib';
+import { crc32, gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { afterAll, onTestFinished, test } from '@effect/vitest';
 import { Effect, Schema } from 'effect';
+import { Images as ImageStore, write } from '../src/blocks.ts';
 import { ingester, type Ingested } from '../src/ingest.ts';
 import { readTo } from '../src/job.ts';
 import { ARCHIVE, find } from '../src/readers/archive.ts';
+import { officeBlocks } from '../src/readers/office.ts';
+import { parseDrawingAnchors, workbook } from '../src/readers/workbook.ts';
 import { route } from '../src/route.ts';
 import { service } from '../src/server.ts';
 import { type Converter } from '../src/convert.ts';
@@ -349,67 +354,6 @@ const opensLike = async (name: string, open: string, mime: string) => {
 		name
 	);
 };
-/** A zip of `files`, deflated or stored. */
-const zip = (files: Record<string, Uint8Array>, method: 0 | 8 = 8) => {
-	const u16 = (n: number) => Buffer.from([n & 255, (n >> 8) & 255]);
-	const u32 = (n: number) => {
-		const b = Buffer.alloc(4);
-		b.writeUInt32LE(n >>> 0);
-		return b;
-	};
-	const locals: Buffer[] = [],
-		central: Buffer[] = [];
-	let at = 0;
-	for (const [path, bytes] of Object.entries(files)) {
-		const name = Buffer.from(path),
-			packed = method === 0 ? bytes : deflateRawSync(bytes),
-			crc = crc32(bytes);
-		const common = [
-			u16(method),
-			u16(0),
-			u16(0),
-			u32(crc),
-			u32(packed.length),
-			u32(bytes.length),
-			u16(name.length),
-			u16(0)
-		];
-		const local = Buffer.concat([u32(0x04034b50), u16(20), u16(0x800), ...common, name, packed]);
-		central.push(
-			Buffer.concat([
-				u32(0x02014b50),
-				u16(20),
-				u16(20),
-				u16(0x800),
-				...common,
-				u16(0),
-				u16(0),
-				u16(0),
-				u32(0),
-				u32(at),
-				name
-			])
-		);
-		locals.push(local);
-		at += local.length;
-	}
-	const directory = Buffer.concat(central);
-	const n = Object.keys(files).length;
-	return new Uint8Array(
-		Buffer.concat([
-			...locals,
-			directory,
-			u32(0x06054b50),
-			u16(0),
-			u16(0),
-			u16(n),
-			u16(n),
-			u32(directory.length),
-			u32(at),
-			u16(0)
-		])
-	);
-};
 /** A tiny workbook with no shared strings, styles, drawings or macros. */
 const excel = (rows: string) => {
 	const ns = 'http://schemas.openxmlformats.org';
@@ -590,6 +534,314 @@ test('an archive is bounded: a bomb is refused by its ratio, a lying size stops 
 	const view = Buffer.from(lying.buffer, lying.byteOffset, lying.byteLength);
 	view.writeUInt32LE(10, view.lastIndexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02])) + 24);
 	assert.equal(await fail(new Uint8Array(view), 'a.txt'), 'a.txt unpacks past 10 bytes');
+});
+
+test('tar rejects negative or non-octal sizes and stops gunzip early after extracting the entry', async () => {
+	const tarWithRawSize = (rawSize: string) => {
+		const header = Buffer.alloc(512);
+		header.write('evil.txt', 0);
+		header.write('0000644\0', 100);
+		header.write(`${rawSize}\0`, 124);
+		header.write('0', 156);
+		header.write('ustar\0', 257);
+		return new Uint8Array(Buffer.concat([header, Buffer.alloc(1024)]));
+	};
+	for (const rawSize of ['-0000000010', '+0000000010', '00000000089', '0000000012a']) {
+		const got = await Effect.runPromise(
+			Effect.result(
+				ingest({ name: 'bad.tar', mime: 'application/x-tar', bytes: tarWithRawSize(rawSize) })
+			)
+		);
+		assert.ok(
+			got._tag === 'Failure' && got.failure.message === 'the tar is damaged',
+			`expected failure for rawSize=${rawSize}`
+		);
+	}
+	// A small entry followed by a huge zero-filled second entry in a .tgz stops gunzip once first.txt finishes.
+	const entry = (path: string, body: Uint8Array) => {
+		const header = Buffer.alloc(512);
+		header.write(path, 0);
+		header.write('0000644\0', 100);
+		header.write(`${body.length.toString(8).padStart(11, '0')}\0`, 124);
+		header.write('0', 156);
+		header.write('ustar\0', 257);
+		const pad = (512 - (body.length % 512)) % 512;
+		return Buffer.concat([header, Buffer.from(body), Buffer.alloc(pad)]);
+	};
+	const archive = new Uint8Array(
+		gzipSync(
+			Buffer.concat([
+				entry('first.txt', text('early-stop-ok')),
+				entry('tail.bin', new Uint8Array(4 * 1024 * 1024)),
+				Buffer.alloc(1024)
+			])
+		)
+	);
+	const extracted = await Effect.runPromise(
+		ingest({
+			name: 'early.tgz',
+			mime: 'application/gzip',
+			bytes: archive,
+			options: { entry: 'first.txt' }
+		})
+	);
+	assert.equal(extracted.kind, 'document');
+	assert.equal(extracted.html, '<pre>\nearly-stop-ok\n</pre>');
+});
+
+test('xlsx drawing pictures deduplicate repeated anchors, reject zip bombs, leave out what an answer has no room for, and refuse symlinks', async () => {
+	const ns = 'http://schemas.openxmlformats.org';
+	const main = `${ns}/spreadsheetml/2006/main`;
+	const rel = `${ns}/officeDocument/2006/relationships`;
+	const xdr = `${ns}/drawingml/2006/spreadsheetDrawing`;
+	const drawA = `${ns}/drawingml/2006/main`;
+	const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+	const png = Buffer.from(
+		'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+		'base64'
+	);
+	const makeBook = (drawingXml: string, mediaBytes: Uint8Array) =>
+		zip({
+			'[Content_Types].xml': text(
+				`<Types xmlns="${ns}/package/2006/content-types"><Override PartName="/xl/workbook.xml" ContentType="${mime}.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="${mime}.worksheet+xml"/></Types>`
+			),
+			'_rels/.rels': text(
+				`<Relationships xmlns="${ns}/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`
+			),
+			'xl/workbook.xml': text(
+				`<workbook xmlns="${main}" xmlns:r="${rel}"><sheets><sheet name="Pics" sheetId="1" r:id="rId1"/></sheets></workbook>`
+			),
+			'xl/_rels/workbook.xml.rels': text(
+				`<Relationships xmlns="${ns}/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`
+			),
+			'xl/worksheets/sheet1.xml': text(
+				`<worksheet xmlns="${main}" xmlns:r="${rel}"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><drawing r:id="rId1"/></worksheet>`
+			),
+			'xl/worksheets/_rels/sheet1.xml.rels': text(
+				`<Relationships xmlns="${ns}/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/drawing" Target="../drawings/drawing1.xml"/></Relationships>`
+			),
+			'xl/drawings/drawing1.xml': text(drawingXml),
+			'xl/drawings/_rels/drawing1.xml.rels': text(
+				`<Relationships xmlns="${ns}/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/image" Target="../media/image1.png"/></Relationships>`
+			),
+			'xl/media/image1.png': mediaBytes
+		});
+	const anchor = (row: number) =>
+		`<xdr:twoCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:row>${row}</xdr:row></xdr:from><xdr:pic><xdr:blipFill><a:blip r:embed="rId1"/></xdr:blipFill></xdr:pic></xdr:twoCellAnchor>`;
+	const repeated = makeBook(
+		`<xdr:wsDr xmlns:xdr="${xdr}" xmlns:a="${drawA}" xmlns:r="${rel}">${Array.from({ length: 25 }, (_, i) => anchor(i)).join('')}</xdr:wsDr>`,
+		png
+	);
+	const out = await Effect.runPromise(ingest({ name: 'repeated.xlsx', mime, bytes: repeated }));
+	assert.equal(out.kind, 'data');
+	assert.equal(out.images.length, 1);
+	const decoded = Schema.decodeUnknownSync(
+		Schema.Struct({
+			sheets: Schema.Array(
+				Schema.Struct({
+					images: Schema.Array(
+						Schema.Struct({ name: Schema.String, row: Schema.Number, col: Schema.Number })
+					)
+				})
+			)
+		})
+	)(out.json);
+	assert.equal(decoded.sheets[0]?.images.length, 25);
+	assert.ok(decoded.sheets[0]?.images.every((img) => img.name === 'image-1.png'));
+
+	// Zip-bomb image entry (> 100x compression ratio) is refused.
+	const bomb = makeBook(
+		`<xdr:wsDr xmlns:xdr="${xdr}" xmlns:a="${drawA}" xmlns:r="${rel}">${anchor(0)}</xdr:wsDr>`,
+		new Uint8Array(4 * 1024 * 1024)
+	);
+	const bombResult = await Effect.runPromise(
+		Effect.result(ingest({ name: 'bomb.xlsx', mime, bytes: bomb }))
+	);
+	assert.ok(bombResult._tag === 'Failure' && /zip_bomb/.test(bombResult.failure.message));
+
+	// A picture past the budget is left out, and a smaller one after it still fits.
+	const boundedImages = new ImageStore(100);
+	assert.deepEqual(
+		[60, 60, 40, 1].map((size) => boundedImages.add(new Uint8Array(size), 'image/png')),
+		['image-1.png', undefined, 'image-2.png', undefined]
+	);
+
+	// workbook() directly refuses symlink paths.
+	const tmp = mkdtempSync(join(tmpdir(), 'convert-wb-sym-'));
+	onTestFinished(() => rmSync(tmp, { recursive: true, force: true }));
+	const realBook = join(tmp, 'real.xlsx');
+	const symBook = join(tmp, 'sym.xlsx');
+	writeFileSync(realBook, repeated);
+	symlinkSync(realBook, symBook);
+	await assert.rejects(
+		Effect.runPromise(workbook(symBook, new ImageStore())),
+		/Refusing non-regular file/
+	);
+
+	// Pre-calamine ZIP bomb in a worksheet part (even disguised as .xls) is refused before Calamine opens it.
+	const sheetBomb = zip({
+		'[Content_Types].xml': text('<Types/>'),
+		'xl/worksheets/sheet1.xml': new Uint8Array(8 * 1024 * 1024)
+	});
+	for (const [name, mimeType] of [
+		['sheet-bomb.xlsx', mime],
+		['disguised-bomb.xls', 'application/vnd.ms-excel']
+	] as const) {
+		const res = await Effect.runPromise(
+			Effect.result(ingest({ name, mime: mimeType, bytes: sheetBomb }))
+		);
+		assert.ok(res._tag === 'Failure' && /zip_bomb/.test(res.failure.message), name);
+	}
+
+	// Lied Central Directory unpacked=100 on a 10 MiB deflated xl/sharedStrings.xml is rejected BEFORE calamine-node runs.
+	const liedBook = Buffer.from(
+		zip({
+			'[Content_Types].xml': text(
+				`<Types xmlns="${ns}/package/2006/content-types"><Override PartName="/xl/workbook.xml" ContentType="${mime}.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="${mime}.worksheet+xml"/></Types>`
+			),
+			'_rels/.rels': text(
+				`<Relationships xmlns="${ns}/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`
+			),
+			'xl/workbook.xml': text(
+				`<workbook xmlns="${main}" xmlns:r="${rel}"><sheets><sheet name="Lied" sheetId="1" r:id="rId1"/></sheets></workbook>`
+			),
+			'xl/_rels/workbook.xml.rels': text(
+				`<Relationships xmlns="${ns}/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`
+			),
+			'xl/worksheets/sheet1.xml': text(
+				`<worksheet xmlns="${main}"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>`
+			),
+			'xl/sharedStrings.xml': text(`<sst>${'A'.repeat(10 * 1024 * 1024)}</sst>`)
+		})
+	);
+	const sharedCd = liedBook.lastIndexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+	assert.ok(sharedCd >= 0);
+	liedBook.writeUInt32LE(100, sharedCd + 24);
+	const liedRes = await Effect.runPromise(
+		Effect.result(ingest({ name: 'lied-shared.xlsx', mime, bytes: new Uint8Array(liedBook) }))
+	);
+	assert.ok(
+		liedRes._tag === 'Failure' && /100 bytes|byte budget/i.test(liedRes.failure.message),
+		liedRes._tag === 'Failure' ? liedRes.failure.message : 'expected failure'
+	);
+
+	// Prepended-offset ZIP smuggling ("XXXX" + xlsx) is rejected whether uploaded as .xls or .xlsx.
+	const prepended = new Uint8Array(Buffer.concat([Buffer.from('XXXX'), Buffer.from(repeated)]));
+	const prependedXls = await Effect.runPromise(
+		Effect.result(
+			ingest({ name: 'smuggled.xls', mime: 'application/vnd.ms-excel', bytes: prepended })
+		)
+	);
+	assert.ok(
+		prependedXls._tag === 'Failure' && /embedded ZIP archive/.test(prependedXls.failure.message),
+		prependedXls._tag === 'Failure' ? prependedXls.failure.message : 'expected failure'
+	);
+	const prependedXlsx = await Effect.runPromise(
+		Effect.result(ingest({ name: 'smuggled.xlsx', mime, bytes: prepended }))
+	);
+	assert.ok(
+		prependedXlsx._tag === 'Failure' &&
+			/not a valid ZIP archive/.test(prependedXlsx.failure.message),
+		prependedXlsx._tag === 'Failure' ? prependedXlsx.failure.message : 'expected failure'
+	);
+
+	// Linear drawing anchor parser handles adversarial unclosed, repeated, and self-closing tags in O(n) milliseconds.
+	const t0 = performance.now();
+	assert.deepEqual(parseDrawingAnchors('<twoCellAnchor>'.repeat(50_000)), []);
+	assert.deepEqual(
+		parseDrawingAnchors('<twoCellAnchor>' + '<from><col>1<'.repeat(20_000) + '</twoCellAnchor>'),
+		[]
+	);
+	assert.ok(performance.now() - t0 < 200);
+	const t1 = performance.now();
+	assert.deepEqual(
+		parseDrawingAnchors(
+			'<twoCellAnchor></twoCellAnchor>'.repeat(50_000) + '<oneCellAnchor></oneCellAnchor>'
+		),
+		[]
+	);
+	assert.ok(
+		performance.now() - t1 < 50,
+		`repeated twoCellAnchor took ${performance.now() - t1} ms`
+	);
+	const t2 = performance.now();
+	assert.deepEqual(parseDrawingAnchors('<twoCellAnchor '.repeat(50_000) + '/>'), []);
+	assert.ok(performance.now() - t2 < 50, `self-closing prefix took ${performance.now() - t2} ms`);
+	assert.deepEqual(
+		parseDrawingAnchors(
+			'<xdr:twoCellAnchor><xdr:from><xdr:col>2</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>5</xdr:row></xdr:from></xdr:twoCellAnchor>' +
+				'<oneCellAnchor><from><col>0</col><row>3</row></from></oneCellAnchor>'
+		).map(({ row, col }) => ({ row, col })),
+		[
+			{ row: 5, col: 2 },
+			{ row: 3, col: 0 }
+		]
+	);
+});
+
+test('a zip EOCD declaring a 4 GiB or out-of-bounds central directory is rejected before allocation', async () => {
+	const sample = zip({ 'a.txt': text('ok') });
+	for (const mutate of [
+		(view: Buffer, eocd: number) => {
+			view.writeUInt32LE(0xffffffff, eocd + 12);
+		},
+		(view: Buffer, eocd: number) => {
+			view.writeUInt32LE(0xfe000000, eocd + 12);
+			view.writeUInt32LE(0, eocd + 16);
+		},
+		(view: Buffer, eocd: number) => {
+			view.writeUInt32LE(100, eocd + 12);
+			view.writeUInt32LE(view.length - 10, eocd + 16);
+		}
+	]) {
+		const copy = Buffer.from(sample);
+		const eocd = copy.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+		mutate(copy, eocd);
+		const got = await Effect.runPromise(
+			Effect.result(
+				ingest({ name: 'bad-eocd.zip', mime: 'application/zip', bytes: new Uint8Array(copy) })
+			)
+		);
+		assert.ok(got._tag === 'Failure' && got.failure.message === 'the zip directory is damaged');
+	}
+});
+
+test('office footnote and endnote markers are HTML-escaped in references and bodies', async () => {
+	const payload = JSON.stringify({
+		sections: [
+			{
+				elements: [
+					{
+						type: 'paragraph',
+						content: [
+							{ type: 'text', text: 'Note' },
+							{ type: 'footnote_ref', marker: '<img src=x onerror=alert(1)>' },
+							{ type: 'endnote_ref', marker: '<script>x</script>' }
+						]
+					},
+					{
+						type: 'footnote',
+						marker: '<img src=x onerror=alert(1)>',
+						content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Body' }] }]
+					},
+					{
+						type: 'endnote',
+						marker: '"&<>',
+						content: [{ type: 'paragraph', content: [{ type: 'text', text: 'End' }] }]
+					}
+				]
+			}
+		]
+	});
+	const blocks = await Effect.runPromise(
+		officeBlocks(Buffer.from(payload), false, new ImageStore())
+	);
+	const html = write(blocks);
+	allowed(html);
+	assert.doesNotMatch(html, /<img|<script/);
+	assert.match(html, /\[&lt;img src=x onerror=alert\(1\)&gt;\]/);
+	assert.match(html, /\[&lt;script&gt;x&lt;\/script&gt;\]/);
+	assert.match(html, /\[&quot;&amp;&lt;&gt;\] End/);
 });
 
 test('a listing reads only the directory: an entry whose data is damaged still lists, and fails only when read', async () => {
@@ -937,4 +1189,31 @@ parser('a PDF read from the disk: its text a page at a time, one page as a pictu
 	assert.equal(page.images.length, 1);
 	assert.equal(page.images[0]?.mime, 'image/jpeg');
 	assert.ok(page.images[0]?.bytes.startsWith('/9j/'));
+	await assert.rejects(
+		Effect.runPromise(read({ ...request, path: scan, options: { page: 2 } })),
+		/page/
+	);
+});
+
+test('workbook rejects a zip bomb hidden behind a fake EOCD placed in the ZIP comment', async () => {
+	// Build a minimal xlsx whose real EOCD carries a fake 22-byte EOCD (count=0, mismatched commentLen) in its ZIP comment
+	const bomb = zip({
+		'[Content_Types].xml': text('<Types/>'),
+		'xl/worksheets/sheet1.xml': Buffer.alloc(40 * 1024 * 1024, 0x20)
+	});
+	const fakeEocd = Buffer.alloc(22);
+	fakeEocd.writeUInt32LE(0x06054b50, 0);
+	fakeEocd.writeUInt16LE(999, 20); // mismatched comment length: Rust zip skips it, naive backward scan stops here
+	const patched = Buffer.concat([bomb, fakeEocd]);
+	patched.writeUInt16LE(fakeEocd.length, bomb.length - 2);
+	const got = await Effect.runPromise(
+		Effect.result(
+			ingest({
+				name: 'fake-eocd.xlsx',
+				mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+				bytes: new Uint8Array(patched)
+			})
+		)
+	);
+	assert.equal(got._tag, 'Failure');
 });

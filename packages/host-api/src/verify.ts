@@ -1,5 +1,5 @@
 // Authoritative Effect Schemas for `fuselage verify --json`, shared by `@norbital-ai/fuselage-cli` and hosts
-// (Colony Foundry `studio-verify.ts`). Discriminated `SpecOutcome` makes illegal states (e.g. `ok: true` with an error)
+// (Colony's Studio). Discriminated `SpecOutcome` makes illegal states (e.g. `ok: true` with an error)
 // unrepresentable at both compile time and wire decoding time.
 import { Schema } from 'effect';
 import { Diagnostic } from './diagnostic.ts';

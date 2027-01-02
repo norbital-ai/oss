@@ -45,17 +45,11 @@ import type {
 type FileSize =
 	`${bigint}KiB` | `${bigint}MiB` | `${bigint}GiB` | `${bigint}KB` | `${bigint}MB` | `${bigint}GB`;
 /**
- * `markdown`: the text is Markdown, rendered as prose and edited as it reads (WYSIWYG); with `images` naming a sibling
- * many-`file` field, pictures pasted or dropped into it are stored there. The others are checked on write.
+ * How a text field is shown and edited. `markdown`: the text is Markdown, rendered as prose and edited as it reads
+ * (WYSIWYG); with `images` naming a sibling many-`file` field, pictures pasted or dropped into it are stored there. `cel` is a
+ * CEL expression, a wrapped code editor. `url` is an `http://` or `https://` address. All but `markdown` are checked on write.
  */
-/** How a text field is shown and edited: `cel` is a CEL expression, a wrapped code editor. */
 type TextFormat = 'email' | 'phone' | 'url' | 'zone' | 'markdown' | 'cel' | 'policy';
-/** The unit a time field is picked in and snapped to (its start; weeks from Monday); the ui's pickers render it. */
-export type {
-	DatePrecision,
-	TimePrecision,
-	Precision as InstantPrecision
-} from '@norbital-ai/store/kind';
 type SeqPattern = `${string}{${string}}${string}`;
 /** One state of a state field, its outgoing transitions and its automatic entry timestamp. */
 type StateSpec = {
@@ -213,8 +207,6 @@ type ScalarKind = Flat<
 			}
 		>
 >;
-/** A plain value literal of kind `K` (defaults, `Where` values). */
-export type Value<K> = Literal<K>;
 type DerivedKind = 'seq' | 'sum' | 'count';
 
 // ── values ──

@@ -39,7 +39,6 @@ import type { Id, NonEmpty } from '../values.ts';
 import type { ModelWhere } from '../where.ts';
 
 export type { PolicyAudience } from '../policy-types.ts';
-export { POLICY_AUDIENCES, RESERVED_POLICY_NAMES, isReservedPolicyName } from '../policy-types.ts';
 
 // ── names a grant uses ──
 /** The names of `C`'s `state` fields: what a policy's `moves` grant is keyed by. */
@@ -101,7 +100,9 @@ export type ApprovalStepInput =
  * Who decides a write, in step order: each step names teams, members (`sys_team` and `sys_user` ids the verdict reads
  * at runtime), a `{ policy }` shorthand resolved internally from `sys_team`, an optional `required` M-of-N quorum,
  * or parallel-AND `all` sub-gates. The requester never decides their own request. When `distinct_approvers: true`,
- * no user may sign more than one gate or step. Superseders may decide any step with a reason.
+ * no user may sign more than one gate or step. Superseders may decide any step with a reason. While a request is
+ * pending nobody changes what it holds: an approver requests changes, and the requester's save starts the flow again at
+ * its first step, its signatures cleared.
  */
 export type ApprovalFlow = {
 	readonly steps: NonEmpty<ApprovalStepInput>;
@@ -154,6 +155,7 @@ export type VerdictData =
 /** A verdict's answer: only `ctx.allow()` and `ctx.approve(…)` make one; a plain object is never one. */
 export class Verdict {
 	readonly #verdict = true;
+	/** @internal */
 	readonly data: VerdictData;
 	private constructor(data: VerdictData) {
 		this.data = data;
@@ -319,6 +321,7 @@ interface PolicyFor<
 	/**
 	 * Acyclic parent policies whose grants this policy inherits: of the same audience, and for a
 	 * `system` policy also `member` ones, so an automation holds what the members who start it hold.
+	 * Its own writes reach the rows it reads through them: narrow a write that should not with `where`.
 	 */
 	extends?: Parents<A>;
 	description: string;
@@ -326,7 +329,7 @@ interface PolicyFor<
 		[K in C]?: K extends Identity
 			? IdentityGrant<K, A extends 'system' ? true : false>
 			: Grant<K, A extends 'system' ? true : false> &
-					(K extends keyof G ? ValidateModelGrant<K, G[K]> : unknown);
+					(K extends keyof G ? ValidateModelGrant<K, G[K], Ext> : unknown);
 	} & ([MissingCreateRefReads<Ext, G>] extends [never]
 		? unknown
 		: {

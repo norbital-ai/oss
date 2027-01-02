@@ -8,11 +8,8 @@
 	import { Badge, Button, EmptyState, Icon, Sheet, Table, type UiContext } from '@norbital-ai/ui';
 	import { Inline, Stack } from '@norbital-ai/ui/layout';
 	import type { PolicyLimitView, PolicySummary } from '../../protocol/shell-schemas.ts';
-	import {
-		MEMBER_RATE_DEFAULTS,
-		PLATFORM_SECURITY_LIMITS,
-		VISITOR_RATE_DEFAULTS
-	} from './policy-catalogue.ts';
+	import { MEMBER_RATE_DEFAULTS, VISITOR_RATE_DEFAULTS } from '../../engine/access/authority.ts';
+	import { PLATFORM_SECURITY_LIMITS } from './policy-catalogue.ts';
 
 	let {
 		ctx,

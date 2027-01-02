@@ -7,6 +7,8 @@
 // 2. A code signs in once.
 // 3. Only the code last sent to the address signs in, typed after it was sent and before it expired.
 // 4. After a resend, an earlier guess neither uses the new code nor spends its attempts.
+// 5. A right guess at the code as it was read signs in, a wrong one never does and always counts.
+// 6. A code takes `ATTEMPTS` wrong guesses, three, until the instant it ends.
 import { ATTEMPTS, guessable, guessed, sentCode, type Challenge } from './sign-in-code.kernel.ts';
 
 type Slot = 'one' | 'two';
@@ -36,6 +38,9 @@ let usedSpent = false;
 let usedTwice = false;
 let usedOutsideLife = false;
 let crossedResend = false;
+let wrongGuessSignedIn = false;
+let rightGuessRefused = false;
+let wrongGuessLost = false;
 
 /** Two sends of one code in one instant would be one challenge: the codes are random, a fixed one is sent by the clock. */
 export function send(code: Code) {
@@ -65,6 +70,13 @@ export function land(slot: Slot) {
 	guesses = { ...guesses, [slot]: null };
 	const row = challenge;
 	const { write, unchanged } = guessed(guess.right);
+	const untouched = row !== null && guess.send === sends && row.attempts === guess.read.attempts;
+	const lands = row !== null && unchanged.every((column) => row[column] === guess.read[column]);
+	if (guess.right && untouched && !(lands && write === 'use')) rightGuessRefused = true;
+	if (!guess.right && lands && write !== 'spend') wrongGuessSignedIn = true;
+	// another wrong guess in between neither saves this one nor is saved by it
+	if (!guess.right && row !== null && guess.send === sends && !(lands && write === 'spend'))
+		wrongGuessLost = true;
 	if (row === null || !unchanged.every((column) => row[column] === guess.read[column])) return;
 	if (guess.send !== sends) crossedResend = true;
 	if (write === 'spend') {
@@ -99,4 +111,24 @@ export function onlyACodeInItsLifeSignsIn() {
 
 export function aResendEndsEarlierGuesses() {
 	return !crossedResend;
+}
+
+export function aGuessDoesWhatItWas() {
+	return !wrongGuessSignedIn && !rightGuessRefused && !wrongGuessLost;
+}
+
+export function aCodeTakesThreeWrongGuessesUntilItEnds() {
+	const fresh = sentCode('111111', now, 2);
+	const after = (attempts: number, at: number) => guessable({ ...fresh, attempts }, at);
+	return (
+		fresh.code_mac === '111111' &&
+		fresh.attempts === 0 &&
+		fresh.expires_at === now + 2 &&
+		after(0, now) &&
+		after(2, now + 1) &&
+		!after(3, now) &&
+		!after(4, now) &&
+		!after(0, now + 2) &&
+		!after(0, now + 3)
+	);
 }

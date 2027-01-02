@@ -6,6 +6,7 @@ import type { ProviderDef } from '../abi.ts';
 import {
 	BadRequest,
 	chatProvider,
+	laterParts,
 	nothing,
 	PlatformError,
 	Unverified,
@@ -225,13 +226,15 @@ export function telegram(o: { readonly api?: string } = {}): ProviderDef {
 						link_preview_options: { is_disabled: true },
 						...(topic === undefined ? {} : { message_thread_id: Number(topic) })
 					});
-					for (const file of files) {
-						const form = new FormData();
-						form.set('chat_id', chat);
-						form.set('document', blobOf(file), file.name);
-						if (topic !== undefined) form.set('message_thread_id', topic);
-						await call(host, Sent, token, 'sendDocument', form);
-					}
+					await laterParts(async () => {
+						for (const file of files) {
+							const form = new FormData();
+							form.set('chat_id', chat);
+							form.set('document', blobOf(file), file.name);
+							if (topic !== undefined) form.set('message_thread_id', topic);
+							await call(host, Sent, token, 'sendDocument', form);
+						}
+					});
 					return { id: `${chat}:${sent.message_id}` };
 				},
 				// a chat action lapses by itself (5 s): there is nothing to send to stop it

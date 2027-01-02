@@ -37,7 +37,7 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile --ignore-scripts
 
-      # the benchmark runs Fuselage and its test kit from source: their builds generate the source files they import
+      # the benchmark runs Fuselage and fuselage-cli from source: their builds generate the source files they import
       - name: Build packages
         run: bunx turbo run build --filter='@norbital-ai/fuselage-cli...' --concurrency=1
 

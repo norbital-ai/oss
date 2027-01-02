@@ -163,7 +163,7 @@ Reuses `FilterNode` and `viewState` directly so column filters stay in sync with
 				class={[
 					'inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-sm border px-2 text-xs transition-colors',
 					sort_dir === 'asc'
-						? 'border-brand/50 bg-brand/10 font-medium text-brand'
+						? 'border-brand/50 bg-brand/10 font-medium text-brand-text'
 						: 'border-border bg-surface-card text-muted-foreground hover:bg-muted hover:text-foreground'
 				]}
 				onclick={() => on_sort(sort_dir === 'asc' ? null : 'asc')}
@@ -176,7 +176,7 @@ Reuses `FilterNode` and `viewState` directly so column filters stay in sync with
 				class={[
 					'inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-sm border px-2 text-xs transition-colors',
 					sort_dir === 'desc'
-						? 'border-brand/50 bg-brand/10 font-medium text-brand'
+						? 'border-brand/50 bg-brand/10 font-medium text-brand-text'
 						: 'border-border bg-surface-card text-muted-foreground hover:bg-muted hover:text-foreground'
 				]}
 				onclick={() => on_sort(sort_dir === 'desc' ? null : 'desc')}

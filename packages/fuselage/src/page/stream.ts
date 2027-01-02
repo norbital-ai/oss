@@ -4,8 +4,22 @@ import { Cause, Duration, Effect, Queue, Random, Schedule, Schema, Stream } from
 import { uuidv7 } from '@norbital-ai/host-api';
 import { ProtocolFailed } from '../decl/errors.ts';
 import { Frame, WireRead } from '../protocol/schema.ts';
+import {
+	brokenAs,
+	CLOSED,
+	hears,
+	JOINED,
+	LEADS,
+	toldSeconds,
+	waitsFor,
+	type Ended,
+	type Holds,
+	type Part
+} from './stream.kernel.ts';
 
 export type EventSourceLike = {
+	/** The address it opened, asked why when it refuses the stream (`toldWait`). */
+	readonly url?: string | undefined;
 	onmessage: ((event: MessageEvent<string>) => void) | null;
 	onerror: ((event: Event) => void) | null;
 	close(): void;
@@ -42,10 +56,7 @@ export const shareable = (): boolean =>
 /** A view a tab holds through the leader: its id (equal for equivalent reads, `create_fuselage`) and its read. */
 type Attached = { readonly view: string; readonly read: WireRead };
 /** What the leader hears of the other tabs: views attached, views detached, and a tab that has gone. */
-export type Hold =
-	| { readonly tab: string; readonly attach: readonly Attached[] }
-	| { readonly tab: string; readonly detach: readonly string[] }
-	| { readonly gone: string };
+export type Hold = Holds<Attached> | { readonly gone: string };
 /** A tab's part in the browser's one live connection. */
 export type SharedSource = EventSourceLike & {
 	/** This tab holds the connection's lock and stream. */
@@ -92,7 +103,7 @@ export function sharedSource(url: string, open: () => EventSourceLike): SharedSo
 		watched = new Set<string>();
 	let source: EventSourceLike | undefined,
 		own: string | undefined,
-		hello: string | undefined,
+		part: Part = JOINED,
 		release: (() => void) | undefined,
 		alive: (() => void) | undefined;
 	const post = (message: typeof TabMessage.Type) => channel.postMessage(message);
@@ -101,14 +112,17 @@ export function sharedSource(url: string, open: () => EventSourceLike): SharedSo
 		onmessage: null,
 		onerror: null,
 		onhold: null,
+		get url() {
+			return source?.url;
+		},
 		get leads() {
-			return source !== undefined;
+			return part.part === 'leads';
 		},
 		get own() {
 			return own;
 		},
 		relay: (data, greet) => {
-			if (greet) hello = data;
+			if (greet) part = { ...part, hello: data };
 			post(greet ? { hello: data } : data);
 		},
 		send: (to, frame) => post({ to, frame }),
@@ -121,6 +135,7 @@ export function sharedSource(url: string, open: () => EventSourceLike): SharedSo
 			channel.close();
 			source?.close();
 			source = undefined;
+			part = CLOSED;
 			release?.();
 			alive?.();
 		}
@@ -134,7 +149,7 @@ export function sharedSource(url: string, open: () => EventSourceLike): SharedSo
 		navigator.locks
 			.request(`${name}#${tab}`, { signal: waiting.signal }, () => {
 				watched.delete(tab);
-				if (source !== undefined) self.onhold?.({ gone: tab });
+				if (self.leads) self.onhold?.({ gone: tab });
 			})
 			.catch((err: unknown) => {
 				watched.delete(tab);
@@ -146,23 +161,21 @@ export function sharedSource(url: string, open: () => EventSourceLike): SharedSo
 	channel.onmessage = (event: MessageEvent<unknown>) => {
 		const message = decodeMessage(event.data);
 		if (message._tag === 'None') return;
-		const m = message.value;
-		if (source !== undefined) {
-			if (typeof m === 'string') return;
-			if ('ask' in m) {
-				if (hello !== undefined) post({ to: m.ask, hello });
-			} else if ('attach' in m) {
-				watch(m.tab);
-				self.onhold?.(m);
-			} else if ('detach' in m) self.onhold?.(m);
-		} else if (typeof m === 'string') deliver(m);
-		// every tab attaches again on a new connection's hello; the answer to its question only while it has none
-		else if ('hello' in m) {
-			if (m.to === undefined || (m.to === me && hello === undefined)) {
-				hello = m.hello;
-				deliver(m.hello);
-			}
-		} else if ('to' in m && m.to === me) deliver(m.frame);
+		const heard = hears(part, me, message.value);
+		switch (heard.does) {
+			case 'nothing':
+				return;
+			case 'deliver':
+				return deliver(heard.data);
+			case 'greet':
+				part = { ...part, hello: heard.hello };
+				return deliver(heard.hello);
+			case 'answer':
+				return post({ to: heard.to, hello: heard.hello });
+			case 'hold':
+				if ('attach' in heard.hold) watch(heard.hold.tab);
+				self.onhold?.(heard.hold);
+		}
 	};
 	const onLockFailure = (err: unknown) => {
 		if (isAbortError(err)) return;
@@ -186,14 +199,14 @@ export function sharedSource(url: string, open: () => EventSourceLike): SharedSo
 			() =>
 				new Promise<void>((resolve) => {
 					release = resolve;
-					// a question is answered only with this connection's own hello
-					hello = undefined;
+					part = JOINED;
 					try {
 						source = open();
 					} catch {
 						self.onerror?.(new Event('error'));
 						return resolve();
 					}
+					part = LEADS;
 					source.onmessage = (event) => {
 						own ??= event.data;
 						deliver(event.data);
@@ -214,6 +227,42 @@ const reconnect = Schedule.min([
 	),
 	Schedule.spaced('30 seconds')
 ]);
+/** The connection ended before its first frame: `url` refused it, or could not be reached. */
+class Refused extends ProtocolFailed {
+	readonly url: string;
+	constructor(url: string) {
+		super({ message: 'The live connection was refused.' });
+		this.url = url;
+	}
+}
+/**
+ * Waits as long as the address that refused a stream says (`Retry-After` of a 503: as many pages are open as it serves,
+ * or its release is changing), and up to half as long again, so that those refused together do not return together. An
+ * `EventSource` tells that it was refused, never why, so the address is asked again for its answer. One that gives no
+ * wait, or no answer in ten seconds, leaves the wait to the backoff.
+ */
+const toldWait = (url: string): Effect.Effect<void> =>
+	Effect.tryPromise(async (signal) => {
+		const response = await fetch(url, {
+			credentials: 'include',
+			cache: 'no-store',
+			headers: { accept: 'text/event-stream' },
+			signal
+		});
+		await response.body?.cancel();
+		return toldSeconds(response.status, response.headers.get('retry-after'));
+	}).pipe(
+		Effect.timeout('10 seconds'),
+		Effect.tapError(Effect.logDebug),
+		Effect.orElseSucceed(() => 0),
+		Effect.flatMap((seconds) =>
+			seconds > 0
+				? Effect.flatMap(Random.nextBetween(1, 1.5), (factor) =>
+						Effect.sleep(Duration.seconds(seconds * factor))
+					)
+				: Effect.void
+		)
+	);
 const until = (hidden: boolean, page: Signals) =>
 	Effect.suspend(() =>
 		page.hidden === hidden
@@ -244,30 +293,44 @@ export function liveStream(
 ): Stream.Stream<Received, ProtocolFailed> {
 	const missing = new ProtocolFailed({ message: 'The live connection is gone.' }),
 		asleep = new ProtocolFailed({ message: 'The page is hidden.' });
+	const endedAs = (failure: unknown): Ended =>
+		failure === missing
+			? 'asked'
+			: failure === asleep
+				? 'hidden'
+				: failure instanceof Refused
+					? 'refused'
+					: 'broken';
 	const retry = reconnect.pipe(
-		Schedule.modifyDelay(({ input, duration }) =>
-			input === missing
-				? Effect.succeed(Duration.zero)
-				: signals === undefined
-					? Effect.succeed(duration)
-					: input === asleep
-						? until(false, signals).pipe(Effect.as(Duration.zero))
-						: Effect.raceFirst(
-								Effect.sleep(duration),
-								Effect.callback<void>((resume) => {
-									const ready = () => resume(Effect.void);
-									const visible = () => {
-										if (!signals.hidden) ready();
-									};
-									signals.addEventListener('visibilitychange', visible);
-									signals.addEventListener('online', ready);
-									return Effect.sync(() => {
-										signals.removeEventListener?.('visibilitychange', visible);
-										signals.removeEventListener?.('online', ready);
-									});
-								})
-							).pipe(Effect.as('0 millis'))
-		)
+		Schedule.modifyDelay(({ input, duration }) => {
+			const wait = waitsFor(endedAs(input));
+			if (wait === 'nothing') return Effect.succeed(Duration.zero);
+			if (wait === 'visible' && signals !== undefined)
+				return until(false, signals).pipe(Effect.as(Duration.zero));
+			const waited =
+				wait === 'told' && input instanceof Refused
+					? Effect.all([Effect.sleep(duration), toldWait(input.url)], {
+							concurrency: 'unbounded',
+							discard: true
+						})
+					: Effect.sleep(duration);
+			if (signals === undefined) return waited.pipe(Effect.as(Duration.zero));
+			return Effect.raceFirst(
+				waited,
+				Effect.callback<void>((resume) => {
+					const ready = () => resume(Effect.void);
+					const visible = () => {
+						if (!signals.hidden) ready();
+					};
+					signals.addEventListener('visibilitychange', visible);
+					signals.addEventListener('online', ready);
+					return Effect.sync(() => {
+						signals.removeEventListener?.('visibilitychange', visible);
+						signals.removeEventListener?.('online', ready);
+					});
+				})
+			).pipe(Effect.as(Duration.zero));
+		})
 	);
 	const connection = Stream.callback<Received, ProtocolFailed>((queue) =>
 		Effect.acquireRelease(
@@ -279,7 +342,9 @@ export function liveStream(
 		).pipe(
 			Effect.flatMap((source) =>
 				Effect.sync(() => {
+					let heard = false;
 					source.onmessage = (event) => {
+						heard = true;
 						const frame = decodeFrame(event.data);
 						if (frame._tag === 'Success')
 							Queue.offerUnsafe(queue, { message: frame.success, data: event.data });
@@ -291,11 +356,17 @@ export function liveStream(
 								)
 							);
 					};
-					source.onerror = () =>
+					source.onerror = () => {
+						const line = brokenAs(heard, source.url);
 						Queue.failCauseUnsafe(
 							queue,
-							Cause.fail(new ProtocolFailed({ message: 'The live connection was interrupted.' }))
+							Cause.fail(
+								line.ended === 'refused'
+									? new Refused(line.by)
+									: new ProtocolFailed({ message: 'The live connection was interrupted.' })
+							)
 						);
+					};
 				})
 			)
 		)

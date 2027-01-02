@@ -24,6 +24,7 @@ import {
 import {
 	isExportAssignment,
 	isIdentifier,
+	isImportDeclaration,
 	isIndexedAccessTypeNode,
 	isImportTypeNode,
 	isStringLiteralLikeNode,
@@ -267,12 +268,18 @@ export function language(project: Project) {
 		await walk(root);
 		return [...new Set(out)].slice(0, LIMIT.members);
 	};
-	/** The exports sharing a word with the one `lacking` says the module imported in `file` does not have, nearest first. */
+	/**
+	 * The exports sharing a word with a name `lacking` says `file` does not have, nearest first: those of the module its
+	 * type names, or for a name of no module those of the one the file imports.
+	 */
 	const namesNear = async (file: string, lacking: string): Promise<readonly string[]> => {
-		const words = wordsOf(/has no exported member '([^']+)'/.exec(lacking)?.[1] ?? '');
+		const member = /has no exported member '([^']+)'/.exec(lacking)?.[1],
+			words = wordsOf(member ?? /Cannot find name '([^']+)'/.exec(lacking)?.[1] ?? '');
 		let imported: Node | undefined;
 		const find = (node: Node): void => {
-			if (imported === undefined && isImportTypeNode(node)) imported = node.argument;
+			if (imported !== undefined) return;
+			if (member === undefined && isImportDeclaration(node)) imported = node.moduleSpecifier;
+			else if (member !== undefined && isImportTypeNode(node)) imported = node.argument;
 			else node.forEachChild(find);
 		};
 		(await source(file))?.forEachChild(find);

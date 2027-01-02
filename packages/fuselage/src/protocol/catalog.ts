@@ -46,7 +46,7 @@ export function table_of(model: ModelSpec): TableSpec {
 	};
 }
 /**
- * Models as the store's tables, each `+relationship.ts` entry `<model>.<fk>` a ref field of its model, with the
+ * Models as the store's tables, each relationship `<model>.<fk>` a ref field of its model, with the
  * built-in layer's beside them.
  */
 export function tables_of(

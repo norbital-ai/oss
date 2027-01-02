@@ -2,20 +2,21 @@
 name: engineering
 agent: true
 authoring: true
-description: General engineering practice for a workspace change.
+description: Write, change or remove workspace code - one owner per rule, Effect bodies, root-cause fixes, work that must survive a restart, safe deletion.
 ---
 
-1. For UI work use `product-ux` with `references/ui-standard.md` and `references/interaction-craft.md` before implementation, then verify with `workspace-eval`. Read the source and the authoring primer before writing; open a contract card or reference only for what remains open. Do not guess an API when a type answers it.
-2. Subtract before you add: before adding a model, route, helper or guard, delete dead code, merge overlapping responsibilities and shrink the design. When feedback says the result is wrong, remove or merge before adding. A larger diff is not progress.
-3. Keep one owner per fact and keep business logic in pure zero-dep deterministic services under `src/service/<domain>/+service.ts` beside colocated `+verify.tla.ts` specs. Keep transforms, effects, automations, and pages as thin shells that validate once at the boundary, call `+service.ts`, and persist atomically. Put thin shared server `ctx` I/O glue in optional `src/service/<domain>/io.ts` companions (never imported by `+service.ts`). Keep `src/lib/` strictly UI/client-only (`.svelte` UI, `.svelte.ts` runes stores, browser-only/`Intl` adapters, `@norbital-ai/ui` wrappers). Reuse `@norbital-ai/ui/behaviors` and check signatures against `behaviors.md`.
-4. Write Effect code: bodies are `function*` and `yield*` their `ctx` Effects; helpers return Effects with typed failures; no Promise wrappers and no `try/catch` around `yield*`. In batch automations and sweeps, isolate per-item failures with `Effect.result` so one bad record does not abort sibling items or trigger retry storms.
-5. Keep values in the form the platform gives them; parse external inputs at the boundary once and trust internal types inside. Do not cast away types, fabricate partial data or paper over bugs with silent fallbacks. Trace failures to the root cause and fix the pattern everywhere it occurs.
-6. Delete comments that narrate code or excuse a workaround (fix the code shape instead). Keep a comment only for a proven external constraint or non-obvious invariant that types cannot express. Remove mock, seed or other-domain residue before finishing.
-7. Use `formal-verification` to prove every business rule: structure domain logic in pure zero-runtime-dep services (`src/service/<domain>/+service.ts`), verify invariants and concurrent interleavings with colocated `+verify.tla.ts` specs, run `workspace_diagnose` (SQL & policy `EXPLAIN` proofs) and `workspace_verify` (manifest laws + TLC), and prove sensitivity against a broken rule.
-8. Follow the `fuselage-primer` verification loop on the current head. Exercise interactive changes in preview and name uncovered paths.
+1. For a screen read `product-ux` with `references/ui-standard.md`, `references/interaction-craft.md` and `mobile-native` before writing, and verify with `workspace-eval`. Never guess an API that a type answers.
+2. Subtract before adding: delete dead code, merge overlapping responsibilities, then build. When feedback says the result is wrong, remove or merge first.
+3. Fit a new requirement as if the design had held it from the start: reshape the model, page or rule that owns it, and add nothing beside it.
+4. When a query, field or automation changes, move every caller in the same change and delete the old one.
+5. Keep one owner per fact. Put rules where `formal-verification` says and prove them as it says. Compose interactions from `@norbital-ai/ui/behaviors`.
+6. Write Effect code: bodies are `function*` and `yield*` their `ctx` Effects; helpers return Effects with typed failures. No Promise wrappers, and no `try/catch` around `yield*`. In a batch, isolate each item's failure with `Effect.result`.
+7. Keep values in the form the platform gives them. Parse external input once at the boundary and trust types inside. Never cast a type away, fabricate partial data or hide a fault behind a fallback.
+8. Trace a failure to its root cause and fix the pattern everywhere it occurs. When two fixes fail the same check, write down the assumption they share and test it before a third.
+9. Keep a comment only for an external constraint or an invariant that types cannot express. Remove mock, seed and other-domain residue.
 
 ## Long-running or destructive changes
 
-9. Match execution to required lifetime. Use the platform's tracked work mechanism when completion must survive leaving the view or a restart. Preserve authorization and confirmation. Distinguish acceptance from completion, make retries idempotent from current state and reconcile an unknown result before retrying. Test interruption and repeated submission against isolated data.
-10. For removal, distinguish recoverable deletion from permanent erasure. Trace ownership across durable records, source, files, incomplete uploads, retained copies, running work and caches. Respect retention and permission boundaries. Retire stale readers and writers before removing data. A reused name must never inherit the previous identity's access or state.
-11. Keep shared resources while other owners depend on them. Check references safely against concurrent publication. Preserve enough state to retry partial failures without repeating completed effects. Verify each affected store independently and confirm another owner still works. State what was tested locally, observed live or remains unknown. A vanished row alone cannot establish erasure.
+10. Use the platform's tracked runs when completion must survive leaving the view or a restart. Keep authorization and confirmation. Tell acceptance from completion, make retries idempotent from current state, and reconcile an unknown result before retrying. Test interruption and repeated submission on isolated data.
+11. For a removal, tell recoverable deletion from permanent erasure. Trace ownership across records, source, files, incomplete uploads, retained copies, running work and caches. Respect retention and permission. Retire stale readers and writers before removing data. A reused name never inherits the previous identity's access or state.
+12. Keep shared resources while another owner depends on them. Check for other owners in the same step that removes the resource, so that none can take it up in between, and confirm afterwards that the other owner still works. Keep enough state to retry a partial failure without repeating completed effects. Verify each affected store independently: a vanished row alone does not prove erasure.

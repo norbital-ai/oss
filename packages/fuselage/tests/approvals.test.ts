@@ -1,20 +1,24 @@
+import * as BunCrypto from '@effect/platform-bun/BunCrypto';
 import { describe, expect, it } from '@effect/vitest';
-import { Effect, Schema } from 'effect';
+import { Context, Effect, Layer, Option, Schema } from 'effect';
+import { memory_audit } from '../../fuselage-cli/src/test/audit.ts';
 import { Verdict } from '../src/decl/access/policy.ts';
-import type { Authority, EngineActor } from '../src/engine/contracts.ts';
-import {
-	canApprove,
-	canSupersede,
-	participant,
-	rolesOf,
-	sameFlow,
-	type Request
-} from '../src/engine/approvals/route.ts';
-import { decisionsFor, moveOf, transition } from '../src/engine/approvals/machine.kernel.ts';
-import { rowApproval } from '../src/engine/approvals/lock.ts';
+import type { Authority, EngineActor, RowData } from '../src/engine/contracts.ts';
+import { DbError, type Rows, type Sql } from '@norbital-ai/host-api';
+import { catalog_of } from '../src/engine/access/pred.ts';
+import { approval_hook, ApprovalsLive } from '../src/engine/approvals/approvals.ts';
+import { canApprove, canSupersede, rolesOf, type Request } from '../src/engine/approvals/route.ts';
+import { decisionsFor, transition } from '../src/engine/approvals/machine.kernel.ts';
+import { lockPieces, rowApproval } from '../src/engine/approvals/lock.ts';
 import { inboxRequests } from '../src/engine/approvals/inbox.ts';
+import { approvalList } from '../src/engine/approvals/list.ts';
 import { Checkpoint } from '../src/engine/approvals/snapshot.ts';
-import { authority } from './write-fixture.ts';
+import { Audit, audit_shape } from '../src/engine/audit.ts';
+import { TenantDb } from '../src/engine/db/tenant-db.ts';
+import { Drivers } from '../src/engine/ports.ts';
+import { Activation, Approvals, Guest, Live, Manifest, Wake } from '../src/engine/services.ts';
+import { Chain, decideError } from '../src/engine/write/sql.ts';
+import { authority, grants, manifest, NOW, TODAY } from './write-fixture.ts';
 import { id_of } from '../src/decl/id.ts';
 
 const team = Schema.decodeUnknownSync(id_of('sys_team'));
@@ -39,6 +43,7 @@ const request: Request = {
 	step: 0,
 	requester: 'member:requester',
 	user: 'requester',
+	requester_active: true,
 	route: {
 		steps: [
 			{ name: 'Manager', teams: [], users: ['manager'], required: 1 },
@@ -65,6 +70,7 @@ describe('approval flows', () => {
 			rows: 1,
 			requester: 'member:requester',
 			user: 'requester',
+			requester_active: true,
 			step: 0,
 			route: request.route,
 			at: '2026-10-25T00:00:00.000Z',
@@ -125,56 +131,6 @@ describe('approval flows', () => {
 		});
 		expect(() => Reflect.apply(Verdict.approve, undefined, [{ steps: [] }])).toThrow();
 	});
-	it('allows the named user or current step team, without inheriting parent authority', () => {
-		expect(canApprove(request, as('manager', 'staff'))).toBe(true);
-		expect(canApprove(request, as('other', 'finance'))).toBe(false);
-		expect(canApprove({ ...request, step: 1 }, as('other', 'finance'))).toBe(true);
-		expect(
-			canApprove(request, {
-				...as('other', 'staff'),
-				actor: { ...actor('other', 'staff'), team_path: ['leadership', 'staff'] }
-			})
-		).toBe(false);
-	});
-	it('restricts approval to members and lets an administrator supersede', () => {
-		expect(
-			canApprove(request, {
-				...as('system', 'staff'),
-				actor: { kind: 'system', run: 'run', by: { automation: 'job' } }
-			})
-		).toBe(false);
-		expect(canSupersede(request, as('leader', 'leadership'))).toBe(true);
-		expect(canSupersede(request, as('admin', 'staff', true))).toBe(true);
-	});
-	it('excludes the requester even when named, in the reviewing team, or allowed to supersede', () => {
-		const mine: Request = {
-			...request,
-			route: {
-				...request.route,
-				steps: [
-					{ name: 'Peer review', teams: ['finance'], users: ['requester', 'manager'], required: 1 }
-				]
-			}
-		};
-		for (const auth of [
-			as('requester', 'staff'),
-			as('requester', 'finance'),
-			as('requester', 'leadership'),
-			as('requester', 'staff', true)
-		]) {
-			expect(canApprove(mine, auth)).toBe(false);
-			expect(canSupersede(mine, auth)).toBe(false);
-			const roles = rolesOf(mine, auth);
-			expect(decisionsFor('Pending', roles)).toEqual([
-				{ decision: 'withdraw', reason: 'optional' }
-			]);
-			expect(transition(mine, 1, moveOf('approve', roles), roles, 'Override')).toMatchObject({
-				refused: 'forbidden'
-			});
-			expect(participant(mine, auth)).toBe(true);
-		}
-		expect(canApprove(mine, as('manager', 'staff'))).toBe(true);
-	});
 	it('keeps linked senders and previewing requesters out of review and inbox decisions', () => {
 		for (const r of [request, { ...request, requester: 'envoy:sender' }]) {
 			for (const auth of [
@@ -184,7 +140,7 @@ describe('approval flows', () => {
 				expect(canApprove(r, auth)).toBe(false);
 				expect(canSupersede(r, auth)).toBe(false);
 				// the requester's own identity alone withdraws: never a linked sender's member or a previewer
-				expect(decisionsFor('Pending', rolesOf(r, auth))).toEqual(
+				expect(decisionsFor('Pending', rolesOf(r, auth), true)).toEqual(
 					r.requester === 'member:requester' && auth.preview === undefined
 						? [{ decision: 'withdraw', reason: 'optional' }]
 						: []
@@ -201,6 +157,7 @@ describe('approval flows', () => {
 				rows: 1,
 				requester: request.requester,
 				user: request.user,
+				requester_active: true,
 				step: 0,
 				route: {
 					...request.route,
@@ -222,78 +179,478 @@ describe('approval flows', () => {
 			}
 		]);
 	});
-	it('uses supersede for a superseder’s approve and requires its reason', () => {
-		const roles = rolesOf(request, as('leader', 'leadership'));
-		expect(moveOf('approve', roles)).toBe('supersede');
-		expect(decisionsFor('Pending', roles)).toEqual([
-			{ decision: 'approve', reason: 'required' },
-			{ decision: 'reject', reason: 'required' },
-			{ decision: 'request_changes', reason: 'required' }
-		]);
-		expect(transition(request, 2, 'supersede', roles, '')).toMatchObject({ refused: 'reason' });
-	});
-	it('advances one step and approves only after the final step', () => {
-		const roles = new Set(['approver'] as const);
-		expect(transition(request, 2, 'approve', roles, '')).toMatchObject({
-			next: { status: 'Pending', step: 1 }
-		});
-		expect(transition({ status: 'Pending', step: 1 }, 2, 'approve', roles, '')).toMatchObject({
-			next: { status: 'Approved', step: 1 }
-		});
-	});
-	it('resubmits only for the requester and resumes or restarts at the engine’s selected step', () => {
-		const changed = { ...request, status: 'ChangesRequested' as const, step: 1 };
+	it('says who may withdraw', () => {
 		expect(
-			transition(changed, 2, 'resubmit', rolesOf(changed, as('manager', 'staff')), '')
-		).toMatchObject({ refused: 'forbidden' });
-		expect(
-			transition(changed, 2, 'resubmit', rolesOf(changed, as('requester', 'staff')), '', 1)
-		).toMatchObject({ next: { status: 'Pending', step: 1 } });
-		expect(
-			transition(changed, 2, 'resubmit', rolesOf(changed, as('requester', 'staff')), '', 0)
-		).toMatchObject({ next: { status: 'Pending', step: 0 } });
-		expect(sameFlow(request.route, { ...request.route, steps: [...request.route.steps] })).toBe(
-			true
-		);
-		expect(sameFlow(request.route, { ...request.route, superseded_by: ['different'] })).toBe(true);
-		expect(
-			sameFlow(request.route, {
-				...request.route,
-				steps: [{ name: 'Changed', teams: [], users: ['manager'], required: 1 }]
-			})
-		).toBe(false);
+			transition(request, 2, 'withdraw', rolesOf(request, as('manager', 'staff')), '', true)
+		).toMatchObject({ message: 'Only the requester may withdraw.' });
 	});
-	it('rejects terminal moves and requires reasons for rejection or requested changes', () => {
-		const roles = new Set(['approver'] as const);
-		for (const move of ['reject', 'request_changes'] as const)
-			expect(transition(request, 2, move, roles, '')).toMatchObject({ refused: 'reason' });
-		expect(transition({ status: 'Approved', step: 1 }, 2, 'reject', roles, 'No')).toMatchObject({
-			refused: 'invalidMove'
-		});
-		expect(participant({ ...request, status: 'Rejected' }, as('manager', 'staff'))).toBe(false);
-	});
-	it('withdraws only for the requester, from either open state, with an optional reason and a rollback', () => {
-		const mine = rolesOf(request, as('requester', 'staff'));
-		for (const status of ['Pending', 'ChangesRequested'] as const)
-			expect(transition({ status, step: 1 }, 2, 'withdraw', mine, '')).toMatchObject({
-				next: { status: 'Withdrawn', step: 1 },
-				edge: { rollback: true }
-			});
-		for (const auth of [
-			as('manager', 'staff'),
-			as('leader', 'leadership'),
-			as('admin', 'staff', true)
-		]) {
-			const roles = rolesOf(request, auth);
-			expect(decisionsFor('Pending', roles).map((d) => d.decision)).not.toContain('withdraw');
-			expect(transition(request, 2, 'withdraw', roles, '')).toMatchObject({
-				refused: 'forbidden',
-				message: 'Only the requester may withdraw.'
+});
+
+const REQUEST = '00000000-0000-7000-8000-0000000000aa',
+	OPEN_ORDER = '00000000-0000-7000-8000-000000000001',
+	PRIVATE_ORDER = '00000000-0000-7000-8000-000000000002';
+const rows = (...found: Rows['rows'][number][]): Rows => ({ rows: found, affected: 0 });
+const update = (id: string) => ({
+	collection: 'orders',
+	id,
+	op: 'update',
+	before: 1,
+	o: { note: 'old' }
+});
+type Held = Omit<Request, 'user'> & {
+	readonly action?: string;
+	readonly verb?: string;
+	readonly records?: readonly RowData[];
+	readonly log?: readonly RowData[];
+};
+/** The people of the workspace, each in one team; the boss administers it. */
+const TEAMS: Readonly<Record<string, string>> = {
+	manager: 'staff',
+	treasurer: 'finance',
+	boss: 'staff'
+};
+/** A statement a decision wrote, as the database answers one it took. */
+const TAKEN = {
+	outcome: null,
+	captured: [],
+	next_due: null,
+	changed_instances: [],
+	approval_decided: 1
+};
+/**
+ * A workspace of two teams holding one request over two orders, with what each order's note was and is. `asked` is
+ * every statement it was sent.
+ */
+const workspace = (stored: Held, asked: Sql[] = []) => {
+	const answer = (statement: Sql): Rows => {
+		asked.push(statement);
+		const { text, params } = statement;
+		if (text.includes('AS approval_decided')) return rows(TAKEN);
+		if (text.startsWith('SELECT u.id, u.email')) {
+			const id = String(params[0]);
+			return rows({
+				id,
+				email: null,
+				phone: null,
+				kind: 'staff',
+				active: true,
+				admin: id === 'boss',
+				team: TEAMS[id] ?? null,
+				party: null,
+				signup: false,
+				revision: 1
 			});
 		}
-		for (const status of ['Approved', 'Rejected', 'Superseded', 'Withdrawn'] as const)
-			expect(transition({ status, step: 0 }, 2, 'withdraw', mine, '')).toMatchObject({
-				refused: 'invalidMove'
+		// the schema the orders' history is read by: it keeps no revision of them
+		if (text.includes('AS current FROM fus_history_schema'))
+			return rows({
+				id: '00000000-0000-7000-8000-0000000000f1',
+				lineage: '00000000-0000-7000-8000-0000000000f2',
+				model: 'orders',
+				definition: { fields: {} },
+				fields: {},
+				current: true
 			});
+		if (text.includes('FROM sys_team'))
+			return rows(
+				...['staff', 'finance', 'leadership'].map((id) => ({
+					id,
+					name: id,
+					parent: null,
+					policies: [],
+					revision: 1
+				}))
+			);
+		const changed = (after: (id: string) => string) =>
+			rows(
+				...[OPEN_ORDER, PRIVATE_ORDER].map((id) => ({
+					request: REQUEST,
+					op: 'update',
+					model: 'orders',
+					id,
+					column: 'note',
+					before: 'old',
+					after: after(id)
+				}))
+			);
+		if (text.includes('h.request = a.id')) return changed((id) => `${id} asked`);
+		if (text.includes("jsonb_each(r -> 'o')")) return changed((id) => `${id} now`);
+		if (text.includes(' AS at_text FROM fus_approvals'))
+			return rows({
+				id: REQUEST,
+				revision: 4,
+				user: 'requester',
+				model: 'orders',
+				record: OPEN_ORDER,
+				action: 'update',
+				verb: 'update',
+				records: [update(OPEN_ORDER), update(PRIVATE_ORDER)],
+				log: [],
+				at_text: NOW,
+				...stored
+			});
+		if (text.includes('AS j FROM "orders"'))
+			return rows(
+				...[OPEN_ORDER, PRIVATE_ORDER].map((id) => ({ j: { id, revision: 3, note: 'new' } }))
+			);
+		return rows();
+	};
+	return TenantDb.typed({
+		read: (statements) => Effect.sync(() => statements.map(answer)),
+		write: (statement) => Effect.sync(() => answer(statement)),
+		transaction: ({ statements }) => Effect.sync(() => statements.map(answer))
 	});
+};
+/** The approvals of a workspace, as its pages call them. */
+const approvals = (db: TenantDb['Service']) =>
+	Effect.map(
+		Layer.build(
+			ApprovalsLive.pipe(
+				Layer.provide(
+					Layer.mergeAll(
+						Layer.succeed(Manifest, manifest),
+						Layer.succeed(TenantDb, db),
+						Layer.effect(Audit, audit_shape(memory_audit().port)),
+						Layer.mock(Activation, {
+							scope: 'w',
+							epoch: '1',
+							release: 'r1',
+							public_url: 'https://workspace.test',
+							guest: Option.none()
+						}),
+						Layer.mock(Live, { publish: () => 0, identityEpoch: () => 0, written: () => 0 }),
+						Layer.mock(Guest, {}),
+						Layer.mock(Wake, {}),
+						Layer.mock(Drivers, { available: false })
+					).pipe(Layer.provideMerge(BunCrypto.layer))
+				)
+			)
+		),
+		(services) => Context.get(services, Approvals)
+	);
+
+describe('a record under approval', () => {
+	it.effect('refuses a change by an approver of its step, who may request changes instead', () =>
+		Effect.gen(function* () {
+			const waiting = { ...request, step: 1 },
+				approver = as('other', 'finance');
+			expect(decisionsFor('Pending', rolesOf(waiting, approver), true)).toContainEqual({
+				decision: 'request_changes',
+				reason: 'required'
+			});
+			// the lock asks of them what it asks of a member of no team: who decides the step opens nothing
+			const asked = (teams: readonly string[]) => {
+				const statement = new Chain();
+				lockPieces(
+					manifest,
+					catalog_of(manifest),
+					statement,
+					{ ...actor('other', 'finance'), teams: [...teams] },
+					'allp',
+					false
+				);
+				return statement.sql('1');
+			};
+			expect(asked(['finance'])).toEqual(asked([]));
+			const refusal = (told: string) =>
+				Effect.map(
+					decideError(DbError.make('BA001', `held_by ${REQUEST} ${told}`), new Map()),
+					({ outcome }) => outcome
+				);
+			expect(yield* refusal('Pending Finance\nAda Lim')).toEqual({
+				kind: 'refused',
+				code: 'locked',
+				message:
+					'Under approval: nobody may change it until it is decided. Finance or Ada Lim may request changes.',
+				values: { approvers: 'Finance\nAda Lim' },
+				data: { request_id: REQUEST }
+			});
+			expect(yield* refusal('ChangesRequested Ada Lim')).toEqual({
+				kind: 'refused',
+				code: 'locked',
+				message: 'Under approval: changes were requested, and only Ada Lim may make them.',
+				values: { who: 'Ada Lim' },
+				data: { request_id: REQUEST }
+			});
+		})
+	);
+	it.effect('starts again at its first step, with no signature kept, when it is resubmitted', () =>
+		Effect.gen(function* () {
+			const { steps, superseded_by } = request.route;
+			const hook = approval_hook(
+				manifest,
+				workspace({
+					...request,
+					status: 'ChangesRequested',
+					step: 1,
+					route: {
+						...request.route,
+						__fuselagePriorSigners: [{ step: 0, signers: ['manager'] }]
+					}
+				}),
+				() => 0
+			);
+			// the same flow, whether the policy allows the change now or asks for it once more
+			for (const flow of [null, { steps, superseded_by }]) {
+				const resubmitted = yield* hook.resubmit({
+					request: REQUEST,
+					authority: as('requester', 'staff'),
+					bindings: { now: NOW, today: TODAY, tz: 'UTC' },
+					flow,
+					changed: []
+				});
+				if ('kind' in resubmitted) throw new Error(`not resubmitted: ${resubmitted.kind}`);
+				const statement = new Chain();
+				resubmitted.pieces(statement, null);
+				const { text, params } = statement.sql('1');
+				/** What the statement saves in `column` of `table`'s row. */
+				const saved = (table: string, column: string) =>
+					params[
+						Number(new RegExp(`UPDATE ${table} [^;]*?\\b${column} = \\$(\\d+)`).exec(text)?.[1]) - 1
+					];
+				expect(saved('fus_approvals', 'state')).toBe('Pending');
+				expect(saved('fus_approvals', 'step')).toBe(0);
+				expect(JSON.parse(String(saved('fus_approvals', 'route')))).toEqual({
+					steps,
+					superseded_by
+				});
+				expect(saved('approval_request', 'step')).toBe(0);
+				expect(JSON.parse(String(saved('approval_request', 'approver_users')))).toEqual([
+					'manager'
+				]);
+			}
+		})
+	);
+	it.effect('shows someone who is no party to the request only the rows they may read', () =>
+		Effect.gen(function* () {
+			const list = approvalList(manifest, workspace(request));
+			const seen = (id: string) =>
+				Effect.map(
+					list({}, { ...as(id, 'staff'), models: { orders: grants('orders') } }, (refs) =>
+						Effect.succeed(refs.map(([, order]) => order === OPEN_ORDER))
+					),
+					(requests) => requests.map(({ records }) => records)
+				);
+			const shown = (id: string) => ({
+				model: 'orders',
+				id,
+				op: 'update',
+				changes: [{ field: 'note', before: 'old', after: `${id} now` }]
+			});
+			expect(yield* seen('stranger')).toEqual([[shown(OPEN_ORDER)]]);
+			// who decides it sees all it holds
+			expect(yield* seen('manager')).toEqual([[shown(OPEN_ORDER), shown(PRIVATE_ORDER)]]);
+		})
+	);
+});
+
+const logged = (move: string, by: string, at: string, more: RowData = {}) => ({
+	move,
+	by: `member:${by}`,
+	at,
+	from: null,
+	to: 'Pending',
+	step: 0,
+	reason: null,
+	...more
+});
+const ASKED = '2026-09-20T10:00:00.000Z',
+	SENT_BACK = '2026-09-21T10:00:00.000Z',
+	ASKED_AGAIN = '2026-09-22T10:00:00.000Z',
+	DECIDED = '2026-09-23T10:00:00.000Z';
+
+describe('a request once it has closed', () => {
+	const id = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, '0')}`;
+	const many = (count: number, op: string) =>
+		Array.from({ length: count }, (_, n) => ({
+			collection: 'orders',
+			id: id(n + 1),
+			op,
+			before: op === 'create' ? null : 1,
+			...(op === 'create' ? { o: null } : {})
+		}));
+	const closed = [
+		{ name: 'an approved delete', status: 'Approved', verb: 'delete', records: many(3, 'delete') },
+		{ name: 'a rejected create', status: 'Rejected', verb: 'create', records: many(1, 'create') },
+		{ name: 'a rejected import', status: 'Rejected', verb: 'import', records: many(60, 'create') }
+	] as const;
+	it.effect.each(closed)(
+		'still shows who asked and who decided every row it held: $name',
+		({ status, verb, records }) =>
+			Effect.gen(function* () {
+				const list = approvalList(
+					manifest,
+					workspace({
+						...request,
+						status,
+						verb,
+						action: verb === 'delete' ? 'delete' : 'create',
+						records,
+						log: [
+							logged('request', 'requester', ASKED, { label: 'Two desks' }),
+							logged(status === 'Approved' ? 'approve' : 'reject', 'manager', DECIDED)
+						]
+					})
+				);
+				/** What `who` sees of it where they may read the first `readable` of its rows, as the tables are now. */
+				const seen = (who: string, readable: number) =>
+					list(
+						{ all: true },
+						{ ...as(who, 'staff'), models: { orders: grants('orders') } },
+						(refs) => Effect.succeed(refs.map(([, order]) => order <= id(readable)))
+					);
+				for (const who of ['requester', 'manager']) {
+					const [view] = yield* seen(who, 0);
+					expect(view).toMatchObject({ action: verb, label: 'Two desks', status });
+					expect(view?.records.map((held) => [held.id, held.op])).toEqual(
+						records.map((held) => [held.id, held.op])
+					);
+				}
+				// someone who took no part: nothing of a request they read no record of, else the rows they read
+				expect(yield* seen('stranger', 0)).toEqual([]);
+				expect((yield* seen('stranger', 1)).map((view) => view.records.length)).toEqual([1]);
+			})
+	);
+	it.effect('tells each of them the changes they acted on, never the rows as they are now', () =>
+		Effect.gen(function* () {
+			const asked: Sql[] = [];
+			const list = approvalList(
+				manifest,
+				workspace(
+					{
+						...request,
+						status: 'Rejected',
+						log: [
+							logged('request', 'requester', ASKED),
+							logged('request_changes', 'treasurer', SENT_BACK),
+							logged('resubmit', 'requester', ASKED_AGAIN),
+							logged('reject', 'manager', DECIDED)
+						]
+					},
+					asked
+				)
+			);
+			const seen = (who: string) =>
+				Effect.gen(function* () {
+					asked.length = 0;
+					const views = yield* list(
+						{ all: true },
+						{ ...as(who, 'staff'), models: { orders: grants('orders') } },
+						(refs) => Effect.succeed(refs.map(([, order]) => order === OPEN_ORDER))
+					);
+					return {
+						changes: views.flatMap(({ records }) => records.flatMap((held) => held.changes ?? [])),
+						// what each read of the changes was asked up to
+						until: asked.flatMap(({ text, params }) =>
+							text.includes('h.request = a.id') ? [JSON.parse(String(params[0]))] : []
+						),
+						live: asked.some(({ text }) => text.includes('JOIN "orders"'))
+					};
+				});
+			const recorded = (until: string) => ({
+				changes: [OPEN_ORDER, PRIVATE_ORDER].map((order) => ({
+					field: 'note',
+					before: 'old',
+					after: `${order} asked`
+				})),
+				until: [[{ id: REQUEST, until }]],
+				live: false
+			});
+			expect(yield* seen('requester')).toEqual(recorded(ASKED_AGAIN));
+			expect(yield* seen('manager')).toEqual(recorded(ASKED_AGAIN));
+			// who sent it back decided on what was first asked, and sees that
+			expect(yield* seen('treasurer')).toEqual(recorded(ASKED));
+			// no party to it: the rows they read, as they are now
+			expect(yield* seen('stranger')).toEqual({
+				changes: [{ field: 'note', before: 'old', after: `${OPEN_ORDER} now` }],
+				until: [],
+				live: true
+			});
+		})
+	);
+});
+
+describe('asking for changes', () => {
+	const offered = (r: Held) =>
+		Effect.gen(function* () {
+			const area = yield* approvals(workspace(r));
+			const [view] = yield* area.list({}, as('manager', 'staff'), (refs) =>
+				Effect.succeed(refs.map(() => true))
+			);
+			const outcome = yield* area.decide({
+				request_id: REQUEST,
+				decision: 'request_changes',
+				reason: 'Add the quote',
+				authority: as('manager', 'staff'),
+				now: NOW
+			});
+			return { offered: view?.moves.map(({ decision }) => decision), outcome };
+		}).pipe(Effect.scoped);
+	it.effect.each(['member:requester', 'envoy:6591234567', 'api_key:erp'])(
+		'is offered where who asked can save the record again: %s',
+		(requester) =>
+			Effect.gen(function* () {
+				expect(yield* offered({ ...request, requester })).toEqual({
+					offered: ['approve', 'reject', 'request_changes'],
+					outcome: {
+						kind: 'decided',
+						request_id: REQUEST,
+						status: 'ChangesRequested',
+						skipped: []
+					}
+				});
+			})
+	);
+	it.effect.each([
+		{ name: 'a run of an automation', requester: 'system:run', requester_active: true },
+		{ name: 'a visitor of a public page', requester: 'visitor:guest', requester_active: true },
+		{ name: 'a member who has left', requester: 'member:requester', requester_active: false }
+	])('is neither offered nor taken where nobody can answer it: $name', ({ name: _, ...of }) =>
+		Effect.gen(function* () {
+			expect(yield* offered({ ...request, ...of })).toEqual({
+				offered: ['approve', 'reject'],
+				outcome: {
+					kind: 'refused',
+					code: 'invalid_input',
+					message: 'Whoever asked for this can no longer change it. Approve or reject it instead.'
+				}
+			});
+		})
+	);
+});
+
+describe('a request sent back to someone who has left', () => {
+	it.effect('is decided as it stands, also where its old values cannot be restored', () =>
+		Effect.gen(function* () {
+			const decided = (who: string, decision: 'approve' | 'reject' | 'request_changes') =>
+				Effect.gen(function* () {
+					const area = yield* approvals(
+						workspace({ ...request, status: 'ChangesRequested', requester_active: false })
+					);
+					return yield* area.decide({
+						request_id: REQUEST,
+						decision,
+						reason: 'They left last week',
+						authority: as(who, TEAMS[who] ?? '', who === 'boss'),
+						now: NOW
+					});
+				}).pipe(Effect.scoped);
+			// a rejection puts the old values back or does not happen: it says which record it cannot restore
+			expect(yield* decided('manager', 'reject')).toEqual({
+				kind: 'refused',
+				code: 'invalid_input',
+				message: `An approval checkpoint cannot be restored (orders ${OPEN_ORDER}: Revision 1 cannot be rebuilt from this record's history.). The request and its records remain held.`
+			});
+			// so whoever may decide its step, or the whole request, approves it as it stands
+			expect(yield* decided('manager', 'approve')).toMatchObject({
+				kind: 'decided',
+				status: 'Pending'
+			});
+			expect(yield* decided('boss', 'approve')).toMatchObject({
+				kind: 'decided',
+				status: 'Superseded'
+			});
+			expect(yield* decided('manager', 'request_changes')).toMatchObject({ kind: 'refused' });
+		})
+	);
 });

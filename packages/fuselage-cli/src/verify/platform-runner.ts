@@ -73,6 +73,7 @@ export function collectVerifySpecs(
 /**
  * Registers a Vitest suite that discovers every colocated `.verify.tla.ts` spec under a platform
  * package's `src/` tree, runs AST spec lint (`lintVerifySpec`), and exhaustively model-checks each spec with `tla-ts`.
+ * A spec fails where an action throws, and where it exports a function the checker never calls or whose answer it drops.
  * @param options Package root, discovery bounds, and optional verifier limits.
  */
 export function describePlatformTlaSpecs(options: PlatformTlaSpecsOptions): void {
@@ -121,7 +122,7 @@ export function describePlatformTlaSpecs(options: PlatformTlaSpecsOptions): void
 									: outcome.kind === 'error'
 										? outcome.error
 										: 'ok';
-							suiteExpect(outcome.kind, detail).toBe('passed');
+							suiteExpect(outcome.kind, `${spec.name}: ${detail}`).toBe('passed');
 							suiteExpect(outcome.distinctStates).toBeGreaterThan(1);
 						}),
 					caseTimeoutMs

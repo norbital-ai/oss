@@ -6,38 +6,54 @@ import { FuselageError } from '../../protocol/errors.ts';
 import type { EngineError } from '../errors.ts';
 import { madeBy, originOfConversation } from '../log.ts';
 import { RunUnits } from '../ports.ts';
-import type { TurnResult } from '../services.ts';
 import type { DrainOptions } from './config.ts';
 import { j } from './json.ts';
-import { FIXED, NUDGE } from './replies.ts';
+import { CLOSED, FIXED, NUDGE } from './replies.ts';
 import { inApp, TASK } from './schema.ts';
 import type { Jobs } from './tools/jobs.ts';
 import { transcriptRow } from './transcript-row.ts';
 import { openTools } from './turn-context.ts';
 import { approvalResultSql, heldSql } from './turn.sql.ts';
 import { fail, stopTyping, summary, systemRow } from './turn-io.ts';
-import { Turn, TurnState, type TurnRuntime } from './turn-state.ts';
+import { Turn, TurnState, type TurnEnd, type TurnRuntime } from './turn-state.ts';
 import { takeStep } from './turn-step.ts';
 
-/** The approvals the last turn left held are rejected as this one starts, and each call that asked says so. */
-const withdrawApprovals = Effect.fnUntraced(function* ({ config, store }: TurnRuntime, id: string) {
-	const { on_turn_start } = config;
+/**
+ * The approvals the last turn left held are rejected as this one starts, and each call that asked says so: its card to the
+ * person, and a note to the model, whose result of the call stays as it was. Answers the calls.
+ */
+const withdrawApprovals = Effect.fnUntraced(function* (
+	{ config, store }: TurnRuntime,
+	id: string,
+	turn: string
+) {
+	const { on_turn_start } = config,
+		withdrawn: string[] = [];
 	// approvals are held for a person: an envoy's chat and a system agent's task hold none to reject
-	if (on_turn_start === undefined || !inApp(yield* store.conversation(id))) return;
+	if (on_turn_start === undefined || !inApp(yield* store.conversation(id))) return withdrawn;
 	const rejected = yield* Port.attempt('agent.onTurnStart', () => on_turn_start(id)).pipe(
 		Effect.mapError((error) => FuselageError.make('internal', 'facility', error.message, error))
 	);
-	if (rejected.length === 0) return;
+	if (rejected.length === 0) return withdrawn;
 	for (const row of yield* store.transcript(id)) {
 		const approval = transcriptRow(row, true, false)?.tool?.approval;
 		if (row.role !== 'tool' || approval === undefined || !rejected.includes(approval)) continue;
+		const { name } = row.content,
+			text = `[${name}] ${CLOSED.unanswered}`;
 		yield* store.changed(
-			approvalResultSql(
-				row.id,
-				j({ declined: true, reason: 'A new turn started before approval.' })
-			)
+			approvalResultSql(row.id, j({ declined: true, reason: CLOSED.unanswered }))
 		);
+		yield* store.insert({
+			conversation: id,
+			turn,
+			role: 'system',
+			content: { text },
+			text,
+			meta: { tag: 'note' }
+		});
+		withdrawn.push(name);
 	}
+	return withdrawn;
 });
 
 /**
@@ -89,7 +105,7 @@ const close = (exit: Exit.Exit<unknown, unknown>, startedAt: number) =>
 		if (state.phase._tag === 'Writing') yield* state.phase.streamer.end(true);
 		yield* store.unfinished(id, turn);
 		if (state.worked) yield* summary(stopped, startedAt);
-		if (Exit.isSuccess(exit)) yield* store.idle(id, turn, false);
+		if (Exit.isSuccess(exit) && (yield* store.idle(id, turn, false)) === 1) state.left = 'settled';
 	}).pipe(Effect.tapCause(Effect.logWarning));
 
 /** The claimed turn, to its close: every line it logs is its conversation's (`originOfConversation`). */
@@ -99,11 +115,15 @@ const attend = Effect.fn('Agents.attend')(function* (
 	turn: string,
 	options: DrainOptions,
 	takeover: boolean
-): Effect.fn.Return<TurnResult, EngineError, Scope.Scope> {
+): Effect.fn.Return<TurnEnd, EngineError, Scope.Scope> {
 	const { store } = agent,
 		startedAt = yield* Clock.currentTimeMillis;
-	yield* store.declinePending(id);
-	yield* withdrawApprovals(agent, id);
+	const closed = [
+		...(yield* store.declinePending(id)).flatMap(({ meta }) =>
+			meta?.tag === 'confirm' ? (meta.undone?.not_done ?? []) : []
+		),
+		...(yield* withdrawApprovals(agent, id, turn))
+	];
 	const state = new TurnState(options),
 		{ guard } = state;
 	const { mcp, work } = yield* openTools(agent, id, state);
@@ -133,10 +153,11 @@ const attend = Effect.fn('Agents.attend')(function* (
 			state,
 			mcp,
 			work: { ...work, add },
+			closed,
 			onWrite: options.onWrite
 		})
 	);
-	return { ran: state.worked, reply: state.reply };
+	return { ran: state.worked, reply: state.reply, left: state.left };
 });
 
 export const makeTurnRunner = (agent: TurnRuntime) =>
@@ -144,10 +165,10 @@ export const makeTurnRunner = (agent: TurnRuntime) =>
 		id: string,
 		turn: string,
 		options: DrainOptions = {}
-	): Effect.fn.Return<TurnResult, EngineError, Scope.Scope> {
+	): Effect.fn.Return<TurnEnd, EngineError, Scope.Scope> {
 		const [held] = yield* agent.config.engine.db.read([heldSql(id)]);
 		const admitted = (held?.rows.length ?? 0) > 0 ? null : yield* agent.store.claim(id, turn);
-		if (admitted === null) return { ran: false, reply: null };
+		if (admitted === null) return { ran: false, reply: null, left: 'cut' };
 		// a system agent's task answers no person, so like any run it waits for the host's memory before it takes some
 		if (admitted.conversation.kind === TASK) yield* (yield* RunUnits).next();
 		const origin = originOfConversation(admitted.conversation);

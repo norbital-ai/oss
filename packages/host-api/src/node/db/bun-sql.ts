@@ -1,6 +1,7 @@
 // Native Bun 1.5 Zig PostgreSQL adapter (`RawDb`) over `Bun.SQL`, matching `@norbital-ai/host-api`'s
 // OID normalization (`wire.ts`), lock/timeout discipline, and physical connection teardown on cancellation or uncertain rollback.
-import { Duration, Effect, Exit, Option, Predicate, Schema } from 'effect';
+import { json_of_text } from '../../json-text.ts';
+import { Duration, Effect, Exit, Option, Predicate } from 'effect';
 import type { Json } from '@norbital-ai/store';
 import {
 	type DbBatch,
@@ -104,8 +105,6 @@ export const bunDbError = (e: unknown): DbError => {
 
 const JSONB_PARAM_CAST = /\$(\d+)\s*::\s*jsonb?\b/gi;
 
-const decodeJsonParam = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
-
 /** Adapts parameters for Bun.SQL's typed wire encoder so pre-stringified JSON `$n::jsonb` values are not double-encoded. */
 export const bunParams = (text: string, params: readonly unknown[]): unknown[] => {
 	if (params.length === 0) return [];
@@ -124,7 +123,7 @@ export const bunParams = (text: string, params: readonly unknown[]): unknown[] =
 	}
 	return params.map((value, idx) => {
 		if (jsonIndices?.has(idx) && typeof value === 'string') {
-			return Option.getOrElse(decodeJsonParam(value), () => value);
+			return Option.getOrElse(json_of_text(value), () => value);
 		}
 		return value;
 	});

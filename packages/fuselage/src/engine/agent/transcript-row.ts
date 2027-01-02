@@ -1,6 +1,6 @@
 // A stored message as the panel shows it (`AgentRow`): the transcript read, its live patches and a restart's draft.
 import { Option, Predicate, Schema, Struct } from 'effect';
-import { storedInstant, STUDIO_ROLES } from '@norbital-ai/host-api';
+import { storedInstant, STUDIO_ROLES, json_of_text } from '@norbital-ai/host-api';
 import type { Json } from '../../decl/values.ts';
 import type { AgentRow } from '../../protocol/wire.ts';
 import { given } from './json.ts';
@@ -32,11 +32,10 @@ const decodeOutcome = Schema.decodeUnknownOption(Outcome);
 const outcomeOf = (result: unknown): typeof Outcome.Type =>
 	Option.getOrElse(decodeOutcome(result), () => ({}));
 
-const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 /** The data a step answered: a script's answer comes as text, before its warnings and logs. */
 const answerOf = (result: Json | undefined): Json | undefined =>
 	typeof result === 'string'
-		? Option.getOrUndefined(decodeJson(result.split(/\n\n(?:Warnings|Logs):\n/, 1)[0] ?? result))
+		? Option.getOrUndefined(json_of_text(result.split(/\n\n(?:Warnings|Logs):\n/, 1)[0] ?? result))
 		: result;
 
 type ToolRow = Extract<MessageRow, { readonly role: 'tool' }>;

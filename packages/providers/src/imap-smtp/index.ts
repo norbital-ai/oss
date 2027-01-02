@@ -265,14 +265,7 @@ const open = Effect.fn('Mailbox.open')(function* (
 		createHmac('sha256', mailbox.pixelKey).update(local).digest('base64url').slice(0, 22);
 	const need = (): Effect.Effect<Mailbox, ProviderRefused> => {
 		const box = currentBox();
-		return box === null
-			? Effect.fail(
-					new ProviderRefused({
-						message: 'this email integration is not connected',
-						permanent: true
-					})
-				)
-			: Effect.succeed(box);
+		return box === null ? Effect.fail(notConnected('this email integration')) : Effect.succeed(box);
 	};
 	const needSendable = () =>
 		need().pipe(

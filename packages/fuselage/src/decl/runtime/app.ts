@@ -159,7 +159,8 @@ type WorkspaceFor = {
 	locale: string;
 	/**
 	 * Languages the workspace is authored and translated into (BCP-47 tags; default `['en']`). English (`'en'`) is always
-	 * the workspace basis. With more than one, every text a declaration, notice or page shows names a message key.
+	 * the workspace basis. With more than one, every text a declaration, notice or page shows names a message key. A voice
+	 * call with Norbius is held in these alone, each in its standard spoken form.
 	 */
 	languages?: readonly string[];
 	currency?: CurrencyCode;
@@ -210,7 +211,8 @@ type EnvoyKey = 'envoys.receive';
  *
  * `actor` is a member or an API key. Undeclared keys take defaults: for either, `act 600/min`, `read 3000/min`,
  * `upload 120/min`, `convert 30/min`, `agent 100/h`; for visitors, per IP, `act 120/h`, `read 600/min`, `upload 20/h`,
- * `register 20/h`. Windows are fixed and counted in the serving process's memory (acts also persist theirs). A refusal is
+ * `register 20/h`. Windows are fixed and counted in the serving process's memory (acts, messages to the agent and manual
+ * starts also persist theirs). A refusal is
  * `429` with `Retry-After` and `{ code: 'rate_limited' }`.
  */
 export type LimitKey = 'act' | 'read' | 'agent' | 'register' | 'upload' | 'convert' | EnvoyKey;
@@ -230,6 +232,7 @@ export type LimitKey = 'act' | 'read' | 'agent' | 'register' | 'upload' | 'conve
  * src/agent/+agent.md, +agent.external.md, skill/<name>/+skill.md
  * src/app/, src/i18n/+messages.ts, src/lib/ (strictly UI/client-only: .svelte, .svelte.ts, browser/Intl adapters, client PageContext glue)
  * src/service/<domain>/+service.ts, +verify.tla.ts, +<name>.verify.tla.ts, io.ts (pure zero-dep isomorphic services, colocated formal verification specs, and optional thin shared server ctx glue in io.ts)
+ * assets/ (small files served at /assets/*; a name with a leading dot is neither shipped nor served)
  * seed/ (public/ ships in the release, +seeder.ts)
  * migrations/ (generated, editable SQL and its proofs)
  * ```
@@ -377,6 +380,7 @@ type AppAccess<M extends string, E extends string, V extends string, K extends s
 			/** Optional member roles allowed to launch `/kiosk/<app>` from the launcher (kiosk device teams and admins always can). */
 			launchers?: readonly M[];
 	  }
+	/** A kiosk open to the public: whoever stands at it, a signed-in member included, is its visitor. */
 	| { shell: 'kiosk'; audience: PublicAudience<V>; policies?: never; launchers?: never };
 
 /**
@@ -397,20 +401,25 @@ type AppFor<S> = Omit<AppContent, 'pages' | 'title' | 'description'> & {
 	title: StaticMsg;
 	description: StaticMsg;
 } & AppAccess<MemberOrAny, ExternalOrAny, VisitorOrAny, KioskOrAny> & {
-		/** Key order is nav order; every page file needs an entry (build `app/page-unlisted`). */
+		/**
+		 * Key order is nav order; every page file needs an entry (build `app/page-unlisted`). A kiosk's pages open to the
+		 * kiosk's own policies, so they declare none.
+		 */
 		pages: {
-			[P in PageName<AppName>]?: PageFor<
-				S extends { readonly policies: readonly (infer A extends string)[] }
-					? A
-					: S extends {
-								readonly audience: {
-									readonly public: readonly (infer V extends string)[];
-									readonly external: readonly (infer E extends string)[];
-								};
-						  }
-						? V | E
-						: MemberOrAny | ExternalOrAny | VisitorOrAny
-			>;
+			[P in PageName<AppName>]?: S extends { readonly shell: 'kiosk' }
+				? Omit<PageFor, 'policies'>
+				: PageFor<
+						S extends { readonly policies: readonly (infer A extends string)[] }
+							? A
+							: S extends {
+										readonly audience: {
+											readonly public: readonly (infer V extends string)[];
+											readonly external: readonly (infer E extends string)[];
+										};
+								  }
+								? V | E
+								: MemberOrAny | ExternalOrAny | VisitorOrAny
+					>;
 		};
 	};
 
@@ -443,7 +452,7 @@ export const GroupSpec = Schema.Struct({
 export type GroupSpec = typeof GroupSpec.Type;
 /**
  * `src/app/<g>/+group.ts`: a folder of apps shown as one entry in the nav, opening `default_child`.
- * A policy's `capabilities.apps` naming the group reaches every app under it.
+ * It admits nobody itself: each app under it declares its own `policies` or `audience`.
  * @example
  * export default group({ title: 'HR', icon: 'lucide:briefcase-business', default_child: 'people' });
  */

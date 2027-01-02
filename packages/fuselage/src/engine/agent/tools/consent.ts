@@ -70,7 +70,8 @@ export const consentOf = (x: ToolContext) => {
 		refused,
 		card,
 		/** A contributed tool, or a script that sends: always a person's to confirm. */
-		hold: (name: string, input: Json, what: string) => refused(what) ?? card(name, input),
+		hold: (name: string, input: Json, what: string) =>
+			refused(what) ?? card(name, input, { input }),
 		/** A start or a decision, which a member no card reaches makes as themselves. */
 		ask: (name: string, input: Json, what: string) =>
 			refused(what) ?? (attendance === 'away' ? undefined : card(name, input, { input }))

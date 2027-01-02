@@ -199,32 +199,6 @@ describe('shared deadline state', () => {
 			expect(yield* timer.armedFor).toBeUndefined();
 		})
 	);
-	it.effect('retains a late refused pulse after its wake has already closed', () =>
-		Effect.gen(function* () {
-			const finish = yield* Deferred.make<DeadlineCompletion>();
-			const accept = yield* Deferred.make<boolean>();
-			const wakes: number[] = [];
-			const timer = yield* DeadlineTimer.make<string>({
-				wake: (entry) =>
-					Effect.gen(function* () {
-						wakes.push(entry.at);
-						return wakes.length === 1 ? yield* Deferred.await(finish) : idle;
-					}),
-				pulse: () => Deferred.await(accept)
-			});
-			yield* timer.announce('a', 'a', 10);
-			yield* TestClock.adjust(10);
-			yield* timer.announce('a', 'a', 20);
-			yield* TestClock.adjust(10);
-			yield* Deferred.succeed(finish, idle);
-			yield* TestClock.adjust(0);
-			expect(wakes).toEqual([10]);
-			yield* Deferred.succeed(accept, false);
-			yield* TestClock.adjust(0);
-			expect(wakes).toEqual([10, 20]);
-			expect(yield* timer.armedFor).toBeUndefined();
-		})
-	);
 	it.effect(
 		'a failed callback backs off instead of spinning on an announcement made during the wake',
 		() =>

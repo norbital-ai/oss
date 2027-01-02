@@ -106,5 +106,7 @@
 		class="border-t border-border/70 px-3 py-2 text-xs text-destructive"
 		role="alert"
 	>
-		{review === 'invalid' ? t('Correct the form before you approve it.') : problem}
+		{review === 'invalid' || problem === null
+			? t('Correct the form before you approve it.')
+			: t(problem)}
 	</p>{/if}

@@ -47,14 +47,14 @@ import {
 	Guest,
 	GuestLimits,
 	Manifest,
-	Telemetry,
 	type Bridge,
 	type CrossCall,
 	type FacilityCall,
 	type GuestLimitsShape,
 	type InvocationEvents
 } from '../services.ts';
-import { GuestIsolates, type GuestSession } from '../ports.ts';
+import { invocationEvents } from '../log.ts';
+import { GuestIsolates, Logs, type GuestSession } from '../ports.ts';
 import { PRELUDE } from './prelude.ts';
 
 export type GuestOptions = {
@@ -256,6 +256,7 @@ function bodyPath(kind: InvocationKind, target: string): string[] {
 }
 
 const NO_SECRETS_KINDS: ReadonlySet<InvocationKind> = new Set([
+	'page',
 	'policy',
 	'validation',
 	'parse',
@@ -742,7 +743,7 @@ export const GuestLive = Layer.effect(
 			isolates = yield* GuestIsolates,
 			limits = yield* GuestLimits,
 			options = yield* GuestConfig,
-			telemetry = yield* Telemetry,
+			logs = yield* Logs,
 			generation = yield* Scope.Scope;
 		const configuration = yield* ConfigProvider.ConfigProvider;
 		if (
@@ -784,7 +785,7 @@ export const GuestLive = Layer.effect(
 								kind: 'failed',
 								error: FuselageError.make('no_guest', 'guest', 'the workspace has no guest program')
 							});
-						const events = telemetry.open(invocation.id, invocation.ctx);
+						const events = invocationEvents(logs, invocation.id, invocation.ctx);
 						// Only tenant-declared values cross into trusted server code; never public SSR, policies, or parsers.
 						const secrets = NO_SECRETS_KINDS.has(invocation.kind)
 							? {}

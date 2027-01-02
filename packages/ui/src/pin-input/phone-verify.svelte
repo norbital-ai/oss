@@ -159,7 +159,7 @@ which signs the viewer in, signing a newcomer up where the workspace allows it, 
 	<!-- a phone narrower than the number and its button puts the button beneath -->
 	<div bind:this={row} {@attach lifetime}>
 		<Cluster gap="sm" align="center">
-			<div class="min-w-64 flex-1">
+			<div class="min-w-[min(100%,16rem)] flex-1">
 				<PhoneInput
 					{ctx}
 					{id}
@@ -229,7 +229,7 @@ which signs the viewer in, signing a newcomer up where the workspace allows it, 
 				<button
 					type="button"
 					disabled={busy}
-					class="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
+					class="inline-flex items-center text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground active:text-foreground pointer-coarse:min-h-11"
 					onclick={send}
 				>
 					{t('resendCode')}
@@ -237,7 +237,7 @@ which signs the viewer in, signing a newcomer up where the workspace allows it, 
 				<button
 					type="button"
 					disabled={busy}
-					class="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
+					class="inline-flex items-center text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground active:text-foreground pointer-coarse:min-h-11"
 					onclick={() => {
 						verifyState = { phase: 'phone', sending: false, error: null };
 					}}

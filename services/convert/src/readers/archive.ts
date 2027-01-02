@@ -19,6 +19,8 @@ import {
 } from '../budget.kernel.ts';
 
 const MiB = 1024 * 1024;
+/** A zip's directory, held whole: 50,000 entries of 1,300 bytes. */
+export const MAX_DIRECTORY_BYTES = 64 * MiB;
 /**
  * The files one archive may list, one entry's inflated size, a tar's whole inflated size, the inflation a zip entry may
  * declare (a bomb's is thousands to one), and how deep archives nest.
@@ -125,12 +127,19 @@ const zipDirectory = async (file: string): Promise<ZipEntry[]> => {
 		throw new ArchiveError('a zip64 archive is not supported');
 	if (!checkArchiveNesting(count, 0, false, ARCHIVE).ok)
 		throw new ArchiveError(`the archive has over ${ARCHIVE.entries} files`);
+	if (size > Math.min(length, MAX_DIRECTORY_BYTES) || offset + size > length)
+		throw new ArchiveError('the zip directory is damaged');
 	const b = await range(file, offset, size);
 	const entries: ZipEntry[] = [];
 	for (let at = 0, n = 0; n < count; n++) {
-		if (u32(b, at) !== 0x02014b50) throw new ArchiveError('the zip directory is damaged');
+		if (at + 46 > b.length || u32(b, at) !== 0x02014b50)
+			throw new ArchiveError('the zip directory is damaged');
 		const nameLength = u16(b, at + 28),
-			path = utf8.decode(b.subarray(at + 46, at + 46 + nameLength));
+			extraLength = u16(b, at + 30),
+			commentLength = u16(b, at + 32);
+		if (at + 46 + nameLength + extraLength + commentLength > b.length)
+			throw new ArchiveError('the zip directory is damaged');
+		const path = utf8.decode(b.subarray(at + 46, at + 46 + nameLength));
 		const entry = {
 			path,
 			flags: u16(b, at + 8),
@@ -139,7 +148,7 @@ const zipDirectory = async (file: string): Promise<ZipEntry[]> => {
 			size: u32(b, at + 24),
 			local: u32(b, at + 42)
 		};
-		at += 46 + nameLength + u16(b, at + 30) + u16(b, at + 32);
+		at += 46 + nameLength + extraLength + commentLength;
 		if (!path.endsWith('/')) entries.push(entry);
 	}
 	return entries;
@@ -188,7 +197,7 @@ type Sink = { readonly write: (chunk: Buffer) => void; readonly end: () => void 
  * A tar's regular files as a stream of headers: `visit` sees each one's path and size and answers a sink for its body,
  * or undefined to skip it (a body skipped is never held). Pax and GNU long names apply; only their own small bodies are kept.
  */
-const tarWalk = (visit: (entry: Listed) => Sink | undefined) => {
+const tarWalk = (visit: (entry: Listed) => Sink | undefined, onEnd?: () => void) => {
 	let pending: Buffer = Buffer.alloc(0),
 		long: string | undefined,
 		header: { path: string; size: number; type: string } | undefined,
@@ -222,6 +231,7 @@ const tarWalk = (visit: (entry: Listed) => Sink | undefined) => {
 						} else if (sink !== undefined) {
 							sink.end();
 							ended = true;
+							onEnd?.();
 							return;
 						}
 						header = undefined;
@@ -233,11 +243,14 @@ const tarWalk = (visit: (entry: Listed) => Sink | undefined) => {
 					pending = pending.subarray(512);
 					if (block.every((byte) => byte === 0)) {
 						ended = true;
+						onEnd?.();
 						return;
 					}
-					const size = parseInt(field(block, 124, 12).trim() || '0', 8),
+					const rawSize = field(block, 124, 12).trim();
+					if (!/^[0-7]*$/.test(rawSize)) throw new ArchiveError('the tar is damaged');
+					const size = rawSize === '' ? 0 : parseInt(rawSize, 8),
 						type = String.fromCharCode(block[156] ?? 0);
-					if (!Number.isSafeInteger(size)) throw new ArchiveError('the tar is damaged');
+					if (!Number.isSafeInteger(size) || size < 0) throw new ArchiveError('the tar is damaged');
 					if ((type === 'x' || type === 'L') && size > MiB)
 						throw new ArchiveError('the tar is damaged');
 					const prefix = field(block, 345, 155),
@@ -268,18 +281,35 @@ const tarWalk = (visit: (entry: Listed) => Sink | undefined) => {
 	});
 };
 /** The tar (inflated first for tgz) streamed into `walk`, every byte counted against `ARCHIVE.bytes`. */
-const tarPipe = (file: string, format: string, walk: Writable) =>
-	(format === 'tgz'
-		? pipeline(createReadStream(file), createGunzip(), capped(ARCHIVE.bytes, 'the archive'), walk)
-		: pipeline(createReadStream(file), capped(ARCHIVE.bytes, 'the archive'), walk)
-	).catch(fail('the tar'));
+const tarPipe = (file: string, format: string, visit: (entry: Listed) => Sink | undefined) => {
+	const stop = new AbortController();
+	let finished = false;
+	const walk = tarWalk(visit, () => {
+		finished = true;
+		stop.abort();
+	});
+	const run =
+		format === 'tgz'
+			? pipeline(
+					createReadStream(file),
+					createGunzip(),
+					capped(ARCHIVE.bytes, 'the archive'),
+					walk,
+					{
+						signal: stop.signal
+					}
+				)
+			: pipeline(createReadStream(file), capped(ARCHIVE.bytes, 'the archive'), walk, {
+					signal: stop.signal
+				});
+	return run.catch((cause: unknown) => {
+		if (finished && !(cause instanceof ArchiveError)) return;
+		fail('the tar')(cause);
+	});
+};
 const tarList = async (file: string, format: string) => {
 	const listed: Listed[] = [];
-	await tarPipe(
-		file,
-		format,
-		tarWalk((entry) => void listed.push(entry))
-	);
+	await tarPipe(file, format, (entry) => void listed.push(entry));
 	return listed;
 };
 const fail = (what: string) => (cause: unknown) => {
@@ -314,19 +344,13 @@ const extract = async (
 				Effect.tryPromise({
 					try: async () => {
 						let found = false;
-						await tarPipe(
-							file,
-							format,
-							tarWalk((entry) => {
-								if (found || entry.path !== path) return undefined;
-								if (entry.size > ARCHIVE.entryBytes)
-									throw new ArchiveError(
-										`${path} is over ${ARCHIVE.entryBytes / MiB} MiB unpacked`
-									);
-								found = true;
-								return { write: (chunk) => void writeSync(fd, chunk), end: () => {} };
-							})
-						);
+						await tarPipe(file, format, (entry) => {
+							if (found || entry.path !== path) return undefined;
+							if (entry.size > ARCHIVE.entryBytes)
+								throw new ArchiveError(`${path} is over ${ARCHIVE.entryBytes / MiB} MiB unpacked`);
+							found = true;
+							return { write: (chunk) => void writeSync(fd, chunk), end: () => {} };
+						});
 						return found;
 					},
 					catch: (cause) => cause

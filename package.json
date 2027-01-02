@@ -1,6 +1,6 @@
 {
 	"name": "@norbital-ai/oss",
-	"version": "0.0.163",
+	"version": "0.0.165",
 	"private": true,
 	"type": "module",
 	"packageManager": "bun@1.5.0",
@@ -57,7 +57,8 @@
 		"@effect/platform-node-shared": "4.1.7",
 		"kysely": "^0.29.4",
 		"typescript": "6.0.3",
-		"undici": "^8.13.1"
+		"undici": "^8.14.1",
+		"ws": ">=8.23.4"
 	},
 	"patchedDependencies": {
 		"@whiskeysockets/baileys@7.0.0-rc14": "patches/@whiskeysockets__baileys@7.0.0-rc14.patch"

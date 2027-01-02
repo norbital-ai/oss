@@ -1,3 +1,4 @@
+import { zoned_cron } from '@norbital-ai/host-api';
 import { Cron, Result } from 'effect';
 
 const macros = new Map([
@@ -25,5 +26,5 @@ export function parse_cron(
 		return Result.fail(
 			new Cron.CronParseError({ message: 'Expected five numeric cron fields or a macro.', input })
 		);
-	return Cron.parse(fields, tz);
+	return zoned_cron(fields, tz);
 }

@@ -5,7 +5,7 @@
 	"compilerOptions": {
 		"noEmit": true,
 		"types": ["node", "vitest/globals", "vite/client"],
-		// fuselage-cli's test kit and guest runner, which the suite imports from source, read this source
+		// fuselage-cli's test databases and guest bundler, which the suite imports from source, read this source
 		"paths": {
 			"@norbital-ai/fuselage": ["../src/index.ts"],
 			"@norbital-ai/fuselage/artifact": ["../src/engine/artifact/index.ts"],

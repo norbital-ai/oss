@@ -1,11 +1,10 @@
 // The team graph: every `sys_team` row, as an administrator keeps it. A team confers its own policies; its parent
 // scopes data (`actor.team_tree`) and lends none.
-import { Effect, Exit } from 'effect';
-import type { DbError } from '@norbital-ai/host-api';
-import type { FuselageError } from '../../protocol/errors.ts';
+import { Effect } from 'effect';
+import { remembered } from '../db/held.ts';
 import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import { row } from '../system/rows.ts';
-import { SESSION_MEMO_MS, sha256 } from './session.ts';
+import { sha256 } from './session.ts';
 import { teamsSql } from './graph.sql.ts';
 
 const TeamRow = row('sys_team', ['id', 'name', 'parent', 'policies', 'revision']);
@@ -19,46 +18,18 @@ export type TeamGraph = {
 	/** A digest of every team's id and row revision: an authority compiled from the graph carries it in its key. */
 	readonly revision: string;
 };
-/** A graph read and how many statements writing `sys_team` had finished before it. */
-type Held = { readonly graph: TeamGraph; readonly stamp: number };
-/** Each database's graph read, kept for `SESSION_MEMO_MS` (a failed read is not kept), and how to drop it. */
-const remembered = new WeakMap<
-	TenantDb,
-	readonly [read: Effect.Effect<Held, DbError | FuselageError>, forget: Effect.Effect<void>]
->();
-const readGraph = (db: TenantDb) =>
-	Effect.suspend(() => {
-		const stamp = db.teamWrites();
-		return Effect.map(db.rows(TeamRow, teamsSql()), (rows): Held => ({
-			graph: {
-				teams: Object.fromEntries(
-					rows.map(({ id, name, parent, policies }) => [id, { name, parent, policies }])
-				),
-				revision: sha256(rows.map(({ id, revision }) => `${id}:${revision}`).join(','))
-			},
-			stamp
-		}));
-	});
+/** The graph as the database holds it now. */
+export const readTeamGraph = (db: TenantDb) =>
+	Effect.map(db.rows(TeamRow, teamsSql()), (rows): TeamGraph => ({
+		teams: Object.fromEntries(
+			rows.map(({ id, name, parent, policies }) => [id, { name, parent, policies }])
+		),
+		revision: sha256(rows.map(({ id, revision }) => `${id}:${revision}`).join(','))
+	}));
 
+// ponytail: another activation's write is seen once the memo passes; a shared write stamp would close the window
 /** The graph, from memory while no statement writing `sys_team` has finished since it was read. */
-export const teamGraph = Effect.fn('Fuselage.teamGraph')(function* (
-	db: TenantDb,
-	fresh: boolean = false
-) {
-	if (fresh) return (yield* readGraph(db)).graph;
-	const memo =
-		remembered.get(db) ??
-		(yield* Effect.cachedInvalidateWithTTL(readGraph(db), (exit) =>
-			Exit.isSuccess(exit) ? SESSION_MEMO_MS : 0
-		));
-	remembered.set(db, memo);
-	const [read, forget] = memo;
-	// ponytail: another activation's write is seen once the memo passes; a shared write stamp would close the window
-	const held = yield* read;
-	if (held.stamp === db.teamWrites()) return held.graph;
-	yield* forget;
-	return (yield* read).graph;
-});
+export const teamGraph = remembered((db: TenantDb) => db.teamWrites(), readTeamGraph);
 
 /** Whether following `parent` from `id` comes back to a team already passed. */
 export function cyclic(parent: (id: string) => string | null | undefined, id: string): boolean {

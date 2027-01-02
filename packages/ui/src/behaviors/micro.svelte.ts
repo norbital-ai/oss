@@ -5,6 +5,7 @@
 // - `input_hints`: consistent mobile keyboard, enterKeyHint & autofill attribute presets
 // - `nearest_in_direction` & `spatial_move`: 2D geometric directional focus navigation
 import type { Attachment } from 'svelte/attachments';
+import { is_composing } from './platform.svelte.js';
 
 /** Options for `create_input_history`. */
 export type InputHistoryOptions<T = string> = {
@@ -66,7 +67,7 @@ export function create_input_history<T = string>(options: InputHistoryOptions<T>
 	}
 
 	function onkeydown(event: KeyboardEvent): void {
-		if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+		if (is_composing(event) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
 			return;
 		if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
 
@@ -223,6 +224,8 @@ export type BindHoldOptions = {
 	readonly tolerance?: number;
 	/** Keys that start a keyboard hold (default `[' ', 'Enter']`). */
 	readonly keys?: readonly string[];
+	/** Restrict which input modalities start a hold (default all: `['mouse', 'touch', 'pen', 'keyboard']`). */
+	readonly pointer_types?: readonly HoldInput[];
 	/** Called when press starts. */
 	readonly on_start?: (details: {
 		readonly event: PointerEvent | KeyboardEvent;
@@ -253,18 +256,29 @@ export function bind_hold(options: BindHoldOptions): Attachment<HTMLElement> {
 		const delay = options.delay ?? 500;
 		const tolerance = options.tolerance ?? 8;
 		const keys = options.keys ?? [' ', 'Enter'];
+		const allowedInputs = options.pointer_types;
+		const allowsInput = (input: HoldInput) =>
+			allowedInputs === undefined || allowedInputs.includes(input);
+
+		const prevCallout = el.style.getPropertyValue('-webkit-touch-callout');
+		const prevWebkitSelect = el.style.getPropertyValue('-webkit-user-select');
+		el.style.setProperty('-webkit-touch-callout', 'none');
+		el.style.setProperty('-webkit-user-select', 'none');
+
 		type HoldPhase =
 			| { readonly kind: 'idle' }
 			| {
 					readonly kind: 'pressing';
 					readonly input: HoldInput;
+					readonly pointerId: number | null;
 					readonly timer: ReturnType<typeof setTimeout>;
 					readonly startX: number;
 					readonly startY: number;
 			  }
-			| { readonly kind: 'held'; readonly input: HoldInput };
+			| { readonly kind: 'held'; readonly input: HoldInput; readonly pointerId: number | null };
 		let phase: HoldPhase = { kind: 'idle' };
 		let suppressClick = false;
+		let suppressContextUntil = 0;
 
 		const resetPhase = () => {
 			if (phase.kind === 'pressing') clearTimeout(phase.timer);
@@ -276,13 +290,17 @@ export function bind_hold(options: BindHoldOptions): Attachment<HTMLElement> {
 			const prev = phase;
 			resetPhase();
 			const wasHeld = prev.kind === 'held';
-			if (wasHeld || canceled) suppressClick = true;
+			if (wasHeld) {
+				suppressClick = true;
+				if (prev.input === 'touch') suppressContextUntil = Date.now() + 400;
+			}
 			options.on_end?.({ event, input: prev.input, held: wasHeld, canceled });
 		};
 
 		const beginPress = (
 			event: PointerEvent | KeyboardEvent,
 			input: HoldInput,
+			pointerId: number | null,
 			startX: number,
 			startY: number
 		) => {
@@ -290,29 +308,49 @@ export function bind_hold(options: BindHoldOptions): Attachment<HTMLElement> {
 			options.on_start?.({ event, input });
 			const timer = setTimeout(() => {
 				if (phase.kind !== 'pressing' || phase.timer !== timer) return;
-				phase = { kind: 'held', input };
+				phase = { kind: 'held', input, pointerId };
+				if (input === 'touch') suppressContextUntil = Date.now() + 400;
 				options.on_hold({ event, input });
 			}, delay);
-			phase = { kind: 'pressing', input, timer, startX, startY };
+			phase = { kind: 'pressing', input, pointerId, timer, startX, startY };
 		};
 
 		const onPointerDown = (event: PointerEvent) => {
 			if (event.button !== 0 || options.disabled?.()) return;
-			suppressClick = false;
+			if (event.isPrimary === false && event.pointerType !== '') return;
+			if (phase.kind !== 'idle' && phase.pointerId !== null && event.pointerId !== phase.pointerId)
+				return;
 			const input: HoldInput =
 				event.pointerType === 'touch' || event.pointerType === 'pen' ? event.pointerType : 'mouse';
-			beginPress(event, input, event.clientX, event.clientY);
+			if (!allowsInput(input)) return;
+			suppressClick = false;
+			beginPress(event, input, event.pointerId, event.clientX, event.clientY);
 		};
 
 		const onPointerMove = (event: PointerEvent) => {
 			if (phase.kind !== 'pressing' || phase.input === 'keyboard') return;
+			if (phase.pointerId !== null && event.pointerId !== phase.pointerId) return;
 			if (Math.hypot(event.clientX - phase.startX, event.clientY - phase.startY) > tolerance) {
 				finish(event, true);
 			}
 		};
 
-		const onPointerUp = (event: PointerEvent) => finish(event, false);
-		const onPointerCancel = (event: PointerEvent) => finish(event, true);
+		const onPointerUp = (event: PointerEvent) => {
+			if (phase.kind === 'idle' || phase.input === 'keyboard') return;
+			if (phase.pointerId !== null && event.pointerId !== phase.pointerId) return;
+			finish(event, false);
+		};
+		const onPointerCancel = (event: PointerEvent) => {
+			if (phase.kind === 'idle' || phase.input === 'keyboard') return;
+			if (phase.pointerId !== null && event.pointerId !== phase.pointerId) return;
+			finish(event, true);
+		};
+
+		const onContextMenu = (event: MouseEvent) => {
+			if ((phase.kind !== 'idle' && phase.input === 'touch') || Date.now() < suppressContextUntil) {
+				event.preventDefault();
+			}
+		};
 
 		const onKeydown = (event: KeyboardEvent) => {
 			if (event.repeat || options.disabled?.()) return;
@@ -320,8 +358,8 @@ export function bind_hold(options: BindHoldOptions): Attachment<HTMLElement> {
 				finish(event, true);
 				return;
 			}
-			if (!keys.includes(event.key)) return;
-			beginPress(event, 'keyboard', 0, 0);
+			if (!allowsInput('keyboard') || !keys.includes(event.key)) return;
+			beginPress(event, 'keyboard', null, 0, 0);
 		};
 
 		const onKeyup = (event: KeyboardEvent) => {
@@ -339,6 +377,7 @@ export function bind_hold(options: BindHoldOptions): Attachment<HTMLElement> {
 		};
 
 		el.addEventListener('pointerdown', onPointerDown);
+		el.addEventListener('contextmenu', onContextMenu);
 		window.addEventListener('pointermove', onPointerMove);
 		window.addEventListener('pointerup', onPointerUp);
 		window.addEventListener('pointercancel', onPointerCancel);
@@ -349,7 +388,12 @@ export function bind_hold(options: BindHoldOptions): Attachment<HTMLElement> {
 
 		return () => {
 			resetPhase();
+			if (prevCallout === '') el.style.removeProperty('-webkit-touch-callout');
+			else el.style.setProperty('-webkit-touch-callout', prevCallout);
+			if (prevWebkitSelect === '') el.style.removeProperty('-webkit-user-select');
+			else el.style.setProperty('-webkit-user-select', prevWebkitSelect);
 			el.removeEventListener('pointerdown', onPointerDown);
+			el.removeEventListener('contextmenu', onContextMenu);
 			window.removeEventListener('pointermove', onPointerMove);
 			window.removeEventListener('pointerup', onPointerUp);
 			window.removeEventListener('pointercancel', onPointerCancel);
@@ -387,6 +431,8 @@ export function bind_repeat(options: BindRepeatOptions): Attachment<HTMLElement>
 		let repeatTimer: ReturnType<typeof setInterval> | undefined;
 		let count = 0;
 		let active = false;
+		let activePointerId: number | null = null;
+		let activePointerType = '';
 
 		const stop = () => {
 			if (delayTimer !== undefined) {
@@ -397,13 +443,20 @@ export function bind_repeat(options: BindRepeatOptions): Attachment<HTMLElement>
 				clearInterval(repeatTimer);
 				repeatTimer = undefined;
 			}
-			window.removeEventListener('pointerup', stop);
-			window.removeEventListener('pointercancel', stop);
+			window.removeEventListener('pointerup', onPointerStop);
+			window.removeEventListener('pointercancel', onPointerStop);
+			activePointerId = null;
+			activePointerType = '';
 			if (active) {
 				active = false;
 				options.on_end?.(count);
 				count = 0;
 			}
+		};
+
+		const onPointerStop = (event: PointerEvent) => {
+			if (activePointerId !== null && event.pointerId !== activePointerId) return;
+			stop();
 		};
 
 		const step = () => {
@@ -415,12 +468,16 @@ export function bind_repeat(options: BindRepeatOptions): Attachment<HTMLElement>
 			options.on_step(count);
 		};
 
-		const start = () => {
+		const start = (pointerId: number | null, pointerType: string) => {
 			if (options.disabled?.() || active) return;
 			active = true;
+			activePointerId = pointerId;
+			activePointerType = pointerType;
 			count = 0;
-			window.addEventListener('pointerup', stop);
-			window.addEventListener('pointercancel', stop);
+			if (pointerId !== null) {
+				window.addEventListener('pointerup', onPointerStop);
+				window.addEventListener('pointercancel', onPointerStop);
+			}
 			step();
 			delayTimer = setTimeout(() => {
 				delayTimer = undefined;
@@ -431,19 +488,29 @@ export function bind_repeat(options: BindRepeatOptions): Attachment<HTMLElement>
 
 		const onPointerDown = (event: PointerEvent) => {
 			if (event.button !== 0) return;
+			if (event.isPrimary === false && event.pointerType !== '') return;
+			if (activePointerId !== null && event.pointerId !== activePointerId) return;
 			event.preventDefault();
-			start();
+			start(event.pointerId, event.pointerType);
+		};
+		const onPointerLeave = (event: PointerEvent) => {
+			if (activePointerId !== null && event.pointerId !== activePointerId) return;
+			stop();
+		};
+		const onContextMenu = (event: MouseEvent) => {
+			if (active && activePointerType === 'touch') event.preventDefault();
 		};
 		const onKeydown = (event: KeyboardEvent) => {
 			if (event.repeat) return;
 			if (event.key === ' ' || event.key === 'Enter') {
 				event.preventDefault();
-				start();
+				start(null, 'keyboard');
 			}
 		};
 
 		el.addEventListener('pointerdown', onPointerDown);
-		el.addEventListener('pointerleave', stop);
+		el.addEventListener('pointerleave', onPointerLeave);
+		el.addEventListener('contextmenu', onContextMenu);
 		el.addEventListener('keydown', onKeydown);
 		el.addEventListener('keyup', stop);
 		el.addEventListener('blur', stop);
@@ -451,7 +518,8 @@ export function bind_repeat(options: BindRepeatOptions): Attachment<HTMLElement>
 		return () => {
 			stop();
 			el.removeEventListener('pointerdown', onPointerDown);
-			el.removeEventListener('pointerleave', stop);
+			el.removeEventListener('pointerleave', onPointerLeave);
+			el.removeEventListener('contextmenu', onContextMenu);
 			el.removeEventListener('keydown', onKeydown);
 			el.removeEventListener('keyup', stop);
 			el.removeEventListener('blur', stop);
@@ -518,6 +586,7 @@ export function input_hints(
 		},
 		'one-time-code': {
 			inputmode: 'numeric',
+			enterkeyhint: 'done',
 			autocomplete: 'one-time-code',
 			autocapitalize: 'none',
 			autocorrect: 'off',

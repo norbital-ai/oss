@@ -46,15 +46,6 @@ export const is_operand = (v: unknown): v is { field: string } | { var: string }
 	const ks = Object.keys(v);
 	return ks.length === 1 && (ks[0] === 'field' || ks[0] === 'var');
 };
-const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-/** `{ member, field }`: a keyed read's reference to an earlier member's values (`MemberRef`). */
-const isMemberRef = (v: unknown): v is { readonly member: string; readonly field: string } =>
-	Predicate.isObject(v) &&
-	Object.keys(v).length === 2 &&
-	typeof v.member === 'string' &&
-	/^[A-Za-z0-9_:]+$/.test(v.member) &&
-	typeof v.field === 'string' &&
-	v.field.split('.').every((part) => NAME.test(part));
 const isCmp = (op: string): op is Cmp => ['eq', 'ne', 'lt', 'lte', 'gt', 'gte'].includes(op);
 const ORDERED = new Set(
 	Object.entries(KIND)
@@ -426,11 +417,9 @@ const fieldOp = Effect.fnUntraced(function* (
 			return { t: 'cmp', field: f.name, op, arg: yield* val(info, f, v, at) } satisfies Pred;
 		}
 		if (op === 'in') {
-			const args = isMemberRef(v)
-				? { _tag: 'Member' as const, member: v.member, field: v.field }
-				: is_operand(v)
-					? yield* operand(info, f, v, at, true)
-					: yield* Effect.forEach(yield* list(v, at), (x, i) => literal(f, x, `${at}[${i}]`));
+			const args = is_operand(v)
+				? yield* operand(info, f, v, at, true)
+				: yield* Effect.forEach(yield* list(v, at), (x, i) => literal(f, x, `${at}[${i}]`));
 			return { t: 'in', field: f.name, negated: false, args } satisfies Pred;
 		}
 		if (op === 'like' && f.kind === 'text') {

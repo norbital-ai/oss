@@ -14,7 +14,7 @@
 	const LOGS = 'Logs:\n';
 	const flow = $derived(compressTraceFlow(tool.trace ?? []));
 	const input = $derived(object_of(stepArgs(tool.args)));
-	const script = $derived(typeof input['file'] === 'string' ? '' : text_of(input['code']));
+	const script = $derived(typeof input['stored_script'] === 'string' ? '' : text_of(input['code']));
 	const result = $derived(parse_json(tool.result));
 	const diagnostics = $derived(objects_of(object_of(result)['diagnostics']));
 	/** The engine writes a script's answer as text: its value, then any warnings, then what it logged. */

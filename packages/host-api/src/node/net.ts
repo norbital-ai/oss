@@ -22,6 +22,7 @@ import { gunzip } from 'node:zlib';
 import {
 	isLoopbackIp,
 	isPublicWebAddress,
+	isRedirectStatus,
 	parseIpAddress,
 	stepRedirectHop,
 	type ParsedIp
@@ -292,7 +293,7 @@ const attemptPage = (
 								Array.isArray(value) ? value.join(', ') : (value ?? '')
 							])
 						);
-						if (status >= 300 && status < 400) {
+						if (isRedirectStatus(status)) {
 							response.destroy();
 							resume(
 								Effect.succeed({
@@ -395,6 +396,23 @@ export const make_request_page =
 			);
 		});
 type RequestPage = ReturnType<typeof make_request_page>;
+/** The addresses of one hop: a refusal after a redirect names the address the request was sent on to, without its query. */
+const hop_addresses = (
+	target: URL,
+	hop: number,
+	resolve: Resolve | undefined,
+	allowLoopback = false
+) =>
+	public_addresses(target, resolve, allowLoopback).pipe(
+		Effect.mapError((error) =>
+			hop === 0 || error._tag !== 'FacilityFailure'
+				? error
+				: new FacilityFailure({
+						kind: error.kind,
+						message: `Redirected to ${target.protocol}//${target.host}${target.pathname}: ${error.message}`
+					})
+		)
+	);
 const RESERVED = new Set([
 	'host',
 	'connection',
@@ -411,7 +429,8 @@ const MAX_REDIRECTS = 5,
 type PublicRequestOptions = {
 	readonly resolve?: Resolve;
 	readonly request?: RequestPage;
-	readonly reach?: 'public' | 'public_or_loopback' | 'loopback_only';
+	readonly reach?: 'public' | 'public_or_loopback';
+	readonly max_bytes?: number;
 };
 
 /** One request under the policy, every redirect hop re-checked; its caller owns the wall and interruption. */
@@ -437,16 +456,16 @@ const guarded = (
 			try: () => new URL(request.url),
 			catch: () => FacilityFailure.invalid('The request URL is invalid.')
 		});
-		const reach = options.reach ?? 'public';
 		let method = request.method.toUpperCase(),
 			body = request.body;
 		let hop = 0;
 		for (;;) {
-			if (reach === 'loopback_only' && !isLoopbackName(unbracket(target.hostname)))
-				return yield* Effect.fail(
-					FacilityFailure.invalid(`This host reaches loopback only, not ${target.hostname}.`)
-				);
-			const addresses = yield* public_addresses(target, options.resolve, reach !== 'public');
+			const addresses = yield* hop_addresses(
+				target,
+				hop,
+				options.resolve,
+				options.reach === 'public_or_loopback'
+			);
 			const response = yield* send(
 				target,
 				addresses,
@@ -455,7 +474,7 @@ const guarded = (
 				limits.max_bytes
 			);
 			const next =
-				response.status >= 300 && response.status < 400 && response.location
+				isRedirectStatus(response.status) && response.location
 					? yield* Effect.try({
 							try: () => new URL(response.location ?? '', target),
 							catch: failed
@@ -504,13 +523,6 @@ const guarded = (
 export const http_port: HttpPort = {
 	fetch: (request, limits, signal) => Effect.runPromise(guarded(request, limits), { signal })
 };
-/** Outbound HTTP to this machine only (the test kit): every hop to another host is refused. */
-export const loopback_http_port: HttpPort = {
-	fetch: (request, limits, signal) =>
-		Effect.runPromise(guarded(request, limits, { reach: 'loopback_only' }), {
-			signal
-		})
-};
 
 /** The provider's fetch ABI runs guarded work on its already supplied scoped host runner. */
 export function public_fetch(
@@ -543,7 +555,7 @@ export function public_fetch(
 					headers,
 					...(body === undefined ? {} : { body: new Uint8Array(body) })
 				},
-				{ redirects: MAX_REDIRECTS, max_bytes: WEB_PAGE_BYTE_LIMIT },
+				{ redirects: MAX_REDIRECTS, max_bytes: options.max_bytes ?? WEB_PAGE_BYTE_LIMIT },
 				options
 			);
 			return yield* Effect.try({
@@ -573,10 +585,10 @@ export const read_public_page = Effect.fn('Network.read_public_page')(function* 
 	});
 	let redirects = 0;
 	for (;;) {
-		const addresses = yield* public_addresses(target, options.resolve);
+		const addresses = yield* hop_addresses(target, redirects, options.resolve);
 		const response = yield* (options.request ?? request_page)(target, addresses);
 		const next =
-			response.status >= 300 && response.status < 400 && response.location
+			isRedirectStatus(response.status) && response.location
 				? yield* Effect.try({
 						try: () => new URL(response.location ?? '', target),
 						catch: () => unreadable('The public page returned an invalid redirect URL.')

@@ -9,12 +9,11 @@ import {
 	type EmbedInput,
 	FacilityFailure,
 	type LogEvent,
-	off,
-	Port
+	off
 } from '@norbital-ai/host-api';
-import { DecisionsLive } from '../src/engine/decision.ts';
+import { decide } from '../src/engine/decision.ts';
 import { madeBy } from '../src/engine/log.ts';
-import { Facilities, Manifest, Decisions } from '../src/engine/services.ts';
+import { Facilities, Manifest } from '../src/engine/services.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import { Ai, Browser, Convert, Files, Geo, Images, Logs, WebRead } from '../src/engine/ports.ts';
 import { images_port } from '@norbital-ai/host-api/node';
@@ -57,7 +56,7 @@ it.effect(
 		const ports = Layer.mergeAll(
 			Layer.succeed(TenantDb, db),
 			Layer.succeed(Manifest, manifest),
-			Layer.succeed(Decisions, { decide: () => Port.unavailable('ai') }),
+			Logs.fromAbi({ write: () => {}, query: async () => [] }),
 			ai,
 			Files.fromAbi(refused_files),
 			Images.fromAbi(images_port),
@@ -106,7 +105,7 @@ it.effect('web.read keeps raw options across the facility dispatch boundary', ()
 	const ports = Layer.mergeAll(
 		Layer.succeed(TenantDb, db),
 		Layer.succeed(Manifest, manifest),
-		Layer.succeed(Decisions, { decide: () => Port.unavailable('ai') }),
+		Logs.fromAbi({ write: () => {}, query: async () => [] }),
 		Files.fromAbi(refused_files),
 		Images.fromAbi(images_port),
 		Convert.fromAbi(off),
@@ -239,13 +238,13 @@ it.effect(
 			Browser.fromAbi(off),
 
 			Geo.fromAbi(off),
-			WebRead.fromAbi(off)
+			WebRead.fromAbi(off),
+			Logs.fromAbi({ write: (event) => void written.push(event), query: async () => [] })
 		);
-		const services = DecisionsLive.pipe(Layer.provideMerge(ports));
 		return Effect.gen(function* () {
-			const decisions = yield* Decisions;
+			const ports = { ai: yield* Ai, logs: yield* Logs };
 			const facilities = yield* Facilities;
-			expect(yield* decisions.decide('triage', request)).toEqual(result);
+			expect(yield* decide(ports, 'triage', request)).toEqual(result);
 			const dispatch = facilities
 				.dispatch({ _tag: 'ai.sys_1.decide', args: [request] })
 				.pipe(
@@ -333,11 +332,6 @@ it.effect(
 			expect(requests).toEqual([request, request, request, request, request]);
 			expect(traces()).toHaveLength(7);
 			expect(written.filter((event) => event.event === 'ai.call')).toHaveLength(7);
-		}).pipe(
-			Effect.provide(FacilitiesLive.pipe(Layer.provideMerge(services))),
-			Effect.provide(
-				Logs.fromAbi({ write: (event) => void written.push(event), query: async () => [] })
-			)
-		);
+		}).pipe(Effect.provide(FacilitiesLive.pipe(Layer.provideMerge(ports))));
 	}
 );

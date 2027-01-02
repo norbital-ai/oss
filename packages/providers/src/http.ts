@@ -20,7 +20,8 @@ import {
 	type IntegrationDefinition,
 	Port,
 	type PortFailure,
-	Unavailable
+	Unavailable,
+	json_of_text
 } from '@norbital-ai/host-api';
 
 const Token = Schema.Struct({
@@ -34,7 +35,6 @@ const TokenResponse = Schema.Struct({
 	expires_in: Schema.optionalKey(Schema.Number),
 	error: Schema.optionalKey(Schema.String)
 });
-const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 const decodeToken = Schema.decodeUnknownEffect(Token);
 const decodeTokenResponseText = Schema.decodeUnknownOption(Schema.fromJsonString(TokenResponse));
 const SKEW_MS = 60_000;
@@ -166,7 +166,7 @@ export const http_request = (
 			headers,
 			op['body'] === undefined ? undefined : JSON.stringify(op['body'])
 		);
-		const json = decodeJsonText(response.text);
+		const json = json_of_text(response.text);
 		// a 429's or 503's `Retry-After` (seconds, or an HTTP date) paces the instance's next request (instances.ts)
 		const wait =
 			response.retryAfter === undefined || (response.status !== 429 && response.status !== 503)

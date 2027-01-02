@@ -1,7 +1,6 @@
 // Personal hints come only from completed work in this tenant. No copied messages, values or record ids.
-import { sha256_hex } from '@norbital-ai/store';
+import { sha256_hex, isJsonList, isJsonObject } from '@norbital-ai/store';
 import { Effect } from 'effect';
-import { isList, isObj } from './json.ts';
 import { recentWorkSql } from './learning.sql.ts';
 import type { Meta } from './schema.ts';
 import type { CatalogueIndex, ToolContext } from './tools/types.ts';
@@ -41,8 +40,8 @@ export const recentWork = Effect.fn('Agents.recentWork')(function* (
 ) {
 	const [result] = yield* ctx.engine.db.read([recentWorkSql(ctx.conv.owner, scope)]);
 	const learned = (result?.rows ?? []).flatMap((row) => {
-		const keys = isObj(row['learned']) ? row['learned']['keys'] : undefined;
-		return isList(keys) ? keys : [];
+		const keys = isJsonObject(row['learned']) ? row['learned']['keys'] : undefined;
+		return isJsonList(keys) ? keys : [];
 	});
 	const known = learned.filter(
 		(key) => typeof key === 'string' && key.length <= 96 && Object.hasOwn(index, key)

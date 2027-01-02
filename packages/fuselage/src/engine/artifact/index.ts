@@ -8,6 +8,5 @@ export {
 	tree,
 	artifact_hash,
 	read_artifact,
-	asset_path,
-	activation_requirements
+	asset_path
 } from './read.ts';

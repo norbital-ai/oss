@@ -154,6 +154,7 @@ it('keeps connected view focused on connection details and test actions without 
 	});
 	const target = await show(f.client, f.ready);
 	expect(target.querySelector('[data-import-start-form]')).toBeNull();
+	expect(button(target, 'Disconnect').disabled).toBe(false);
 	button(target, 'Test connection').click();
 	await vi.waitFor(() => expect(target.textContent).toContain('Test passed'));
 });

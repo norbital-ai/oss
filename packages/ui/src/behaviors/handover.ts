@@ -8,11 +8,11 @@ const HOLD = 300;
 /** Skeleton dissolve & cover uncover duration (ms), `--motion-fast`. */
 const FADE = 120;
 /** Directional micro-slide duration for sibling tabs/sub-pages (ms). */
-const SLIDE_MS = 100;
+const SLIDE_MS = 110;
 /** Directional micro-slide travel (px). */
 const SLIDE_X = 10;
-const SLIDE_Y = 8;
-const EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)';
+const SLIDE_Y = 6;
+const EASE_OUT = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 /** A read inside is unanswered: a region says so with `aria-busy`, as every skeleton does. */

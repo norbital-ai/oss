@@ -11,11 +11,10 @@ import {
 	type Duration,
 	type Id,
 	type InstantPeriod,
-	type Offset,
 	type RecordRef,
 	type Vector
 } from '@norbital-ai/store';
-import { is_zone, ZONES, type IanaZone, type Zone, type ZoneValue } from './zones.ts';
+import { is_zone, type IanaZone, type Zone, type ZoneValue } from './zones.ts';
 
 export {
 	Decimal,
@@ -23,14 +22,12 @@ export {
 	PlainDate,
 	PlainTime,
 	is_zone,
-	ZONES,
 	type brand,
 	type DatePeriod,
 	type Duration,
 	type IanaZone,
 	type Id,
 	type InstantPeriod,
-	type Offset,
 	type RecordRef,
 	type Vector,
 	type Zone,
@@ -59,7 +56,7 @@ export type FileText = {
 // ponytail: ISO 4217 is not enumerated; upper case keeps it apart from field names, the build checks the code list.
 /** An ISO 4217 currency code (`SGD`, `USD`). */
 export type CurrencyCode = Uppercase<string>;
-/** An approval request's id (`PendingApproval.request_id`, `ApprovalHeld`). */
+/** An approval request's id (`PendingApproval.request_id`). */
 export type RequestId = string;
 /** A MIME type or wildcard a `file` field accepts (`image/*`, `application/pdf`). */
 export type MimePattern = `${string}/${string}`;
@@ -150,7 +147,10 @@ export type CheckGrain<S> = string extends S
 			? S
 			: `error: grain '${S}' must be 1..999 s|min|h`
 		: `error: grain must be 1..999 s|min|h`;
-/** A local day and time in a zone, resolved via Postgres `AT TIME ZONE` (DST gap moves to first instant after). */
+/**
+ * A local day and time in a zone, resolved by Postgres `AT TIME ZONE`: a time the clock skips comes as long after the change
+ * as it was to come after it, and one that comes twice is its second.
+ */
 export type LocalTime<T extends string = TimeOfDay> = {
 	readonly day: PlainDate;
 	readonly time?: CheckTimeOfDay<T>;

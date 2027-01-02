@@ -22,7 +22,7 @@ import type {
 
 /**
  * Thrown by `ctx.match` if an actor's session was revoked mid-session so the current page no longer
- * matches any admitted bucket; caught by `Shell.svelte`'s `PolicyRevoked` boundary for fail-closed recovery.
+ * matches any admitted bucket; caught by `Shell.svelte`'s `PolicyRevokedError` boundary for fail-closed recovery.
  */
 export class PolicyRevokedError extends Error {
 	readonly _tag = 'PolicyRevokedError';

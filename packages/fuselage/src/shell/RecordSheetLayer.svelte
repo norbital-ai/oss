@@ -85,10 +85,10 @@
 			if (!reduced) {
 				el.animate(
 					[
-						{ opacity: 0.72, transform: `translate3d(${dir * 12}px, 0, 0)` },
+						{ opacity: 0.72, transform: `translate3d(${dir * 18}px, 0, 0)` },
 						{ opacity: 1, transform: 'translate3d(0, 0, 0)' }
 					],
-					{ duration: 150, easing: 'cubic-bezier(0.45, 0, 0.55, 1)' }
+					{ duration: 150, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
 				);
 			}
 		}

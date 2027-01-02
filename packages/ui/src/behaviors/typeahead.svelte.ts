@@ -1,5 +1,6 @@
 // Incremental typeahead search over labeled items: typing printable keys jumps to the next
 // matching item with wrap-around, and repeating the same first letter cycles through matches.
+import { is_composing } from './platform.svelte.js';
 
 /** One searchable item supplied to `create_typeahead`. */
 export type TypeaheadItem = { key: string; text: string; disabled?: boolean };
@@ -61,7 +62,7 @@ export function create_typeahead(options: TypeaheadOptions) {
 	}
 
 	function onkeydown(event: KeyboardEvent): void {
-		if (event.ctrlKey || event.metaKey || event.altKey) return;
+		if (is_composing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
 		if (event.key.length !== 1) return;
 		if (event.key === ' ' && buffer === '') return;
 

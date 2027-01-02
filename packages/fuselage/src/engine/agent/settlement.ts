@@ -8,6 +8,7 @@ import { projection } from './context.ts';
 import type { InsertMessageRow } from './messages.ts';
 import { FIXED } from './replies.ts';
 import type { ConversationRow, MessageRow } from './schema.ts';
+import { nextPass, unanswered } from './settlement.kernel.ts';
 import { declinePendingCommit, unfinishedCommit, unreportedCommit } from './settlement.sql.ts';
 
 type SettlementDeps = {
@@ -17,18 +18,6 @@ type SettlementDeps = {
 	) => Effect.Effect<readonly MessageRow[], EngineError>;
 	readonly transcript: (id: string) => Effect.Effect<readonly MessageRow[], EngineError>;
 	readonly insert: (row: InsertMessageRow) => Effect.Effect<MessageRow, EngineError>;
-};
-
-/** What still keeps a transcript from a model, the first of them to settle. */
-const unsettled = (rows: readonly MessageRow[]) => {
-	const cards = rows.filter(
-		(row) => row.role === 'tool' && (row.state === 'confirm' || row.state === 'approved')
-	);
-	if (rows.some((row) => row.state === (row.role === 'tool' ? 'running' : 'streaming')))
-		return 'step';
-	if (cards.some((row) => row.meta?.tag !== 'confirm')) return 'corrupt';
-	if (cards.some((row) => row.state === 'confirm')) return 'unanswered';
-	return cards.length > 0 ? 'approved' : 'none';
 };
 
 export const makeSettlement = ({ messageStatement, transcript, insert }: SettlementDeps) => {
@@ -64,10 +53,12 @@ export const makeSettlement = ({ messageStatement, transcript, insert }: Settlem
 	};
 
 	/** Approved cards end with their receipts, or, once nothing here runs them, with a warning to check. */
-	const settleApproved = Effect.fn('Agents.settleApproved')(function* (id: string) {
-		const active = confirmations.get(id);
-		if (active !== undefined)
-			return yield* Effect.forEach([...active], Deferred.await, {
+	const settleApproved = Effect.fn('Agents.settleApproved')(function* (
+		id: string,
+		pass: 'wait' | 'warn'
+	) {
+		if (pass === 'wait')
+			return yield* Effect.forEach([...(confirmations.get(id) ?? [])], Deferred.await, {
 				concurrency: 'unbounded',
 				discard: true
 			});
@@ -81,57 +72,44 @@ export const makeSettlement = ({ messageStatement, transcript, insert }: Settlem
 		conv: Pick<ConversationRow, 'plan'>
 	) {
 		for (let closed = false; ;) {
-			const rows = yield* transcript(id);
-			switch (unsettled(rows)) {
-				case 'step':
-					if (closed)
-						return yield* FuselageError.make(
-							'corrupt',
-							'admission',
-							'The previous step could not be settled.'
-						);
+			const rows = yield* transcript(id),
+				pass = nextPass(rows, { closed, running: confirmations.has(id) });
+			switch (pass) {
+				case 'close':
 					closed = true;
 					yield* unfinished(id);
 					continue;
+				case 'stuck':
+					return yield* FuselageError.make(
+						'corrupt',
+						'admission',
+						'The previous step could not be settled.'
+					);
 				case 'corrupt':
 					return yield* FuselageError.make(
 						'corrupt',
 						'admission',
 						'An unsettled confirmation has no saved call.'
 					);
-				case 'unanswered':
+				case 'decline':
 					yield* declinePending(id);
 					continue;
-				case 'approved':
-					yield* settleApproved(id);
+				case 'wait':
+				case 'warn':
+					yield* settleApproved(id, pass);
 					continue;
-			}
-			const answered = new Set(
-				rows.flatMap((row) =>
-					row.role === 'tool' ? [`${row.content.assistant}\u0000${row.content.id}`] : []
-				)
-			);
-			let complete = true;
-			for (const row of projection(rows, conv)) {
-				if (row.role !== 'assistant' || row.content === null || typeof row.content !== 'object')
-					continue;
-				for (const call of row.content.toolCalls ?? []) {
-					if (answered.has(`${row.id}\u0000${call.id}`)) continue;
-					complete = false;
-					yield* insert({
-						conversation: id,
-						role: 'tool',
-						content: {
-							id: call.id,
-							name: call.name,
-							assistant: row.id,
-							result: { error: FIXED.unreported }
-						},
-						turn: row.turn
-					});
+				case 'answer': {
+					const open = unanswered(rows, projection(rows, conv));
+					if (open.length === 0) return rows;
+					for (const { turn, ...call } of open)
+						yield* insert({
+							conversation: id,
+							role: 'tool',
+							content: { ...call, result: { error: FIXED.unreported } },
+							turn
+						});
 				}
 			}
-			if (complete) return rows;
 		}
 	});
 

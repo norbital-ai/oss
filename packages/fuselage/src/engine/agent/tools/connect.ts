@@ -6,8 +6,7 @@ import type { Authority } from '../../contracts.ts';
 import { integrationChoices } from '../../integrations/instances.ts';
 import { layered } from '../../manifest.ts';
 import type { AgentEngine as Engine } from '../index.ts';
-import { commitActs } from './act.ts';
-import { connectionSql, envoyChannelSql, sharedConnectionNameSql } from './connect.sql.ts';
+import { connectionSql, sharedConnectionNameSql } from './connect.sql.ts';
 import { connectTool, pairTool } from './definitions.ts';
 import { callablesFor, err, ok } from './helpers.ts';
 import { setupBlock } from './describe.ts';
@@ -82,58 +81,17 @@ const openForm = Effect.fnUntraced(function* (
 		: ({ confirm: true, input: { ...input, target: target.name } } as const);
 });
 
-const pairing = (instance: string, integration: string) =>
-	({ confirm: true, input: { instance, integration } }) as const;
-
 /** The host pairs for internal members only: no other actor could finish a card. */
-export function bindConnect(x: ToolContext, add: AddTool, member: string): void {
+export function bindConnect(x: ToolContext, add: AddTool): void {
 	const { engine: e, authority: a } = x;
-	add(a.admin ? connectTool : pairTool, function* ({ request: i }, id) {
+	add(a.admin ? connectTool : pairTool, function* ({ request: i }) {
 		if ('capability' in i) return yield* openForm(x, i);
-		let existing = 'instance' in i ? i.instance : undefined;
-		if (!('instance' in i) && i.envoy !== undefined) {
-			const [channel] = yield* e.db.rows(
-				Schema.Struct({ id: Schema.String }),
-				envoyChannelSql(i.envoy, i.integration)
-			);
-			existing = channel?.id;
-		}
-		if (existing !== undefined) {
-			const fact = yield* connectionFact(e, a, existing, i.integration);
-			if (!fact) return err('Connection unavailable.');
-			return fact.state === 'connected' ? ok(fact) : pairing(fact.instance, fact.integration);
-		}
-		if ('instance' in i || i.owner === undefined)
-			return err('give integration and owner (me or workspace), or instance');
-		if (i.envoy !== undefined)
+		const fact = yield* connectionFact(e, a, i.instance, i.integration);
+		if (!fact)
 			return err(
-				'Create and connect the workspace channel first, then attach it to the envoy once connected.'
+				`No connection '${i.instance}' you may pair: ctx.query.sys_integration lists yours, and ctx.create.sys_integration makes one.`
 			);
-		const definitions = layered(e.manifest).integrations;
-		if (!Object.hasOwn(definitions, i.integration))
-			return err(
-				`No integration '${i.integration}'. Integrations: ${Object.keys(definitions).join(', ')}`
-			);
-		const { written } = yield* commitActs(
-			x,
-			{
-				acts: {
-					'sys_integration.create': [
-						{
-							integration: i.integration,
-							name: i.name ?? i.integration,
-							...(i.owner === 'me' ? { owner: member } : {}),
-							...(i.configuration === undefined ? {} : { configuration: i.configuration })
-						}
-					]
-				}
-			},
-			id
-		);
-		const made =
-			written.kind === 'committed'
-				? written.records.find((record) => record.model === 'sys_integration')
-				: undefined;
-		return made === undefined ? ok(written) : pairing(made.id, i.integration);
+		const { instance, integration, state } = fact;
+		return state === 'connected' ? ok(fact) : { confirm: true, input: { instance, integration } };
 	});
 }

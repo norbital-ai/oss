@@ -1,12 +1,13 @@
 // Runtime workspace visual theme stored in `sys_config` under `'theme'`, cached in memory with instant
 // local invalidation via `db.configWrites()` and 5 s cross-process TTL so SSR and shell boot add ~0 ms overhead.
-import { Effect, Exit, Option, Schema } from 'effect';
+import { Effect, Option, Schema } from 'effect';
 import {
 	normalizeWorkspaceTheme,
 	theme_css,
 	WorkspaceThemeData,
 	type WorkspaceThemeDataType
 } from '../decl/theme.ts';
+import { remembered } from './db/held.ts';
 import type { TenantDbShape } from './db/tenant-db.ts';
 import type { EngineError } from './errors.ts';
 import { clearThemeSql, saveThemeSql, themeSql } from './theme.sql.ts';
@@ -31,41 +32,15 @@ export type CachedWorkspaceTheme = {
 	readonly css: string;
 };
 
-type ThemeReadDb = Pick<TenantDbShape, 'one' | 'configWrites'>;
-const THEME_CACHE_MS = 5_000;
-type StampedTheme = CachedWorkspaceTheme & { readonly stamp: number };
-const rememberedThemes = new WeakMap<
-	ThemeReadDb,
-	readonly [read: Effect.Effect<StampedTheme, EngineError>, forget: Effect.Effect<void>]
->();
-
-const readStampedTheme = (db: ThemeReadDb) =>
-	Effect.suspend(() => {
-		const stamp = db.configWrites();
-		return Effect.map(workspaceTheme(db), (theme): StampedTheme => ({
+/** Cached workspace theme and precompiled CSS, refreshed at once on any local `sys_config` write and within 5 s across processes. */
+export const cachedWorkspaceTheme = remembered(
+	(db: Pick<TenantDbShape, 'one' | 'configWrites'>) => db.configWrites(),
+	(db) =>
+		Effect.map(workspaceTheme(db), (theme): CachedWorkspaceTheme => ({
 			theme,
-			css: theme_css(theme),
-			stamp
-		}));
-	});
-
-/** Cached workspace theme and precompiled CSS, refreshed immediately on any local `sys_config` write and within 5 s across processes. */
-export const cachedWorkspaceTheme = Effect.fn('Theme.cached')(function* (
-	db: ThemeReadDb
-): Effect.fn.Return<CachedWorkspaceTheme, EngineError> {
-	const memo =
-		rememberedThemes.get(db) ??
-		(yield* Effect.cachedInvalidateWithTTL(readStampedTheme(db), (exit) =>
-			Exit.isSuccess(exit) ? THEME_CACHE_MS : 0
-		));
-	rememberedThemes.set(db, memo);
-	const [read, forget] = memo;
-	const held = yield* read;
-	if (held.stamp === db.configWrites()) return { theme: held.theme, css: held.css };
-	yield* forget;
-	const fresh = yield* read;
-	return { theme: fresh.theme, css: fresh.css };
-});
+			css: theme_css(theme)
+		}))
+);
 
 /** Saves or clears (`null`/default) the runtime workspace theme in `sys_config`. */
 export const saveWorkspaceTheme = Effect.fn('Theme.save')(function* (

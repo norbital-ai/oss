@@ -20,9 +20,3 @@ export const sharedConnectionNameSql = (record: string): Sql => ({
 	text: 'SELECT name FROM sys_integration WHERE owner IS NULL AND id::text = $1',
 	params: [record]
 });
-
-/** The connection of an envoy's active channel on `integration`. */
-export const envoyChannelSql = (envoy: string, integration: string): Sql => ({
-	text: 'SELECT i.id FROM sys_envoy_channel ec JOIN sys_integration i ON i.id = ec.integration WHERE ec.envoy::text = $1 AND i.integration = $2 AND ec.active ORDER BY i.id LIMIT 1',
-	params: [envoy, integration]
-});

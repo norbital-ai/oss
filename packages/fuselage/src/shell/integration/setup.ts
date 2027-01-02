@@ -156,10 +156,32 @@ let signInWindow: Window | null = null;
 export const reserveSignIn = (): void => {
 	signInWindow = window.open('', 'fuselage-oauth', 'popup,width=520,height=720');
 };
+/** Only HTTPS URLs (or loopback HTTP for local development) may be opened for OAuth sign-in. */
+export const isSafeOAuthUrl = (raw: string): boolean => {
+	try {
+		const parsed = new URL(raw);
+		if (parsed.protocol === 'https:') return true;
+		if (parsed.protocol !== 'http:') return false;
+		const host = parsed.hostname.toLowerCase();
+		return (
+			host === 'localhost' ||
+			host === '127.0.0.1' ||
+			host === '::1' ||
+			host === '[::1]' ||
+			host.endsWith('.localhost')
+		);
+	} catch {
+		return false;
+	}
+};
 /** Sends the reserved window to `url`; `false` when none is open (the page offers its own sign-in button). */
 export const signInTo = (url: string): boolean => {
 	const w = signInWindow;
 	signInWindow = null;
+	if (!isSafeOAuthUrl(url)) {
+		if (w !== null && !w.closed) w.close();
+		return false;
+	}
 	if (w === null || w.closed) return false;
 	w.location.href = url;
 	return true;

@@ -78,10 +78,6 @@ export type RestoreSource = {
 	readonly models: readonly string[];
 	readonly rows: (model: string, from: number) => Stream.Stream<RowData, FuselageError>;
 };
-export const restore_source = (pack: SeedPack): RestoreSource => ({
-	models: Object.keys(pack),
-	rows: (model, from) => Stream.fromIterable((pack[model] ?? []).slice(from))
-});
 const decodeFailure = (error: unknown) =>
 	error instanceof FuselageError
 		? error
@@ -156,7 +152,6 @@ export const restorer = Effect.fn('Fuselage.restorer')(function* (
 			}
 			return values;
 		});
-	let inserted = 0;
 	let asyncWritten = false;
 	/** Given roll-up values, kept across steps to compare with what the last step derives: by model and field. */
 	const given = new Map<string, { id: Json; value: Json; at: number }[]>();
@@ -331,12 +326,11 @@ export const restorer = Effect.fn('Fuselage.restorer')(function* (
 			if (plan.statement !== undefined) {
 				const results = yield* db.transaction({ statements: [plan.statement] });
 				asyncWritten = true;
-				const result = yield* Schema.decodeUnknownEffect(Inserted)(results[0]?.rows[0]).pipe(
+				yield* Schema.decodeUnknownEffect(Inserted)(results[0]?.rows[0]).pipe(
 					Effect.mapError((error) =>
 						FuselageError.make('bad_answer', 'commit', `seed ${c}: ${error.message}`, error)
 					)
 				);
-				inserted += result.n;
 			}
 			for (const [key, values] of plan.given)
 				given.set(key, [...(given.get(key) ?? []), ...values]);
@@ -388,19 +382,7 @@ export const restorer = Effect.fn('Fuselage.restorer')(function* (
 			})
 		)
 	);
-	return { step, inserted: () => inserted };
-});
-/** A whole restore, its steps one after another (test kits; a host runs each as its own entry). */
-export const seed = Effect.fn('Fuselage.seed')(function* (
-	m: EngineManifest,
-	db: TenantDb,
-	source: RestoreSource,
-	now: string
-) {
-	const restore = yield* restorer(m, db, source, now);
-	let more = true;
-	while (more) more = yield* restore.step;
-	return { inserted: restore.inserted() };
+	return { step };
 });
 /** A seeded `seq` value → its counter and the period it was drawn in (`'PO-2026-0042'` under `'PO-{yyyy}-{0000}'`). */
 function seqValue(

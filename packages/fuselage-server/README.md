@@ -53,9 +53,9 @@ session's CPU budget. They have no memory cap and are no security boundary, so s
 
 ## Migrations
 
-Schema changes ship as committed files in `migrations/`: editable SQL, `snapshot.json`, `migrations.lock.json` and
-`physical.json`. `fuselage build` writes and replays them; accept a destructive step with `-- accept: <step-id>` inside its
-block, and put a statement that removes rows in its own `-- step data:<table> (data)` block with `-- accept: data:<table>`. At start the server applies the pending files in order and records each checksum. Changed history, an unverified
+Schema changes ship as committed files in `migrations/`: editable SQL, `snapshot.json` and `migrations.lock.json`.
+`fuselage build` writes and replays them, and adds the definitions they leave to the release (`physical.json`). Accept a
+destructive step with `-- accept: <step-id>` inside its block, and put a statement that removes rows in its own `-- step data:<table> (data)` block with `-- accept: data:<table>`. At start the server applies the pending files in order and records each checksum. Changed history, an unverified
 snapshot or a destructive step with no acceptance line refuses to start, and no flag overrides it. An applied file is never
 edited: a later change needs a new migration.
 
@@ -84,5 +84,6 @@ edited: a later change needs a new migration.
 - Runtime events are log lines of JSON; the last 10,000 can be queried from memory.
 - The audit trail is a PGlite database in a directory of its own. `bun run migrations:audit` verifies its migrations
   (`src/audit/standalone`, `src/audit/scoped`), and `--write` records new proofs.
+- The print browser loads the workspace's own address alone; any other request of a printed page is blocked.
 - The web reader takes HTTPS pages only, pins each checked DNS answer, refuses private and reserved networks, follows at most
   five checked redirects and stops after thirty seconds.

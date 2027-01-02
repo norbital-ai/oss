@@ -79,16 +79,6 @@ describe('Kapso', () => {
 			expect(h.events).toEqual([]);
 		})
 	);
-	it.live('a message the engine did not store is not acknowledged', () =>
-		Effect.gen(function* () {
-			yield* platformApi(answer);
-			const h = yield* connected(kapso, settings, {
-					emit: () => Promise.reject(new Error('the store refused'))
-				}),
-				body = JSON.stringify(event());
-			expect((yield* required(h.link.webhook)(webhook(body, sign(body)))).status).toBe(500);
-		})
-	);
 	it.live('a batch stores each message, and a missing sender comes from the conversation', () =>
 		Effect.gen(function* () {
 			yield* platformApi(answer);

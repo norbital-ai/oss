@@ -33,28 +33,33 @@ export const decode = <A>(
 		)
 	);
 
-/** Reads a JSON response body and decodes it with `schema`, mapping invalid JSON or schema mismatch to `PlatformError(..., 502)`. */
+/**
+ * Reads a JSON response body and decodes it with `schema`, mapping invalid JSON or schema mismatch to
+ * `PlatformError(..., 502)`; a limit (429) is one whatever its body.
+ */
 export const decodeJson = <A>(
 	schema: Schema.Decoder<A>,
 	response: Response,
 	errorMessage: string,
 	nonJsonMessage = errorMessage
-): Promise<A> =>
-	Effect.runPromise(
+): Promise<A> => {
+	const status = response.status === 429 ? 429 : 502;
+	return Effect.runPromise(
 		Effect.tryPromise({
 			try: (): Promise<unknown> => response.json(),
 			catch: (cause) => cause
 		}).pipe(
 			Effect.tapError((cause) => Effect.logWarning(`[providers] ${nonJsonMessage}`, cause)),
-			Effect.mapError(() => new PlatformError(nonJsonMessage, 502)),
+			Effect.mapError(() => new PlatformError(nonJsonMessage, status)),
 			Effect.flatMap((raw) =>
 				Schema.decodeUnknownEffect(schema)(raw).pipe(
 					Effect.tapError((cause) => Effect.logWarning(`[providers] ${errorMessage}`, cause)),
-					Effect.mapError(() => new PlatformError(errorMessage, 502))
+					Effect.mapError(() => new PlatformError(errorMessage, status))
 				)
 			)
 		)
 	);
+};
 
 export const download = async (
 	fetch: ChatHost['fetch'],

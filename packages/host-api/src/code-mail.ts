@@ -1,4 +1,5 @@
-const escapeHtml = (value: string) =>
+/** `value` as text in HTML, an attribute included. */
+export const escapeHtml = (value: string) =>
 	value
 		.replaceAll('&', '&amp;')
 		.replaceAll('<', '&lt;')

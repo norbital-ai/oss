@@ -25,7 +25,6 @@ import {
 } from './build.ts';
 import { verifyWorkspace } from './verify.ts';
 import { operationsEndpoint, seedWorkspace, type SeedTarget } from './seed.ts';
-import { resolveBuildToolchain } from './toolchain.kernel.ts';
 
 const print = (errors: readonly CheckDiagnostic[]) =>
 	Effect.forEach(errors, (error) =>
@@ -150,40 +149,17 @@ const buildCommand = Command.make(
 		migrations: Flag.Boolean('migrations').pipe(
 			Flag.withDefault(false),
 			Flag.withDescription('compile only: write the next migration and prove the history')
-		),
-		bundler: Flag.Literals('bundler', ['vite', 'bun']).pipe(
-			Flag.withDefault('vite'),
-			Flag.withDescription(
-				'guest module bundler: vite (default, runtime-agnostic) or bun (Bun 1.5+)'
-			)
-		),
-		aot: Flag.Boolean('aot').pipe(
-			Flag.withDefault(false),
-			Flag.withDescription(
-				'emit opt-in native .norbital/guest.aot via bun compile (Bun 1.5+ only; leaves .norbital/bundle/ unchanged)'
-			)
 		)
 	},
-	({ dir, json, squash, platform, migrations, bundler, aot }) =>
-		Effect.gen(function* () {
-			const decision = resolveBuildToolchain({
-				bundler,
-				aot,
-				isBun: 'Bun' in globalThis
-			});
-			if (!decision.ok) return yield* Effect.fail(new ToolFailure({ message: decision.message }));
-			yield* (
-				migrations
-					? generateMigrations(resolve(dir), { bundler: decision.bundler })
-					: buildWorkspace(resolve(dir), {
-							...(Option.isNone(squash) ? {} : { squash: squash.value }),
-							...(Option.isNone(platform) ? {} : { platform: platform.value }),
-							bundler: decision.bundler,
-							aot: decision.emitAot,
-							log
-						})
-			).pipe(Effect.catchTag('AuthorErrors', reported(json)));
-		})
+	({ dir, json, squash, platform, migrations }) =>
+		(migrations
+			? generateMigrations(resolve(dir))
+			: buildWorkspace(resolve(dir), {
+					...(Option.isNone(squash) ? {} : { squash: squash.value }),
+					...(Option.isNone(platform) ? {} : { platform: platform.value }),
+					log
+				})
+		).pipe(Effect.catchTag('AuthorErrors', reported(json)))
 );
 /** Settles once `env link` writes `.norbital/overlay.stamp`: the installed first-party packages changed. */
 const overlaid = (root: string) =>
@@ -261,7 +237,8 @@ const devCommand = Command.make(
 /**
  * `fuselage verify [dir]`: formal verification of a workspace's compiled manifest laws (state reachability, policy
  * liveness, unguarded write-trigger cycle detection) and every colocated `src/service/<domain>/+verify.tla.ts` /
- * `+*.verify.tla.ts` specification under strict finite-domain lint and state/depth/time bounds. Prints structured counterexample traces on invariant violation and
+ * `+*.verify.tla.ts` specification under strict finite-domain lint and state/depth/time bounds. A spec fails too where an
+ * action throws, or where a function it exports is never called. Prints structured counterexample traces on invariant violation and
  * optionally emits Mermaid `stateDiagram-v2` graphs (`--mermaid`) or machine-readable JSON (`--json`).
  * Exit 0 ok, 1 verification or author errors, 2 tool failure.
  *

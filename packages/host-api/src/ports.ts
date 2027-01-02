@@ -7,7 +7,7 @@ export type ArtifactStat = { readonly kind: 'file' | 'directory'; readonly size:
  * The release's files, read-only. Paths are posix and relative to the release directory (`artifact.json`,
  * `client/index.html`), with no `.`, empty, `\` or NUL segment; `..` only as `../seed/<pack>/…`, the build's seed packs
  * beside the release (`.norbital/bundle` + `.norbital/seed/<pack>`), or `../docs/<file>`, the API reference of the Fuselage
- * release it pins (`build/docs/<file>`, for the agent's `docs` tool). The host refuses any other path and resolves
+ * release it pins (`build/docs/<file>`). The host refuses any other path and resolves
  * symlinks itself, so a path never leaves those roots. `stat` answers `null` for nothing there; `list` answers every
  * file (never a directory) under `dir`, recursively, relative to `dir`, sorted.
  */

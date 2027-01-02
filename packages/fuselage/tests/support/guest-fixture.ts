@@ -3,9 +3,9 @@ import { Effect, Layer, Option, Result } from 'effect';
 import { decode_projected_manifest } from '../../src/engine/manifest.ts';
 import type { GuestProgram } from '@norbital-ai/host-api';
 import { GuestConfig, GuestLive, type GuestOptions } from '../../src/engine/guest/runner.ts';
-import { GuestIsolates } from '../../src/engine/ports.ts';
+import { GuestIsolates, Logs } from '../../src/engine/ports.ts';
 import { guests } from './guests.ts';
-import { Activation, Manifest, Telemetry, type TelemetryShape } from '../../src/engine/services.ts';
+import { Activation, Manifest } from '../../src/engine/services.ts';
 
 export const fixture_manifest = Result.getOrThrow(
 	decode_projected_manifest({
@@ -39,7 +39,7 @@ export const fixture_manifest = Result.getOrThrow(
 export const guest_layer = (
 	guest: GuestProgram,
 	options: GuestOptions = {},
-	events?: TelemetryShape['open'],
+	write: Logs['Service']['write'] = () => Effect.void,
 	isolates: Layer.Layer<GuestIsolates> = GuestIsolates.fromAbi(guests)
 ) =>
 	GuestLive.pipe(
@@ -55,9 +55,7 @@ export const guest_layer = (
 					public_url: 'http://localhost',
 					guest: Option.some(guest)
 				}),
-				Layer.succeed(Telemetry, {
-					open: events ?? (() => ({ emit: () => Effect.void }))
-				})
+				Layer.succeed(Logs, { write, query: () => Effect.succeed([]) })
 			)
 		)
 	);

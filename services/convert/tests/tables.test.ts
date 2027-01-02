@@ -10,7 +10,7 @@ import { inflateSync } from 'node:zlib';
 import { test } from '@effect/vitest';
 import { Effect, Schema } from 'effect';
 import { ingester } from '../src/ingest.ts';
-import { order, stream } from '../src/readers/pdf.ts';
+import { order, renderBounds, stream } from '../src/readers/pdf.ts';
 import type { Word } from '../src/readers/trace.ts';
 import { parseCsv, typed } from '../src/sheets.ts';
 
@@ -476,4 +476,31 @@ test('csv and tsv: delimiter sniffed, quotes, typed values, header detected; jso
 		new TextEncoder().encode('{"a":[1,"x",null,true]}')
 	);
 	assert.deepEqual([json.json, json.images], [{ a: [1, 'x', null, true] }, []]);
+});
+
+test('a turned picture is drawn at its own resolution, and at most at the pixels memory holds', () => {
+	const scan = { x0: 0, y0: 0, x1: 595, y1: 842 };
+	const normal = renderBounds({ width: 1654, height: 2340 }, 842, scan);
+	assert.equal(normal.dpi, 200);
+	assert.ok(Math.abs(normal.width - 1653) <= 2 && Math.abs(normal.height - 2339) <= 2);
+	// a 24 megapixel photo over half a page keeps every pixel
+	const photo = renderBounds({ width: 6048, height: 4032 }, 842, { ...scan, x1: 280, y1: 420 });
+	assert.ok(Math.abs(photo.width - 4032) <= 4 && Math.abs(photo.height - 6048) <= 4);
+	// no picture is drawn coarser than 36 dpi, or finer than 2,400 however small its box
+	for (const [width, at, dpi] of [
+		[16, { x0: 0, y0: 0, x1: 1000, y1: 1000 }, 36],
+		[1000, { x0: 10, y0: 20, x1: 10, y1: 20 }, 36],
+		[4000, { x0: 0, y0: 0, x1: 0.001, y1: 0.001 }, 2400]
+	] as const)
+		assert.equal(renderBounds({ width, height: width }, 1000, at).dpi, dpi);
+	for (const box of [
+		{ x0: 0, y0: 0, x1: 14400, y1: 14400 },
+		{ x0: 0, y0: 0, x1: 1_000_000, y1: 1_000_000 },
+		{ x0: -100, y0: -100, x1: 595, y1: 842 }
+	]) {
+		const capped = renderBounds({ width: 100_000, height: 100_000 }, 14400, box);
+		assert.ok(capped.width >= 1 && capped.height >= 1);
+		assert.ok(capped.width * capped.height <= 67_200_000, `${capped.width} by ${capped.height}`);
+		assert.ok(capped.x >= 0 && capped.y >= 0);
+	}
 });

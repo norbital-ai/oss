@@ -54,7 +54,7 @@
 		const { days, hours, minutes, seconds } = Duration.parts(
 			Duration.seconds(Math.max(1, Math.round(ms / 1000)))
 		);
-		return new Intl.DurationFormat(undefined, { style: 'narrow' }).format({
+		return new Intl.DurationFormat(chat.props.fuselage.locale, { style: 'narrow' }).format({
 			days,
 			hours,
 			minutes,

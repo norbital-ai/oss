@@ -31,6 +31,8 @@ predictable, stable, and visually consistent with their submitted messages.
 		'aria-label'?: string | undefined;
 		/** Optional `id` for `<label for>`. */
 		id?: string | undefined;
+		/** Virtual keyboard action key hint on the editable surface (default `'send'`). */
+		enterkeyhint?: 'enter' | 'done' | 'go' | 'next' | 'previous' | 'search' | 'send' | undefined;
 		/** Keydown handler invoked after suggestion menu navigation and atomic chip deletion. */
 		onkeydown?: ((event: KeyboardEvent) => void) | undefined;
 		/** Paste handler invoked before plain-text insertion; call `event.preventDefault()` to handle files. */
@@ -54,7 +56,7 @@ predictable, stable, and visually consistent with their submitted messages.
 	} from '../behaviors/index.js';
 	import { attach, fork } from '../effect/index.js';
 	import Icon from '../primitives/icon/icon-wrapper.svelte';
-	import { claimFieldControl, cn, ui_text } from '../primitives/utils.js';
+	import { claimFieldControl, cn, coarsePointer, ui_text } from '../primitives/utils.js';
 	import { findTrigger, type CommandItem, type Found } from './command-menu.js';
 	import { buildChipElement, isComposerChip, serializeComposer } from './rich-composer.js';
 
@@ -70,6 +72,7 @@ predictable, stable, and visually consistent with their submitted messages.
 		class: className,
 		'aria-label': ariaLabel,
 		id = claimFieldControl(),
+		enterkeyhint = 'send',
 		onkeydown,
 		onpaste,
 		editor: editorEl = $bindable(null)
@@ -632,6 +635,7 @@ predictable, stable, and visually consistent with their submitted messages.
 		aria-controls={open ? lb.id : undefined}
 		data-rich-composer
 		data-value={value}
+		{enterkeyhint}
 		spellcheck="true"
 		class={cn(
 			'w-full overflow-y-auto text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground outline-hidden',
@@ -774,7 +778,7 @@ predictable, stable, and visually consistent with their submitted messages.
 					<li role="presentation" style="height:{win.after}px"></li>
 				{/if}
 			</ul>
-			{#if items.some((item) => item.drill || item.back)}
+			{#if !coarsePointer.current && items.some((item) => item.drill || item.back)}
 				<div
 					class="mt-1 flex gap-3 border-t border-border/60 px-2 pt-2 pb-1 text-xs text-muted-foreground"
 				>

@@ -8,8 +8,6 @@ import { parse as parseSvelte, type AST } from 'svelte/compiler';
 import { parseSync, type ParseResult } from 'vite';
 import { sha256_hex } from '@norbital-ai/store';
 
-export { parseSync };
-
 /** Workspace-relative path → text. */
 export type Sources = ReadonlyMap<string, string>;
 /** Generic AST node record for structural walkers. */

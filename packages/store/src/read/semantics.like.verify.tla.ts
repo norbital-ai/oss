@@ -10,7 +10,9 @@ let first: Glyph = 'none';
 let second: Glyph = 'none';
 let third: Glyph = 'none';
 
+/** (a pattern of fewer is told once, its characters first; and from the empty one alone) */
 export function pattern(a: Glyph, b: Glyph, c: Glyph) {
+	if (first !== 'none' || (a === 'none' && b !== 'none') || (b === 'none' && c !== 'none')) return;
 	first = a;
 	second = b;
 	third = c;

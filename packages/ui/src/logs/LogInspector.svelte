@@ -93,7 +93,7 @@ Structured inspection pane for a single `LogViewerEntry`, displaying its badge, 
 	)}
 >
 	<header
-		class="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-border px-2.5"
+		class="flex min-h-8 pointer-coarse:min-h-9 shrink-0 items-center justify-between gap-2 border-b border-border px-2.5"
 	>
 		<div class="flex min-w-0 items-center gap-1.5">
 			<span
@@ -112,7 +112,7 @@ Structured inspection pane for a single `LogViewerEntry`, displaying its badge, 
 			{#if on_step !== undefined}
 				<button
 					type="button"
-					class="grid size-6 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground disabled:opacity-35"
+					class="hit-expand [--hit-target:0px] grid size-6 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground active:bg-accent disabled:opacity-35"
 					disabled={!can_prev}
 					aria-label={t('previous')}
 					title={t('previous')}
@@ -122,7 +122,7 @@ Structured inspection pane for a single `LogViewerEntry`, displaying its badge, 
 				</button>
 				<button
 					type="button"
-					class="grid size-6 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground disabled:opacity-35"
+					class="hit-expand [--hit-target:0px] grid size-6 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground active:bg-accent disabled:opacity-35"
 					disabled={!can_next}
 					aria-label={t('next')}
 					title={t('next')}
@@ -133,7 +133,7 @@ Structured inspection pane for a single `LogViewerEntry`, displaying its badge, 
 			{/if}
 			<button
 				type="button"
-				class="grid size-6 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+				class="hit-expand [--hit-target:0px] grid size-6 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground active:bg-accent"
 				aria-label={t('close')}
 				title={t('close')}
 				data-log-inspector-close
@@ -157,7 +157,7 @@ Structured inspection pane for a single `LogViewerEntry`, displaying its badge, 
 					{#if action.href !== undefined}
 						<a
 							href={action.href}
-							class="inline-flex h-7 items-center gap-1.5 rounded-sm border border-border bg-card px-2 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
+							class="inline-flex h-7 items-center gap-1.5 rounded-sm border border-border bg-card px-2 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover active:scale-[0.98] pointer-coarse:min-h-9"
 						>
 							{#if action.icon}<Icon
 									icon={action.icon}
@@ -168,7 +168,7 @@ Structured inspection pane for a single `LogViewerEntry`, displaying its badge, 
 					{:else}
 						<button
 							type="button"
-							class="inline-flex h-7 items-center gap-1.5 rounded-sm border border-border bg-card px-2 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
+							class="inline-flex h-7 items-center gap-1.5 rounded-sm border border-border bg-card px-2 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover active:scale-[0.98] pointer-coarse:min-h-9"
 							onclick={action.on_click}
 						>
 							{#if action.icon}<Icon
@@ -188,9 +188,9 @@ Structured inspection pane for a single `LogViewerEntry`, displaying its badge, 
 				data-log-inspector-meta
 			>
 				{#each entry.meta as item (item.key)}
-					<div class="flex items-center justify-between gap-2 px-2.5 py-1.5">
+					<div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 px-2.5 py-1.5">
 						<dt class="shrink-0 text-micro text-muted-foreground">{item.label}</dt>
-						<dd class="flex min-w-0 items-center gap-1">
+						<dd class="flex min-w-0 max-w-full items-center gap-1">
 							<span
 								class={cn('truncate text-right text-xs text-foreground', item.mono && 'font-mono')}
 								title={item.value}
@@ -201,7 +201,7 @@ Structured inspection pane for a single `LogViewerEntry`, displaying its badge, 
 								{@const copyTarget = item.copy ?? item.value}
 								<button
 									type="button"
-									class="grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+									class="hit-expand [--hit-target:0px] grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground active:bg-accent"
 									aria-label={t('copy')}
 									title={copiedKey === item.key && valueClipboard.copied ? t('copied') : t('copy')}
 									onclick={() => copyValue(item.key, copyTarget)}
@@ -222,7 +222,7 @@ Structured inspection pane for a single `LogViewerEntry`, displaying its badge, 
 								)}
 								<button
 									type="button"
-									class="grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+									class="hit-expand [--hit-target:0px] grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground active:bg-accent"
 									aria-label={filterLabel}
 									title={filterLabel}
 									data-log-pivot={pivot.field}
@@ -243,7 +243,7 @@ Structured inspection pane for a single `LogViewerEntry`, displaying its badge, 
 					<h4 class="text-micro font-medium text-muted-foreground">{t('logPayload')}</h4>
 					<button
 						type="button"
-						class="inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-micro text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+						class="hit-expand inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-micro text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground active:bg-accent"
 						onclick={() => void jsonClipboard.copy()}
 					>
 						<Icon icon={jsonClipboard.copied ? 'lucide:check' : 'lucide:copy'} class="size-3" />

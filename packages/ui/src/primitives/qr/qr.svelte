@@ -5,7 +5,7 @@ and nothing leaves the browser. Colours are fixed rather than themed: a code is 
 low-contrast code in dark mode is one that simply does not scan.
 -->
 <script lang="ts">
-	import { ui_text } from '../utils.js';
+	import { cn, ui_text } from '../utils.js';
 
 	let {
 		value,
@@ -38,14 +38,23 @@ low-contrast code in dark mode is one that simply does not scan.
 
 {#if src !== null}
 	{#await src}
-		<span class="inline-block animate-pulse bg-muted" style="width:{size}px;height:{size}px"></span>
+		<span
+			class="inline-block max-w-full animate-pulse bg-muted"
+			style="width:min(100%,{size}px);aspect-ratio:1"
+		></span>
 	{:then url}
-		<img src={url} alt={alt ?? t('scannableCode')} width={size} height={size} class={className} />
+		<img
+			src={url}
+			alt={alt ?? t('scannableCode')}
+			width={size}
+			height={size}
+			class={cn('aspect-square h-auto max-w-full', className)}
+		/>
 	{:catch error}
 		<div
 			role="alert"
-			class="inline-flex items-center justify-center rounded-md border border-destructive/40 bg-destructive/5 px-3 text-center text-xs text-destructive"
-			style="width:{size}px;height:{size}px"
+			class="inline-flex max-w-full items-center justify-center rounded-md border border-destructive/40 bg-destructive/5 px-3 text-center text-xs text-destructive"
+			style="width:min(100%,{size}px);aspect-ratio:1"
 		>
 			{error instanceof Error && error.message !== '' ? error.message : t('qrRenderError')}
 		</div>

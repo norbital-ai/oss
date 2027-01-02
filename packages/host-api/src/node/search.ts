@@ -3,6 +3,7 @@ import { Effect, Option, Schedule, Schema } from 'effect';
 import { HttpClientRequest, type HttpClient } from 'effect/http';
 import type { Json } from 'effect/Schema';
 import type { HostTool, Run } from '../index.ts';
+import { model_input } from '../tool-input.ts';
 
 /** Default DeepSeek search API endpoint URL (results only, no model). */
 export const DEEPSEEK_SEARCH_URL = 'https://api.deepseek.com/v1/tools/search';
@@ -343,7 +344,8 @@ export const deepseek_search = (
 /** Creates a `web_search` {@link HostTool} backed by DeepSeek's search API; refusals return `{ error }` so the model can repair its call. */
 export const web_search_tool = (options: WebSearchToolOptions): HostTool => {
 	const search = deepseek_search(options);
-	const run: Run = options.run ?? ((effect, runOptions) => Effect.runPromise(effect, runOptions));
+	const run: Run = options.run ?? ((effect, runOptions) => Effect.runPromise(effect, runOptions)),
+		meant = model_input(SEARCH_INPUT_JSON_SCHEMA);
 	return {
 		name: 'web_search',
 		description:
@@ -354,12 +356,12 @@ export const web_search_tool = (options: WebSearchToolOptions): HostTool => {
 		view: (raw) => ({
 			icon: 'lucide:search',
 			verb: 'Searched the web',
-			target: Option.getOrUndefined(decodeSearchInputOption(raw))?.query ?? ''
+			target: Option.getOrUndefined(decodeSearchInputOption(meant(raw)))?.query ?? ''
 		}),
 		call: (raw, context, signal) =>
 			run(
 				Effect.gen(function* () {
-					const input = decodeSearchInputOption(raw);
+					const input = decodeSearchInputOption(meant(raw));
 					if (Option.isNone(input))
 						return { error: 'web_search: give a query, and dates as YYYY-MM-DD.' };
 					return yield* search(input.value, context.question).pipe(

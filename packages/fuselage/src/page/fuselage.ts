@@ -1,4 +1,5 @@
 // The scoped browser client: reads and operations are Effects; current reads are Streams.
+import { isJsonList } from '@norbital-ai/store';
 import {
 	Clock,
 	DateTime,
@@ -149,7 +150,6 @@ export type FuselageConfig = {
 };
 type Row = { readonly [field: string]: Json };
 type ErrorFrame = Extract<Frame, { t: 'error' }>;
-const jsonArray = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
 type Paint = { model: string; apply(page: Json): Json };
 const UNJUDGED: ReadPermissions = { rows: {}, error: undefined };
 type ViewState = {
@@ -349,7 +349,7 @@ const committedAs =
 			? read(outcome.output)
 			: Effect.fail(new ProtocolFailed({ message }));
 const isRow = (v: Json | undefined): v is Row => Predicate.isObject(v);
-const list = (value: Json): readonly Json[] => (jsonArray(value) ? value : [value]);
+const list = (value: Json): readonly Json[] => (isJsonList(value) ? value : [value]);
 const RELATION_OPS = ['create', 'update', 'delete', 'upsert', 'link', 'unlink'];
 const PAINTED = new Set(['create', 'update', 'delete']);
 
@@ -362,7 +362,7 @@ const rootsOf = (read: WireRead): readonly string[] => {
 function paintOf(model: string, verb: string, input: Json, key: string): Paint {
 	const rows = (v: Json, each: (rows: readonly Row[]) => readonly Row[]): Json => {
 		const values = isRow(v) ? v['rows'] : undefined;
-		if (!isRow(v) || !jsonArray(values) || !values.every(isRow)) return v;
+		if (!isRow(v) || !isJsonList(values) || !values.every(isRow)) return v;
 		const painted = each(values);
 		const total = v['total'];
 		return typeof total === 'number'
@@ -1630,7 +1630,12 @@ export const create_fuselage = (config: FuselageConfig) =>
 								);
 								const response = yield* transport.requestSse(
 									PATHS.filter_describe,
-									{ model, text, ...(fields === undefined ? {} : { fields }) },
+									{
+										model,
+										text,
+										locale: config.locale,
+										...(fields === undefined ? {} : { fields })
+									},
 									(raw) => {
 										const event = decodeEvent(raw);
 										if (Option.isNone(event)) return;

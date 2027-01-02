@@ -28,28 +28,38 @@ export const kioskAuthority = Effect.fn('shell.kioskAuthority')(function* (
 ) {
 	const spec = kiosk_of(manifest, name);
 	if (spec === undefined) return Option.none<Authority>();
+	const isPublic = audience_of(spec) === 'public';
 	const policies = kiosk_policies(spec);
 	if (
 		policies === undefined ||
 		policies.length === 0 ||
 		policies.some((policy) => manifest.policies[policy] === undefined) ||
-		(member === null ? audience_of(spec) !== 'public' : !can_open_kiosk(spec, member, name))
+		(member === null ? !isPublic : !can_open_kiosk(spec, member, name))
 	)
 		return Option.none<Authority>();
 	const identity = yield* Identity;
+	const visitorActor = {
+		kind: 'visitor' as const,
+		app: name,
+		visitor: visitor.id,
+		...(visitor.anonymous ? { anonymous: true as const } : {})
+	};
 	const authority = yield* identity.authority(
-		{
-			actor: member?.actor ?? {
-				kind: 'visitor',
-				app: name,
-				visitor: visitor.id,
-				...(visitor.anonymous ? { anonymous: true as const } : {})
-			},
-			policies,
-			admin: false,
-			...(member?.teamTree === undefined ? {} : { teamTree: member.teamTree })
-		},
-		`kiosk:${name}:${member?.key ?? `visitor:${visitor.id}:${visitor.anonymous}`}`
+		isPublic
+			? {
+					actor: visitorActor,
+					policies,
+					admin: false,
+					kiosk: name
+				}
+			: {
+					actor: member?.actor ?? visitorActor,
+					policies,
+					admin: false,
+					kiosk: name,
+					...(member?.teamTree === undefined ? {} : { teamTree: member.teamTree })
+				},
+		`kiosk:${name}:${isPublic || member === null ? `visitor:${visitor.id}:${visitor.anonymous}` : member.key}`
 	);
 	return Option.some({ ...authority, kiosk: name });
 });
@@ -67,11 +77,12 @@ export const kioskBoot = Effect.fn('shell.kioskBoot')(function* (
 ): Effect.fn.Return<KioskBoot, FuselageError, Identity> {
 	const spec = kiosk_of(manifest, name);
 	if (spec === undefined) return { _tag: 'Unknown' };
-	if (member === null && audience_of(spec) !== 'public') return { _tag: 'SignIn' };
+	const isPublic = audience_of(spec) === 'public';
+	if (member === null && !isPublic) return { _tag: 'SignIn' };
 	const authority = yield* kioskAuthority(manifest, name, member, visitor);
 	return Option.isNone(authority)
 		? { _tag: 'Closed', message: 'This kiosk is not open to you.' }
-		: member === null
+		: isPublic || member === null
 			? { _tag: 'Visitor', authority: authority.value }
 			: { _tag: 'Member', authority: authority.value };
 });

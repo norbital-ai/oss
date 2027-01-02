@@ -399,7 +399,7 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 	<nav aria-label={t('Trend range')} class="flex shrink-0 gap-1">
 		{#each [['24h', 'range24h'], ['7d', 'range7d'], ['30d', 'range30d']] as const as [item, fallbackKey] (item)}<Button
 				variant={range === item ? 'secondary' : 'ghost'}
-				class="h-8 px-2.5 text-xs"
+				class="h-8 px-2.5 text-xs pointer-coarse:min-h-9"
 				onclick={() => on_change({ range: item })}>{tr(item, fallbackKey)}</Button
 			>{/each}
 	</nav>
@@ -442,7 +442,6 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 				of={pageRows}
 				key="activity-pages"
 				chrome="integrated"
-				layout="grid"
 				toolbar={{
 					title: t('Pages'),
 					description: false,
@@ -657,7 +656,7 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 			>
 				{#snippet controls()}
 					<Combobox
-						class="w-72"
+						class="min-w-0 flex-1 max-w-72 @md:w-72 @md:flex-none"
 						aria-label={t('Release')}
 						searchable
 						value={releaseAt ?? ''}
@@ -665,7 +664,7 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 						on_change={(at) => at !== null && (release = at || null)}
 					/>
 					<Combobox
-						class="w-56"
+						class="min-w-0 flex-1 max-w-56 @md:w-56 @md:flex-none"
 						aria-label={t('Automation run')}
 						searchable
 						value={data.filters.run}

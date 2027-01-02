@@ -22,6 +22,7 @@ import type { TenantDbShape } from '../db/tenant-db.ts';
 import { EMBED } from '../integrations/embed.ts';
 import type { Ai } from '../ports.ts';
 import { iso } from '../runs/time.ts';
+import type { WakeShape } from '../services.ts';
 import {
 	datedNotesSql,
 	editNoteSql,
@@ -45,7 +46,7 @@ export const MEMORY_UPKEEP_RUN = 'fuselage.memory';
 /** What a change to memory reaches: its database, and the wake for a run it queues. */
 type MemoryPorts = {
 	readonly db: TenantDbShape;
-	readonly announce: (at: string) => Effect.Effect<void>;
+	readonly wake: WakeShape;
 };
 
 /** The member whose memory this authority uses: staff acting as themselves, never a preview, a kiosk or an external. */
@@ -192,7 +193,7 @@ const reached = Effect.fnUntraced(function* (db: TenantDbShape, a: Authority, id
 const Due = Schema.Struct({ due_at: Schema.String });
 /** Wakes the host for the earliest run a `queueRunsSql` statement queued. */
 export const announceQueued = Effect.fn('Memory.announceQueued')(function* (
-	announce: MemoryPorts['announce'],
+	announce: WakeShape['at'],
 	queued: Rows | undefined
 ) {
 	const due =
@@ -216,7 +217,7 @@ type Change = {
 };
 /** Runs one change in a transaction and answers how many notes it touched. */
 const change = Effect.fn('Memory.change')(function* (
-	{ db, announce }: MemoryPorts,
+	{ db, wake }: MemoryPorts,
 	a: Authority,
 	{ action, statement, managed, adding, writes }: Change
 ) {
@@ -256,7 +257,7 @@ const change = Effect.fn('Memory.change')(function* (
 				},
 				changing
 			);
-	if (writes !== undefined) yield* announceQueued(announce, results.at(-1));
+	if (writes !== undefined) yield* announceQueued(wake.at, results.at(-1));
 	return results[0]?.rows.length ?? 0;
 });
 
@@ -394,7 +395,7 @@ export const setMemoryUpkeep = Effect.fn('Memory.setUpkeep')(function* (
 			]
 		})
 	);
-	if (on) yield* announceQueued(ports.announce, results[1]);
+	if (on) yield* announceQueued(ports.wake.at, results[1]);
 	return yield* memoryUpkeep(ports.db);
 });
 

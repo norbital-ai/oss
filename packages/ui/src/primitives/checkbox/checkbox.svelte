@@ -107,7 +107,7 @@ A checkbox, bindable `checked` (and `indeterminate`). `readonly` (or an enclosin
 		onclick={handleClick}
 		onkeydown={handleKeydown}
 		class={cn(
-			'peer box-content size-4 flex-none rounded-inset border border-muted-foreground/80 transition-[background-color,border-color,box-shadow,scale] duration-[var(--motion-fast)] ease-spring-snappy active:scale-[0.92] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-50 data-[disabled=true]:cursor-not-allowed data-[disabled=true]:opacity-50 data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground',
+			'peer box-content size-4 flex-none rounded-inset border border-muted-foreground/80 transition-[background-color,border-color,box-shadow,scale] duration-[var(--motion-fast)] ease-spring-snappy active:scale-[0.92] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-50 data-[disabled=true]:cursor-not-allowed data-[disabled=true]:opacity-50 data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground data-[state=indeterminate]:border-primary data-[state=indeterminate]:bg-primary data-[state=indeterminate]:text-primary-foreground',
 			className
 		)}
 	>

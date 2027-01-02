@@ -3,13 +3,10 @@ import type {
 	AiResponse,
 	CronEntry,
 	CronFired,
-	DecisionResult,
 	DeliveryReport,
 	DriverEvent,
-	FacilityFailure,
 	ImportStart,
-	PortFailure,
-	Unavailable
+	PortFailure
 } from '@norbital-ai/host-api';
 // Type corpus for the engine service contracts: each pinned member's parameters and answer, exactly. Never run,
 // only checked (`tsrs -p tests/tsconfig.json`): a Shape that drifts from its pin is a type error on its line.
@@ -27,69 +24,41 @@ import type {
 	Outcome,
 	Reader
 } from '../../src/engine/contracts.ts';
-import type { EngineError, IdentityRefusal } from '../../src/engine/errors.ts';
+import type { EngineError } from '../../src/engine/errors.ts';
 import type { FuselageError } from '../../src/protocol/errors.ts';
-import type { EngineManifest } from '../../src/engine/manifest.ts';
 import type { Holder } from '../../src/engine/access/authority.ts';
 import type { Verb } from '../../src/engine/write/act.ts';
 import type { DeadlineTimer } from '@norbital-ai/host-api';
 import type { AiEvent, OpenAiChat } from '@norbital-ai/host-api';
-import type { Syncs, SyncsShape } from '../../src/engine/sync/index.ts';
+import type { SyncsShape } from '../../src/engine/sync/index.ts';
 import type {
 	ActMode,
 	ActRequest,
 	ActResult,
-	Agents,
 	AgentsShape,
-	Approvals,
 	ApprovalsShape,
-	Authenticated,
 	Bridge,
 	ParsedCallable,
-	Callables,
 	CallablesShape,
 	CallResult,
-	Conversations,
 	ConversationsShape,
 	CrossCall,
-	Deadlines,
-	DeadlinesShape,
-	Decisions,
-	DecisionsShape,
-	Envoys,
-	EnvoysShape,
-	Facilities,
 	FacilitiesShape,
 	FacilityCall,
-	Guest,
 	GuestShape,
-	Identity,
 	IdentityShape,
-	Links,
-	LinksShape,
-	Live,
 	LiveShape,
 	LiveView,
-	Manifest,
-	Outbound,
 	OutboundShape,
-	Reads,
 	ReadsShape,
 	RetrySpec,
 	RunHandler,
-	RunHandlers,
 	RunHandlersShape,
 	RunRest,
-	Runs,
 	RunsShape,
-	ShapeOf,
-	Telemetry,
-	TelemetryShape,
 	TurnResult,
-	Turns,
 	TurnsShape,
 	TurnVia,
-	Wake,
 	WakeShape
 } from '../../src/engine/services.ts';
 
@@ -97,29 +66,6 @@ type Eq<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 
 declare const is: <T extends true>() => T;
 type Args<F> = F extends (...args: infer A) => unknown ? A : never;
 type Answer<F> = F extends (...args: never[]) => infer R ? R : never;
-
-// ── every tag carries its Shape ──
-is<Eq<ShapeOf<typeof Reads>, ReadsShape>>();
-is<Eq<ShapeOf<typeof Callables>, CallablesShape>>();
-is<Eq<ShapeOf<typeof Approvals>, ApprovalsShape>>();
-is<Eq<ShapeOf<typeof Decisions>, DecisionsShape>>();
-is<Eq<ShapeOf<typeof Identity>, IdentityShape>>();
-is<Eq<ShapeOf<typeof Live>, LiveShape>>();
-is<Eq<ShapeOf<typeof Runs>, RunsShape>>();
-is<Eq<ShapeOf<typeof RunHandlers>, RunHandlersShape>>();
-is<Eq<ShapeOf<typeof Deadlines>, DeadlinesShape>>();
-is<Eq<ShapeOf<typeof Wake>, WakeShape>>();
-is<Eq<ShapeOf<typeof Conversations>, ConversationsShape>>();
-is<Eq<ShapeOf<typeof Envoys>, EnvoysShape>>();
-is<Eq<ShapeOf<typeof Turns>, TurnsShape>>();
-is<Eq<ShapeOf<typeof Agents>, AgentsShape>>();
-is<Eq<ShapeOf<typeof Links>, LinksShape>>();
-is<Eq<ShapeOf<typeof Syncs>, SyncsShape>>();
-is<Eq<ShapeOf<typeof Outbound>, OutboundShape>>();
-is<Eq<ShapeOf<typeof Facilities>, FacilitiesShape>>();
-is<Eq<ShapeOf<typeof Guest>, GuestShape>>();
-is<Eq<ShapeOf<typeof Telemetry>, TelemetryShape>>();
-is<Eq<ShapeOf<typeof Manifest>, EngineManifest>>();
 
 // ── reads ──
 is<
@@ -179,8 +125,6 @@ is<Eq<Answer<CallablesShape['acts']>, Effect.Effect<CallResult, EngineError>>>()
 // there are no declared queries: callables only write and start
 is<Eq<'query' extends keyof CallablesShape ? true : false, false>>();
 // ── identity ──
-is<Eq<Args<IdentityShape['authenticate']>, [token: string]>>();
-is<Eq<Answer<IdentityShape['authenticate']>, Effect.Effect<Authenticated, IdentityRefusal>>>();
 is<Eq<Args<IdentityShape['authority']>, [holder: Holder, key?: string | undefined]>>();
 
 // ── live: publish stays synchronous; a connection is a stream ──
@@ -232,17 +176,10 @@ is<Eq<Answer<RunHandlersShape['handler']>, Effect.Effect<Option.Option<RunHandle
 is<Eq<RunsShape['tick'], Effect.Effect<void, EngineError>>>();
 is<Eq<RunsShape['crons'], Effect.Effect<readonly CronEntry[]>>>();
 is<Eq<RunsShape['fire'], (id: string, slot: string) => Effect.Effect<CronFired, EngineError>>>();
-is<Eq<DeadlinesShape['announce'], (notLaterThan: string) => Effect.Effect<void>>>();
+is<Eq<WakeShape['at'], (notLaterThan: string) => Effect.Effect<void>>>();
 
-// ── links, syncs, outbound ──
-is<Eq<keyof LinksShape, 'open' | 'close' | 'changed' | 'typing' | 'send' | 'request'>>();
-is<Eq<Answer<LinksShape['typing']>, Effect.Effect<void, FacilityFailure | Unavailable>>>();
-is<
-	Eq<
-		keyof OutboundShape,
-		'deliver' | 'resume' | 'reference' | 'delivered' | 'activate' | 'handlers'
-	>
->();
+// ── syncs, outbound ──
+is<Eq<keyof OutboundShape, 'deliver' | 'resume' | 'reference' | 'delivered' | 'activate'>>();
 is<
 	Eq<
 		Args<OutboundShape['delivered']>,
@@ -262,7 +199,6 @@ is<
 		]
 	>
 >();
-is<Eq<EnvoysShape['settled'], Effect.Effect<void>>>();
 is<Eq<Answer<AgentsShape['drain']>, Effect.Effect<TurnResult, EngineError>>>();
 
 // ── guest crossings ──
@@ -301,12 +237,9 @@ is<
 >();
 is<Eq<Extract<CrossCall, { _tag: 'act' }>['outputs'], readonly string[]>>();
 
-// ── facilities, decisions ──
+// ── facilities ──
 is<Eq<keyof FacilitiesShape, 'dispatch' | 'modelFiles'>>();
 is<Eq<Answer<FacilitiesShape['dispatch']>, Effect.Effect<CrossAnswer>>>();
-is<
-	Eq<Answer<DecisionsShape['decide']>, Effect.Effect<DecisionResult, FacilityFailure | Unavailable>>
->();
 
 // ── native deadline and streaming AI signatures ──
 is<Eq<DeadlineTimer<string>['armedFor'], Effect.Effect<number | undefined>>>();

@@ -26,12 +26,20 @@ export const admitCommit = (batch: {
 	const { charges, now, settled, admitted } = batch;
 	const chain = new Chain();
 	chargedPiece(chain, { charges, now });
+	// an aside joins the transcript where it is settled, the tail, oldest first, as in triage's `settleCommit`; a refused
+	// message is never shown to the model and keeps its place
 	if (settled.length > 0)
 		messagePiece(
 			chain,
-			`UPDATE sys_message m SET state = NULL, addressed = v.addressed, refused = coalesce(v.refused, m.refused)
-				 FROM jsonb_to_recordset(${chain.p(settled)}::jsonb) AS v(id text, addressed boolean, refused text)
-				 WHERE m.id = v.id`,
+			`WITH settling AS MATERIALIZED (
+				   SELECT v.id, v.addressed, v.refused, a.seq
+				   FROM jsonb_to_recordset(${chain.p(settled)}::jsonb) AS v(id text, addressed boolean, refused text)
+				   JOIN sys_message a ON a.id = v.id
+				 )
+				 UPDATE sys_message m SET state = NULL, addressed = settled.addressed, refused = coalesce(settled.refused, m.refused), seq = settled.seq
+				 FROM (SELECT id, addressed, refused, CASE WHEN addressed THEN seq ELSE nextval(pg_get_serial_sequence('sys_message', 'seq')) END AS seq
+				       FROM settling ORDER BY settling.seq) settled
+				 WHERE m.id = settled.id`,
 			'm.id'
 		);
 	if (admitted.length > 0) {

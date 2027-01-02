@@ -7,10 +7,12 @@
 // There is no template Vite config (`vite.config.ts` is deleted with no successor). Runtime assets live in the
 // workspace `assets/` directory, which the artifact ships as `assets/**` and hosts serve at `/assets/*` after the
 // client's own chunks; a page reaches a file there by that path, or imports one through Vite's `?url` / `?worker`,
-// which this build fingerprints into `client/assets/`.
+// which this build fingerprints into `client/assets/`. A file or folder there whose name starts with a dot is neither
+// shipped nor served.
 import { Effect, FileSystem, Schema, Result } from 'effect';
+import { cp } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { dirname, isAbsolute, join, posix, sep } from 'node:path';
+import { dirname, isAbsolute, join, posix, relative, sep } from 'node:path';
 import type { Server } from 'node:http';
 import {
 	build,
@@ -44,7 +46,7 @@ import {
 	type PlatformChunk
 } from './platform.ts';
 import { publicWrapper } from './public-wrapper.ts';
-import { sourceEntries } from './sources.ts';
+import { isHidden, sourceEntries } from './sources.ts';
 import { cachedSvelte } from './svelte-cache.ts';
 import { FUSELAGE, FUSELAGE_PACKAGE, EXT } from '../fuselage.ts';
 import { sha256_hex } from '@norbital-ai/store';
@@ -221,7 +223,7 @@ const document = (
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#fdfdfc" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#08090a" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -233,16 +235,16 @@ const document = (
 <link rel="icon" type="image/png" href="/assets/fuselage-favicon-32.png">
 <link rel="apple-touch-icon" href="/assets/fuselage-apple-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
-<script>(function(){var t;try{t=localStorage.getItem('fuselage.theme')}catch(e){}var d=t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches);if(d)document.documentElement.classList.add('dark');document.documentElement.style.colorScheme=d?'dark':'light'})()</script>
+<script>(function(){var t;try{t=localStorage.getItem('fuselage.theme')}catch(e){}var d=t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches);if(d)document.documentElement.classList.add('dark');document.documentElement.style.colorScheme=d?'dark':'light';var c=d?'#08090a':'#fdfdfc',ms=document.querySelectorAll('meta[name="theme-color"]'),mt=ms[0];for(var i=1;i<ms.length;i++)ms[i].remove();if(mt){mt.removeAttribute('media');mt.setAttribute('content',c)}})()</script>
 <script>${preboot_script()}</script>
 <style>
-html,body{margin:0;background-color:#fdfdfc}
-html.dark,html.dark body{background-color:#08090a}
+html,body{margin:0;background-color:var(--background,#fdfdfc)}
+html.dark,html.dark body{background-color:var(--background,#08090a)}
 ${accessStyles}
 #fuselage-loading{position:fixed;inset:0;z-index:1;overflow:auto}
 </style>
 ${css.map((c) => `<link rel="stylesheet" href="/${c}">`).join('\n')}
-<script>(function(){var m=document.querySelector('meta[name="fuselage-base"]'),b=(m&&m.getAttribute('content'))||'',c;try{c=localStorage.getItem('fuselage.workspace.theme:'+b)}catch(e){}if(c){var s=document.createElement('style');s.id='fuselage-runtime-theme';s.textContent=c;document.head.appendChild(s)}})()</script>
+<script>(function(){var m=document.querySelector('meta[name="fuselage-base"]'),b=(m&&m.getAttribute('content'))||'',c;try{c=localStorage.getItem('fuselage.workspace.theme:'+b)}catch(e){}if(c){var s=document.createElement('style');s.id='fuselage-runtime-theme';s.textContent=c;document.head.appendChild(s)}var bg=getComputedStyle(document.documentElement).getPropertyValue('--background').trim();if(bg){var mt=document.querySelector('meta[name="theme-color"]');if(mt){mt.removeAttribute('media');mt.setAttribute('content',bg)}}})()</script>
 ${preloads.map((file) => `<link rel="modulepreload" href="/${file}">`).join('\n')}
 <script type="application/json" id="fuselage-initial-modules">${key({ css, native_modules }).replaceAll('<', '\\u003c')}</script>
 <script type="module" src="/${entry}"></script>
@@ -266,6 +268,23 @@ export const prebundledMaps: Plugin = {
 	}
 };
 
+/**
+ * Whether a page dev server is asked for a name with a leading dot in its workspace, which no host serves. Under
+ * `node_modules` such a name is a package's or Vite's own (`node_modules/.vite` holds what it pre-bundles).
+ */
+export const asksHidden = (root: string, base: string, url: string): boolean => {
+	const path = Result.getOrElse(
+		Result.try(() => decodeURIComponent(url.split('?', 1)[0] ?? '')),
+		() => ''
+	);
+	const asked = path.slice(path.startsWith(base) ? base.length : 1);
+	// Vite also takes a file by its own path: `/@fs/<path>`, and `/@id/<path>` for a module
+	const whole = /^@(?:fs|id\/(?:__x00__)?)(\/.*)$/.exec(asked)?.[1];
+	const file = relative(root, whole ?? join(root, asked))
+		.split(sep)
+		.join('/');
+	return !file.startsWith('../') && isHidden(file.split('node_modules/', 1)[0] ?? '');
+};
 /**
  * `fuselage dev`'s internal SPA served from source: a Vite dev server in middleware mode under `base` whose hot updates ride
  * `server`'s upgrades at `base`, and the document that loads it. `refresh` regenerates the entry after a rebuild (a
@@ -422,7 +441,8 @@ export const clientDevServer = Effect.fn('fuselage.clientDevServer')(function* (
 		if (module !== undefined) vite.moduleGraph.invalidateModule(module);
 		vite.ws.send({ type: 'full-reload' });
 	});
-	const middlewares: Connect.Server = vite.middlewares;
+	const middlewares = (...[request, response, next]: Parameters<Connect.NextHandleFunction>) =>
+		asksHidden(root, base, request.url ?? '/') ? next() : vite.middlewares(request, response, next);
 	return { middlewares, document: html, refresh };
 });
 
@@ -863,8 +883,16 @@ export const buildClient = Effect.fn('fuselage.buildClient')(function* (
 			join(out, 'assets', name)
 		);
 	// the workspace's own `assets/**` (app banners, kiosk models, media) served at `/assets/<path>`, beside the shell's chunks
-	if (yield* fs.exists(join(root, 'assets')))
-		yield* fs.copy(join(root, 'assets'), join(out, 'assets'), { overwrite: true });
+	const assets = join(root, 'assets');
+	if (yield* fs.exists(assets))
+		yield* Effect.tryPromise({
+			try: () =>
+				cp(assets, join(out, 'assets'), {
+					recursive: true,
+					filter: (at) => !isHidden(relative(assets, at).split(sep).join('/'))
+				}),
+			catch: (cause) => new BuildError({ cause })
+		});
 	const accessStyles = yield* fs.readFileString(
 		require.resolve('@norbital-ai/ui/brand/access.css')
 	);
@@ -988,7 +1016,7 @@ Effect.runPromise(hydrate_public_page(Page, ${key(route)})).catch((cause) => {
 			yield* fs.writeFileString(
 				join(out, prefix, 'index.html'),
 				`<!doctype html>
-<html lang="__FUSELAGE_PUBLIC_LOCALE__"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="fuselage-release" content="__FUSELAGE_PUBLIC_RELEASE__"><title>${escape(title)}</title>
+<html lang="__FUSELAGE_PUBLIC_LOCALE__"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content"><meta name="fuselage-release" content="__FUSELAGE_PUBLIC_RELEASE__"><title>${escape(title)}</title>
 ${assets.css.map((css) => `<link rel="stylesheet" href="/${css}">`).join('\n')}
 <!--fuselage-public-head--><script type="module" src="/${assets.entry}"></script></head><body><div id="fuselage"><!--fuselage-public-body--></div><script type="application/json" id="fuselage-public-hydration">__FUSELAGE_PUBLIC_HYDRATION__</script></body></html>`
 			);

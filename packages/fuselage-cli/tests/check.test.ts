@@ -738,6 +738,52 @@ describe('fuselage check', () => {
 			"access/kiosk-grant desk: kiosk 'lobby': items: a kiosk never deletes"
 		]);
 	});
+	it("a kiosk's page declares no policies of its own (kiosk/page-policy)", () => {
+		const app = { title: 'K', description: 'K', icon: 'x' };
+		const home = { title: 'Home' };
+		const m: EngineManifest = {
+			...emptyManifest,
+			policies: {
+				staff: { audience: 'member', description: 's', grants: {} },
+				desk: { audience: 'kiosk', description: 'd', grants: {} },
+				anyone: { audience: 'visitor', description: 'a', grants: {} }
+			},
+			apps: {
+				floor: {
+					...app,
+					shell: 'kiosk',
+					policies: ['desk'],
+					pages: {
+						home,
+						setup: { title: 'Setup', policies: 'admin' },
+						count: { title: 'Count', policies: ['desk'] }
+					}
+				},
+				lobby: {
+					...app,
+					shell: 'kiosk',
+					audience: { public: ['anyone'] },
+					pages: { home: { ...home, policies: ['anyone'] } }
+				},
+				plain: { ...app, shell: 'kiosk', policies: ['desk'], pages: { home } },
+				office: {
+					...app,
+					policies: ['staff'],
+					pages: {
+						home: { ...home, policies: ['staff'] },
+						setup: { title: 'S', policies: 'admin' }
+					}
+				}
+			}
+		};
+		expect(
+			checkRules(m, { automations: [] }, (_r, n) => n).map((f) => `${f.code} ${f.message}`)
+		).toEqual([
+			"kiosk/page-policy floor: page 'setup' declares policies; a kiosk's pages open to the kiosk's own policies",
+			"kiosk/page-policy floor: page 'count' declares policies; a kiosk's pages open to the kiosk's own policies",
+			"kiosk/page-policy lobby: page 'home' declares policies; a kiosk's pages open to the kiosk's own policies"
+		]);
+	});
 	it('a public policy starts nothing but calls whose output lists its fields, and holds no tools (access/visitor-grant, access/kiosk-grant)', () => {
 		const app = { title: 'S', description: 'S', icon: 'x', pages: { home: { title: 'P' } } };
 		const m: EngineManifest = {
@@ -2300,6 +2346,49 @@ describe('fuselage check', () => {
 		expect(findings.filter((f) => f.code === 'check/scroll-ownership').map((f) => f.line)).toEqual([
 			14, 15
 		]);
+	});
+
+	it('statically enforces mobile input ergonomics, raw input/textarea avoidance, touch-safe hover reveals, and collapse guards', () => {
+		const page = [
+			'<input type="text" />',
+			'<textarea></textarea>',
+			'<input type="hidden" value="ok" />',
+			'<input type="file" accept=".csv" />',
+			'<Input type="number" />',
+			'<Input type="search" />',
+			'<Input type="email" />',
+			'<Input type="number" inputmode="decimal" min={-10} />',
+			'<Input type="number" inputmode="decimal" min={0} />',
+			'<Input type="search" enterkeyhint="search" />',
+			'<Input type="email" autocapitalize="none" />',
+			'<button class="opacity-0 group-hover:opacity-100">X</button>',
+			'<button data-hover-reveal class="opacity-0 group-hover:opacity-100">X</button>',
+			'<div ondblclick={() => {}}>row</div>',
+			'<div onclick={() => {}} ondblclick={() => {}}>row</div>',
+			'<Columns count={3} collapse="none"><Field name="a" /></Columns>',
+			'<Columns count={3} collapse="compact"><Field name="a" /></Columns>',
+			'<Grid minimum="compact" data-metrics><Combobox /></Grid>',
+			'<span class="text-metric truncate">123</span>',
+			'<Picker class="w-64" />'
+		].join('\n');
+		const findings = sourceRules(
+			emptyManifest,
+			new Map([['src/app/ops/+mobile.page.svelte', page]]),
+			[]
+		);
+		expect(findings.filter((f) => f.code === 'check/raw-input').map((f) => f.line)).toEqual([1, 2]);
+		expect(findings.filter((f) => f.code === 'check/input-ergonomics').map((f) => f.line)).toEqual([
+			5, 6, 7, 8
+		]);
+		expect(
+			findings.filter((f) => f.code === 'check/hover-only-affordance').map((f) => f.line)
+		).toEqual([12, 14]);
+		expect(
+			findings.filter((f) => f.code === 'check/mobile-layout-collapse').map((f) => f.line)
+		).toEqual([16, 18, 19]);
+		expect(
+			findings.filter((f) => f.code === 'check/self-sized-control').map((f) => f.line)
+		).toEqual([20]);
 	});
 
 	it('flags empty newly generated migration data steps while preserving legacy history and comment edge cases (check/empty-migration-data-step)', () => {

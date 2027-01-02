@@ -52,11 +52,11 @@ const openReference = Effect.fn('Agents.referenceIndex')(function* (x: ToolConte
 
 type Opened = Effect.Success<ReturnType<typeof openReference>>;
 
-/** The lines of `under` holding `find`, from the hit `offset` on. */
+/** The lines of `under` holding `find`, from the hit `offset` on. `within` names what is searched. */
 const searchReference = Effect.fnUntraced(function* (
 	{ read }: Opened,
 	under: Opened['index']['files'],
-	of: { readonly name: string; readonly id: string },
+	within: string,
 	i: {
 		readonly find: string;
 		readonly offset?: number | undefined;
@@ -80,7 +80,7 @@ const searchReference = Effect.fnUntraced(function* (
 		for (const { path, text } of texts) {
 			const found = grep(text, i.find, limit + 1 - hits.length, 'text', skip);
 			skip = Math.max(0, skip - found.total);
-			hits.push(...found.hits.map((hit) => `${of.name}/${path}:${hit.from}: ${hit.text}`));
+			hits.push(...found.hits.map((hit) => `${path}:${hit.from}: ${hit.text}`));
 			if (hits.length > limit)
 				return [
 					...hits.slice(0, limit),
@@ -90,11 +90,14 @@ const searchReference = Effect.fnUntraced(function* (
 	}
 	if (hits.length > 0) return hits.join('\n');
 	return offset > 1
-		? `No matching lines at offset ${offset} in ${of.id}.`
-		: `Nothing in ${of.id} holds '${i.find}'.`;
+		? `No matching lines at offset ${offset} in ${within}.`
+		: `Nothing in ${within} holds '${i.find}'.`;
 });
 
-/** `read_file` of a reference: a file's lines, a folder's files, or with `find` the lines that hold it. */
+/**
+ * `read_file` of a reference: a file's lines, a folder's files, or with `find` the lines that hold it. Every path it
+ * answers is one from the repository's root, as its `path` takes it.
+ */
 export const readReference = Effect.fn('Agents.readReference')(function* (
 	x: ToolContext,
 	reference: string,
@@ -115,25 +118,27 @@ export const readReference = Effect.fn('Agents.readReference')(function* (
 	const file = index.files.find((one) => one.path === path),
 		folder = path === '' ? '' : `${path.replace(/\/$/, '')}/`,
 		under = file === undefined ? index.files.filter((one) => one.path.startsWith(folder)) : [file];
-	if (under.length === 0) return yield* FacilityFailure.invalid(`${name} has no file '${path}'.`);
-	if (i.find)
-		return ok(yield* searchReference(opened, under, { name, id }, { ...i, find: i.find }));
+	if (under.length === 0)
+		return yield* FacilityFailure.invalid(
+			`${name} has no file '${path}': give a path as its list has it.`
+		);
+	const within = path || name;
+	if (i.find) return ok(yield* searchReference(opened, under, within, { ...i, find: i.find }));
 	if (file !== undefined) {
-		const heading = `Read ${JSON.stringify(id)} (${index.repository} @ ${index.commit ?? `tree ${index.digest}`})`;
+		const heading = `Read ${JSON.stringify(path)} (${index.repository} @ ${index.commit ?? `tree ${index.digest}`})`;
 		if (file.bytes === 0 && (i.offset ?? 1) === 1) return ok(`${heading}, 0 lines`);
 		const text = new TextDecoder().decode(yield* read(file));
-		return ok((yield* pageOf({ heading, id, text, format: 'text' }, i)).join('\n'));
+		return ok((yield* pageOf({ heading, id: path, text, format: 'text' }, i)).join('\n'));
 	}
 	const start = Math.max(0, (i.offset ?? 1) - 1);
 	if (start >= under.length)
 		return yield* FacilityFailure.invalid(
-			`Offset ${start + 1} is out of range (${under.length} files) in ${id}`
+			`Offset ${start + 1} is out of range (${under.length} files) in ${within}`
 		);
 	const next = start + Math.min(READ_LINES, Math.max(1, i.limit ?? READ_LINES));
 	return ok(
 		[
-			// each line names the id read_file takes back for that file
-			...under.slice(start, next).map((one) => `${name}/${one.path}  ${one.bytes}`),
+			...under.slice(start, next).map((one) => `${one.path}  ${one.bytes}`),
 			...(next < under.length
 				? [`[Output truncated. Continue reading with offset: ${next + 1}]`]
 				: [])

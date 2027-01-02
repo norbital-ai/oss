@@ -478,6 +478,12 @@ export {
 	type DisclosureSlideOptions
 } from './motion.js';
 export {
+	bind_auto_height,
+	bind_active_indicator,
+	type AutoHeightOptions,
+	type ActiveIndicatorOptions
+} from './auto-height.svelte.js';
+export {
 	virtual_grid,
 	virtual_list,
 	type Virtual,

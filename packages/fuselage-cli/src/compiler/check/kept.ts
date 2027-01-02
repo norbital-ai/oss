@@ -1,9 +1,8 @@
 /// <reference types="node" />
 // What a check worked out, for the next one: each answer under a hash of what it was worked out from, in
 // `.norbital/check.json`. A check that went all the way leaves only the answers it used.
-import { randomUUID } from 'node:crypto';
 import { Effect, FileSystem, Path, Schema } from 'effect';
-import { installation } from '@norbital-ai/host-api/node';
+import { installation, write_whole } from '@norbital-ai/host-api/node';
 import { sha256_hex } from '@norbital-ai/store';
 
 export type Kept = {
@@ -62,11 +61,6 @@ export const keptAnswers = Effect.fn('fuselage.keptAnswers')(function* (root: st
 	return {
 		// the checker itself is one of the workspace's packages
 		kept: over(yield* installation(path.join(root, 'node_modules'))),
-		save: Effect.gen(function* () {
-			const next = `${file}.${randomUUID()}`;
-			yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-			yield* fs.writeFileString(next, JSON.stringify(Object.fromEntries(used)));
-			yield* fs.rename(next, file);
-		})
+		save: Effect.suspend(() => write_whole(file, JSON.stringify(Object.fromEntries(used))))
 	};
 });

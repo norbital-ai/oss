@@ -2,7 +2,6 @@
 // `automations.disabled` (`string[]`). Leaf module so every run subsystem (`timers`, `schedules`,
 // `queue`, `executor`, `store`, `invoke`, `rows`, `index`) shares one predicate without cycles.
 import { Effect, Option, Schema } from 'effect';
-import type { EngineManifest } from '../manifest.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
 import { disabledSql } from './disabled.sql.ts';
 
@@ -18,12 +17,6 @@ export const DISABLED_ERROR_SQL = `'${JSON.stringify(DISABLED_ERROR)}'::jsonb`;
 /** SQL boolean expression: true when `automationExpr` (SQL text expression) is currently disabled. */
 export const isDisabledSql = (automationExpr: string): string =>
 	`(coalesce((SELECT value::jsonb FROM sys_config WHERE key = '${AUTOMATIONS_DISABLED_KEY}'), '[]'::jsonb) ? (${automationExpr}))`;
-
-/** Whether `name` is a declared `mode: 'job'` automation (never a `mode: 'call'` RPC, effect, or platform job). */
-export const isJobAutomation = (m: EngineManifest, name: string): boolean => {
-	const spec = Object.hasOwn(m.automations, name) ? m.automations[name] : undefined;
-	return spec !== undefined && spec.mode !== 'call';
-};
 
 /** The currently disabled job automation names from `sys_config 'automations.disabled'`. */
 export const disabledAutomations = (db: Pick<TenantDbShape, 'one'>) =>

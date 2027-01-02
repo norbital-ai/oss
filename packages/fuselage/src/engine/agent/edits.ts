@@ -1,12 +1,11 @@
 // What a person changed in a held write's record form before approving it: which rows they may replace, and what then runs.
-import { canonical } from '@norbital-ai/store';
+import { canonical, isJsonList, isJsonObject } from '@norbital-ai/store';
 import { Effect, Option, Result, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import type { ActEdits } from '../../protocol/schema.ts';
 import { SYSTEM } from '../../system/index.ts';
 import { parse_callable } from '../callables/parse.ts';
 import type { EngineManifest } from '../manifest.ts';
-import { isList, isObj } from './json.ts';
 import { AgentRefusal } from './schema.ts';
 
 type Call = { readonly name: string; readonly input: Json };
@@ -21,8 +20,8 @@ const updatedRow = Schema.decodeUnknownOption(
 
 /** The rows a held write map gives each callable; none for a call that is no write map. */
 const heldActs = ({ name, input }: Call): { readonly [callable: string]: Json } => {
-	const acts = name === 'act' && isObj(input) ? input['acts'] : undefined;
-	return isObj(acts) ? acts : {};
+	const acts = name === 'act' && isJsonObject(input) ? input['acts'] : undefined;
+	return isJsonObject(acts) ? acts : {};
 };
 
 /** Why `row` may not replace what the held call gives `callable`; none, it may. */
@@ -38,7 +37,7 @@ const refusedEdit = (
 		parsed?._tag === 'Verb' &&
 		(parsed.verb === 'create' || parsed.verb === 'update') &&
 		!Object.hasOwn(SYSTEM.models, parsed.model) &&
-		isList(held) &&
+		isJsonList(held) &&
 		held.length === 1;
 	if (!single) return `'${callable}' is approved as it was written.`;
 	if (parsed.verb === 'create') return undefined;
@@ -65,15 +64,17 @@ export const checkEdits = Effect.fnUntraced(function* (
 
 /** The held call with the person's rows in place of its own. */
 export const editedCall = <C extends Call>(call: C, edits: ActEdits): C =>
-	isObj(call.input)
+	isJsonObject(call.input)
 		? { ...call, input: { ...call.input, acts: { ...heldActs(call), ...edits } } }
 		: call;
 
 /** A row without the revision its form loaded, which is no change of the person's. */
 const written = (row: Json): Json =>
-	isObj(row) && isObj(row['target']) ? { ...row, target: row['target']['id'] ?? null } : row;
+	isJsonObject(row) && isJsonObject(row['target'])
+		? { ...row, target: row['target']['id'] ?? null }
+		: row;
 const sameRows = (a: Json | undefined, b: Json): boolean =>
-	isList(a) && isList(b) && canonical(a.map(written)) === canonical(b.map(written));
+	isJsonList(a) && isJsonList(b) && canonical(a.map(written)) === canonical(b.map(written));
 
 /** The writes the person changed, as approved; none when the call ran as it was written. */
 export const changedActs = (held: Call, ran: Call): Readonly<Record<string, Json>> | undefined => {

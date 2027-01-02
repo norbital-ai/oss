@@ -1,12 +1,9 @@
 // Pure zero-dependency LiveHub kernel: column diffs, what a commit does to a row, a page and its counters, when a patch
 // is impossible and a view is read again, readVersion CAS, budgets, op coalescing, and the image a page makes of a
 // delta's ops (`fields.ts`, `patch.ts`, `hub.ts`, `page/fuselage.ts`, and `patch.verify.tla.ts`).
+import { isJsonList, isJsonObject } from '@norbital-ai/store/values-pure';
 import type { Json } from '../../decl/values.ts';
 import type { PatchOp } from '../../protocol/wire.ts';
-
-const isJsonObject = (value: Json | undefined): value is { readonly [key: string]: Json } =>
-	typeof value === 'object' && value !== null && !Array.isArray(value);
-const isJsonList = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
 
 /** Whether two JSON values are equal, whatever the order of their keys. */
 export const jsonEqual = (a: Json | undefined, b: Json | undefined): boolean => {

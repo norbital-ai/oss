@@ -1,12 +1,12 @@
 // One conversion: pandoc reads Markdown or HTML and writes the target; a PDF is typeset by Typst. `--sandbox` confines
 // pandoc to the files on its command line (no local reads, no fetched resources), `+RTS -M` caps its heap, and the
 // process is killed at the timeout.
-import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Effect, Schema } from 'effect';
-import { runProcess } from './process.ts';
+import { confined, readRegularFile } from './confined.ts';
 
 export const TARGETS = {
 	pdf: 'application/pdf',
@@ -59,6 +59,8 @@ export type Converter = (
 	reference: Uint8Array | null
 ) => Effect.Effect<Uint8Array, ConversionFailed>;
 
+const PANDOC_WORK_RIGHTS = ['remove-dir', 'refer'];
+
 export const pandoc = ({ timeoutMs, heap }: { timeoutMs: number; heap: string }): Converter =>
 	Effect.fn('Convert.pandoc')(function* (request: Request, reference: Uint8Array | null) {
 		if (request.from === 'layout-html')
@@ -70,6 +72,7 @@ export const pandoc = ({ timeoutMs, heap }: { timeoutMs: number; heap: string })
 			(dir) =>
 				Effect.gen(function* () {
 					const out = join(dir, `out.${request.to}`);
+					const reads: string[] = [FILTER];
 					const args = [
 						'+RTS',
 						`-M${heap}`,
@@ -93,18 +96,23 @@ export const pandoc = ({ timeoutMs, heap }: { timeoutMs: number; heap: string })
 							catch: failed
 						});
 						args.push(`--reference-doc=${ref}`);
+						reads.push(ref);
 					} else if (
 						request.to === 'docx' &&
 						(yield* Effect.tryPromise({ try: () => access(A4), catch: failed }).pipe(
 							Effect.match({ onFailure: () => false, onSuccess: () => true })
 						))
-					)
+					) {
 						args.push(`--reference-doc=${A4}`);
-					yield* runProcess('pandoc', args, {
-						cwd: dir,
+						reads.push(A4);
+					}
+					yield* confined('pandoc', args, {
+						reads,
+						work: dir,
+						extraWorkRights: PANDOC_WORK_RIGHTS,
 						input: request.source,
-						detached: true,
-						timeoutMs
+						timeoutMs,
+						captureStdout: false
 					}).pipe(
 						Effect.mapError((failure) =>
 							failure.kind === 'spawn'
@@ -119,7 +127,10 @@ export const pandoc = ({ timeoutMs, heap }: { timeoutMs: number; heap: string })
 						)
 					);
 					return new Uint8Array(
-						yield* Effect.tryPromise({ try: (signal) => readFile(out, { signal }), catch: failed })
+						yield* Effect.tryPromise({
+							try: (signal) => readRegularFile(out, { signal }),
+							catch: failed
+						})
 					);
 				}),
 			(dir) =>

@@ -7,7 +7,8 @@ import { MessageValues } from './refusal.ts';
  * A write refused: `code` is `refused` for an authored refusal, else the engine's code (`forbidden`, `unique`,
  * …), with the field or rows it names and, for tenant code, the `rule` that refused. `message` is the text a person
  * reads; an authored refusal also carries its catalogue `key` and placeholder `values`. The platform's own carry in `values`
- * what a page's sentence names: a rule's `model` and `fields`, a file field's `accept` and `max`, `who` may change a held record.
+ * what a page's sentence names: a rule's `model` and `fields`, a file field's `accept` and `max`, and of a record under
+ * approval the `approvers` who may request changes to it or, once they did, `who` may make them.
  */
 export class ActRefused extends Schema.TaggedError<ActRefused>()('ActRefused', {
 	code: Schema.String,

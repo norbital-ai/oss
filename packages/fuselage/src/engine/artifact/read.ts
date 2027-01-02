@@ -19,7 +19,7 @@ import { migration_schema, read_migrations, type MigrationBundle } from '../sche
 import { current } from '@norbital-ai/store';
 import { equal_json } from '@norbital-ai/store/kind';
 import { from_store } from '../../protocol/errors.ts';
-import { packLoader, type Pack, type PackSource, type SeedAsset } from '../write/pack.ts';
+import { packLoader, type PackJson, type PackSource, type SeedAsset } from '../write/pack.ts';
 import { boot_triggers } from '../runs/queue.ts';
 import { seededFilesSql } from './read.sql.ts';
 
@@ -407,7 +407,7 @@ type SeedFile = { field: string; path: string; asset: SeedAsset };
  * The pack's rows with each `{ asset }` value of a `file` field as the `FileRef` of a `sys_file` row (one per model,
  * field and asset; ids derived, so a reload is the same), and those files by id. An asset the pack lacks refuses the pack.
  */
-const seedFiles = (m: EngineManifest, meta: Pack['meta']) => {
+const seedFiles = (m: EngineManifest, meta: PackJson) => {
 	const assets = new Map(meta.assets.map((a) => [a.path, a]));
 	const files = new Map<string, SeedFile>();
 	const ref = (c: string, f: string, v: Json): Result.Result<Json, FuselageError> => {

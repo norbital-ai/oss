@@ -15,9 +15,8 @@ Entries:
   helpers and the shared HTTP answer decoding; `drivers()` also includes guarded HTTP and SQL Server adapters.
   `push()` and `apns()` deliver notices through Web Push and Apple Push Notification service
 - `@norbital-ai/providers/abi` — the provider ABI and `to_drivers()`
-- `@norbital-ai/providers/simulator` — `simulatedProviders()` and `startSimulator()` for running WhatsApp, Telegram and simulated-chat providers against the local channel simulator
+- `@norbital-ai/providers/describe` — how a provider reads for one definition, as plain data without its driver
 - `@norbital-ai/providers/openrouter` — OpenRouter chat and embeddings
-- `@norbital-ai/providers/openai` — OpenAI-compatible streamed chat, independent of the workspace engine
 - `@norbital-ai/providers/web` — public web pages, and the text of a PDF, Word, Excel or text file, each parsed in a
   worker of its own
 - `@norbital-ai/providers/errors` — shared provider failures
@@ -37,9 +36,9 @@ The `mcp` provider (`src/mcp/`) serves both the shared workspace `mcp` integrati
 - **Scope.** A workspace `mcp` instance holds one shared sign-in used across permitted policies; a `personal_mcp`
   instance holds one member's private sign-in for their own interactive Norbius sessions only. Both are sealed in the
   connection's own state.
-- **Tools.** A tool is offered only after an administrator (workspace) or the owning member (personal) has seen its
-  definition. A changed definition keeps the seen one and asks again; a new tool stays off. The list is read again once
-  a day, on use.
+- **Tools.** A tool is offered only once an administrator (workspace) or the owning member (personal) has approved it as
+  the server defines it now. A new one and one the server changed since wait for that; the rule chosen for a changed one
+  applies again after it. The list is read again once a day, on use.
 - **Unpairing** revokes the tokens where the server offers revocation.
 
 Embedding hosts bind `open_ai_embeddings`'s `files(key, max)` to their tenant-scoped file reader.

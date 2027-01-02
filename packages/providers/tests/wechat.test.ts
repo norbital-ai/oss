@@ -3,6 +3,7 @@ import { Effect } from 'effect';
 // decryption (and refusal of another account's message), and the customer-service send with a token refreshed once.
 import { createCipheriv, randomBytes } from 'node:crypto';
 import { describe, expect, it } from '@effect/vitest';
+import { TestClock } from 'effect/testing';
 import { wechat, wechatDecrypt, wechatSignature } from '../src/wechat/index.ts';
 import { required, fakeFetch, file, host, json, signal } from './kit.ts';
 
@@ -317,6 +318,27 @@ describe('WeChat', () => {
 					)
 				)).message
 			).toMatch(/45015/);
+		})
+	);
+	it.effect('token expiry uses the Clock and refreshes at the five-minute margin', () =>
+		Effect.gen(function* () {
+			let tokens = 0;
+			const fetch = fakeFetch([
+				(call) =>
+					call.url.includes('/cgi-bin/token')
+						? json({ access_token: `t${++tokens}`, expires_in: 600 })
+						: undefined,
+				(call) => (call.url.includes('/message/custom/') ? json({ errcode: 0 }) : undefined)
+			]);
+			const h = yield* host(wechat(), fetch, { credential: CRED });
+			const message = { id: 'm-1', to: 'openid', text: 'hello' };
+			yield* required(h.link.send)(message, undefined);
+			yield* TestClock.adjust(299999);
+			yield* required(h.link.send)(message, undefined);
+			expect(tokens).toBe(1);
+			yield* TestClock.adjust(1);
+			yield* required(h.link.send)(message, undefined);
+			expect(tokens).toBe(2);
 		})
 	);
 	it.effect('an image goes as uploaded media; any other file as a signed download link', () =>

@@ -10,7 +10,7 @@ export type RecordRestriction =
 	| 'sync_owned'
 	| 'owned_parent'
 	| 'owned_parent_locked'
-	/** An open approval request holds the record; only its current approvers or (changes requested) its requester edit. */
+	/** An open approval request holds the record: nobody edits it but its requester, once changes are requested. */
 	| 'under_approval';
 /** The parent record and the child relation a record is edited through. */
 export type RecordParentContext = {

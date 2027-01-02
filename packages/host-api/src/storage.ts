@@ -5,7 +5,8 @@
 //
 // - `fus_schema`: one row; `slice -> 'tables' -> <table>` is the applied schema's store `TableSpec` of each table below.
 // - `sys_user`, keyed `text`: `name` text; `email` and `phone` optional text; `active` and `admin` bool;
-//   `phone_key` computed text, `phone`'s digits (`regex_replace(phone, '\D', '')`).
+//   `phone_key` computed text, `phone`'s digits (`regex_replace(phone, '\D', '')`). `preferences` json, whose `locale` is
+//   the language they chose; only `directory` reads it.
 // - `sys_integration`, keyed `text`: `active` bool.
 // - `fus_credential`: `instance`, the `sys_integration` id each sealed credential belongs to (an engine table every
 //   schema apply re-asserts with the `fus_schema` row).
@@ -27,6 +28,12 @@ export const HostUser = Schema.Struct({
 	active: Schema.Boolean
 });
 export type HostUser = typeof HostUser.Type;
+/** One as a host lists them: whether they administer the workspace, and the language they chose. */
+const ListedUser = Schema.Struct({
+	...HostUser.fields,
+	admin: Schema.Boolean,
+	locale: Schema.NullOr(Schema.String)
+});
 /** The branch's storage is not the recovery contract's (another layout, or no applied schema). */
 export class UnknownStorage extends Schema.TaggedError<UnknownStorage>()('UnknownStorage', {
 	message: Schema.String
@@ -57,6 +64,10 @@ const Users = Schema.Struct({
 		})
 	})
 });
+const ListedUsers = Schema.Struct({
+	...Users.fields,
+	fields: Schema.Struct({ ...Users.fields.fields.fields, preferences: field('json') })
+});
 const Instances = Schema.Struct({
 	key: Schema.Literal('text'),
 	fields: Schema.Struct({ active: field('bool') })
@@ -64,8 +75,9 @@ const Instances = Schema.Struct({
 /** undefined_table, undefined_column: the layout is not the contract's. */
 const UNDEFINED = new Set(['42P01', '42703']);
 /** The rows are the workspace's to write: a reader takes no more of them, and of each, than people are. */
-const USERS =
-	'SELECT left(id::text, 200) AS id, left(name, 500) AS name, left(email, 320) AS email, left(phone, 64) AS phone, active FROM sys_user';
+const USER =
+	'left(id::text, 200) AS id, left(name, 500) AS name, left(email, 320) AS email, left(phone, 64) AS phone, active';
+const USERS = `SELECT ${USER} FROM sys_user`;
 const MOST_USERS = 20_000;
 /** What one table's applied layout may come to, in characters. */
 const MOST_LAYOUT = 1_000_000;
@@ -133,6 +145,17 @@ export const branch_storage = (db: RawDb) => {
 				params: []
 			}
 		]).pipe(Effect.map(([found]) => found ?? [])),
+		/**
+		 * `members` for a host that lists them, each with whether they administer the workspace and the language they chose,
+		 * and beside them whoever has the address `also` though they are deactivated.
+		 */
+		directory: (also: string | null) =>
+			admitted(db, 'sys_user', ListedUsers, [
+				{
+					text: `SELECT ${USER}, admin, left(preferences ->> 'locale', 35) AS locale FROM sys_user WHERE (active AND (email IS NOT NULL OR phone IS NOT NULL)) OR (NOT active AND lower(email) = lower($1)) LIMIT ${MOST_USERS}`,
+					params: [also?.trim() || null]
+				}
+			]).pipe(Effect.flatMap(([answer]) => decoded(ListedUser)(answer))),
 		/** Every member, when `email` is an active administrator's; else `null`. The gate and the list share a snapshot. */
 		administered: (email: string) =>
 			users([

@@ -65,8 +65,19 @@ export function create_dismiss(options: DismissOptions) {
 			if (!event.defaultPrevented) event.preventDefault();
 		};
 
+		const activePointers = new Set<number>();
+		const onPointerUp = (event: PointerEvent) => {
+			activePointers.delete(event.pointerId);
+		};
+
 		const onPointerdown = (event: PointerEvent) => {
-			if (!outsideEnabled()) return;
+			const secondaryMultiTouch =
+				event.isPrimary === false &&
+				event.pointerType === 'touch' &&
+				activePointers.size > 0 &&
+				!activePointers.has(event.pointerId);
+			if (event.pointerType === 'touch') activePointers.add(event.pointerId);
+			if (!outsideEnabled() || secondaryMultiTouch) return;
 			if (top() !== entry) return;
 			const target = event.target;
 			if (!(target instanceof Node)) return;
@@ -80,10 +91,15 @@ export function create_dismiss(options: DismissOptions) {
 		if (hasWindow) window.addEventListener('keydown', onKeydown);
 		else document.addEventListener('keydown', onKeydown);
 		document.addEventListener('pointerdown', onPointerdown, true);
+		document.addEventListener('pointerup', onPointerUp, true);
+		document.addEventListener('pointercancel', onPointerUp, true);
 		return () => {
 			if (hasWindow) window.removeEventListener('keydown', onKeydown);
 			else document.removeEventListener('keydown', onKeydown);
 			document.removeEventListener('pointerdown', onPointerdown, true);
+			document.removeEventListener('pointerup', onPointerUp, true);
+			document.removeEventListener('pointercancel', onPointerUp, true);
+			activePointers.clear();
 			stack.delete(entry);
 		};
 	});

@@ -7,6 +7,7 @@
 import type { Attachment } from 'svelte/attachments';
 import { announce } from './announce.svelte.js';
 import { create_floating, type VirtualAnchor } from './floating.svelte.js';
+import { is_composing, pointer_kind_of } from './platform.svelte.js';
 import { fuzzy_score } from './text-match.js';
 
 /** Options for `create_token_input`. */
@@ -25,6 +26,8 @@ export type TokenInputOptions = {
 	readonly max?: number;
 	/** Optional validator returning an error message string when rejected, or `null`/`undefined` if valid. */
 	readonly validate?: (token: string) => string | null | undefined;
+	/** Allow inline editing of chips via double-click, Enter/F2, or single tap on touch pointers (default `true`). */
+	readonly editable?: boolean;
 	/** Disabled state. */
 	readonly disabled?: () => boolean;
 	/** Accessible label. */
@@ -42,12 +45,14 @@ export type TokenInput = ReturnType<typeof create_token_input>;
 export function create_token_input(options: TokenInputOptions = {}) {
 	const delimiters = options.delimiters ?? [','];
 	const allowDupes = options.allow_duplicates === true;
+	const editable = options.editable !== false;
 	let internal = $state<readonly string[]>(options.default_value ?? []);
 	let inputText = $state('');
 	let activeIndex = $state<number | null>(null);
 	let editing = $state<{ readonly index: number; text: string } | null>(null);
 	let error = $state<string | null>(null);
 	let inputEl = $state<HTMLInputElement | null>(null);
+	let lastChipPointerType = '';
 	const chipEls = new Map<number, HTMLElement>();
 
 	const tokens = $derived(options.value ? options.value() : internal);
@@ -126,7 +131,7 @@ export function create_token_input(options: TokenInputOptions = {}) {
 	}
 
 	function start_edit(index: number): void {
-		if (disabled) return;
+		if (disabled || !editable) return;
 		const existing = tokens[index];
 		if (existing === undefined) return;
 		editing = { index, text: existing };
@@ -218,10 +223,19 @@ export function create_token_input(options: TokenInputOptions = {}) {
 		input_attrs() {
 			return {
 				value: inputText,
+				enterkeyhint: 'done' as const,
+				autocorrect: 'off' as const,
+				autocapitalize: 'none' as const,
 				disabled: disabled || undefined,
 				'aria-label': options.label,
 				onfocus: () => {
 					activeIndex = null;
+				},
+				onbeforeinput: (event: InputEvent) => {
+					if (event.inputType === 'insertLineBreak' && inputText.trim() !== '') {
+						event.preventDefault();
+						commit_input();
+					}
 				},
 				oninput: (event: Event) => {
 					if (!(event.currentTarget instanceof HTMLInputElement)) return;
@@ -241,7 +255,7 @@ export function create_token_input(options: TokenInputOptions = {}) {
 					}
 				},
 				onkeydown: (event: KeyboardEvent) => {
-					if (event.isComposing) return;
+					if (is_composing(event)) return;
 					if (event.key === 'Enter' || delimiters.includes(event.key)) {
 						if (inputText.trim() !== '') {
 							event.preventDefault();
@@ -268,9 +282,25 @@ export function create_token_input(options: TokenInputOptions = {}) {
 				onfocus: () => {
 					activeIndex = index;
 				},
+				onpointerdown: (event: PointerEvent) => {
+					lastChipPointerType = event.pointerType;
+				},
+				onclick: (event: MouseEvent) => {
+					const touch = lastChipPointerType === 'touch' || pointer_kind_of().precision === 'coarse';
+					lastChipPointerType = '';
+					if (!editable || !touch) return;
+					if (
+						event.target instanceof Element &&
+						event.target.closest('button') !== null &&
+						event.target.closest('button') !== event.currentTarget
+					) {
+						return;
+					}
+					start_edit(index);
+				},
 				ondblclick: () => start_edit(index),
 				onkeydown: (event: KeyboardEvent) => {
-					if (editing?.index === index) return;
+					if (editing?.index === index || is_composing(event)) return;
 					if (event.key === 'ArrowLeft') {
 						event.preventDefault();
 						focusChip(Math.max(0, index - 1));
@@ -294,6 +324,20 @@ export function create_token_input(options: TokenInputOptions = {}) {
 						activeIndex = null;
 						inputEl?.focus();
 					}
+				}
+			};
+		},
+		/** Button attributes for a chip's remove control (`type="button"`, stops chip click propagation). */
+		remove_attrs(index: number) {
+			const token = tokens[index];
+			return {
+				type: 'button' as const,
+				tabindex: -1,
+				disabled: disabled || undefined,
+				'aria-label': token !== undefined ? `Remove ${token}` : 'Remove',
+				onclick: (event?: MouseEvent) => {
+					event?.stopPropagation();
+					remove_at(index);
 				}
 			};
 		}
@@ -416,13 +460,16 @@ export function create_trigger_menu<T extends TriggerMenuItem = TriggerMenuItem>
 			session.match.start === found.start
 				? session
 				: null;
-		const box = el.getBoundingClientRect();
 		session = {
 			match: found,
 			path: prev !== null ? prev.path : [],
 			activeIndex: prev !== null ? prev.activeIndex : 0,
 			anchorRect: {
-				getBoundingClientRect: () => new DOMRect(box.left, box.bottom, 1, 1)
+				getBoundingClientRect: () => {
+					const target = fieldEl ?? el;
+					const box = target.getBoundingClientRect();
+					return new DOMRect(box.left, box.bottom, Math.max(1, box.width), 1);
+				}
 			}
 		};
 	}
@@ -519,7 +566,7 @@ export function create_trigger_menu<T extends TriggerMenuItem = TriggerMenuItem>
 					}
 				},
 				onkeydown: (event: KeyboardEvent) => {
-					if (!open) return;
+					if (!open || is_composing(event)) return;
 					if (event.key === 'ArrowDown') {
 						event.preventDefault();
 						step(1);
@@ -555,13 +602,18 @@ export function create_trigger_menu<T extends TriggerMenuItem = TriggerMenuItem>
 				'aria-selected': active,
 				'aria-disabled': item.disabled ? (true as const) : undefined,
 				'data-highlighted': active ? '' : undefined,
-				onpointerenter: () => {
+				onpointerenter: (event?: PointerEvent) => {
+					if (event !== undefined && event.pointerType !== '' && event.pointerType !== 'mouse') {
+						return;
+					}
 					if (!item.disabled && session !== null) {
 						session = { ...session, activeIndex: index };
 					}
 				},
-				onmousedown: (event: MouseEvent) => {
-					event.preventDefault();
+				onpointerdown: (event: PointerEvent) => {
+					if (event.pointerType === 'mouse' || event.pointerType === '') {
+						event.preventDefault();
+					}
 				},
 				onclick: () => select(item)
 			};
@@ -674,6 +726,8 @@ export type RejectedFile = {
 export type FileDropzoneOptions = {
 	/** Accepted MIME types or extensions (e.g. `['image/*', '.pdf']`). */
 	readonly accept?: readonly string[];
+	/** Mobile camera/microphone capture hint forwarded to the underlying file input (`'user'` or `'environment'`). */
+	readonly capture?: 'user' | 'environment';
 	/** Maximum file size in bytes. */
 	readonly max_bytes?: number;
 	/** Maximum number of files accepted in one drop/selection (default unlimited). */
@@ -804,6 +858,7 @@ export function create_file_dropzone(options: FileDropzoneOptions) {
 			return {
 				type: 'file' as const,
 				accept: options.accept?.join(','),
+				capture: options.capture,
 				multiple: options.max_files === undefined || options.max_files > 1 ? true : undefined,
 				disabled: disabled || undefined,
 				onchange: (event: Event) => {
@@ -869,6 +924,9 @@ export function create_password_input(options: PasswordInputOptions = {}) {
 		input_attrs() {
 			return {
 				type: visible ? ('text' as const) : ('password' as const),
+				autocapitalize: 'none' as const,
+				autocorrect: 'off' as const,
+				spellcheck: false,
 				'data-agent-secret': '',
 				'aria-label': options.label,
 				onkeydown: checkCaps,

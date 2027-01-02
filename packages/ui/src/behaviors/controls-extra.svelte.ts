@@ -6,6 +6,8 @@
 // - `create_rating`: star/score picker with Arrow/Home/End, hover preview & optional half-steps
 // - `create_toolbar`: single-tab-stop WAI-ARIA `role="toolbar"` roving focus container
 import { bind_repeat } from './micro.svelte.js';
+import { parse_number } from './number.js';
+import { is_composing, page_locale } from './platform.svelte.js';
 import { create_roving_focus, type RovingOrientation } from './roving-focus.svelte.js';
 
 /** Options for `create_switch`. */
@@ -258,11 +260,55 @@ export function create_number_input(options: NumberInputOptions = {}) {
 	}
 
 	function parseText(raw: string): number | null {
-		const cleaned = raw.trim().replace(/[\s,]+/g, '');
-		if (cleaned === '' || cleaned === '-' || cleaned === '.') return null;
-		const parsed = Number(cleaned);
-		return Number.isFinite(parsed) ? parsed : null;
+		const trimmed = raw.trim();
+		if (
+			trimmed === '' ||
+			trimmed === '-' ||
+			trimmed === '+' ||
+			trimmed === '.' ||
+			trimmed === ','
+		) {
+			return null;
+		}
+		if (options.locale !== undefined) {
+			return parse_number(trimmed, options.locale);
+		}
+		const locale = page_locale();
+		const hasComma = trimmed.includes(',');
+		const hasDot = trimmed.includes('.');
+		// Treat a single European/LatAm decimal comma (e.g. "12,5") as decimal even when no explicit locale is set.
+		if (hasComma && !hasDot && !/^[+-]?\d{1,3}(,\d{3})+$/.test(trimmed)) {
+			const commaCount = trimmed.split(',').length - 1;
+			if (commaCount === 1) {
+				const parsed = Number(trimmed.replace(/\s+/g, '').replace(',', '.'));
+				return Number.isFinite(parsed) ? parsed : null;
+			}
+		}
+		return parse_number(trimmed, locale);
 	}
+
+	function toggle_sign(): void {
+		if (disabled) return;
+		if (value !== null) {
+			commit(value === 0 ? 0 : -value);
+			editingText = null;
+			return;
+		}
+		const cur = (editingText ?? '').trim();
+		editingText = cur.startsWith('-') ? cur.slice(1) : `-${cur}`;
+	}
+
+	const allowsNegative = options.min === undefined || options.min < 0;
+	const isIOS =
+		typeof CSS !== 'undefined' &&
+		typeof CSS.supports === 'function' &&
+		CSS.supports('-webkit-touch-callout', 'none');
+	const inputMode =
+		allowsNegative && isIOS
+			? ('text' as const)
+			: decimals > 0
+				? ('decimal' as const)
+				: ('numeric' as const);
 
 	const text = $derived(editingText ?? format(value));
 
@@ -276,6 +322,8 @@ export function create_number_input(options: NumberInputOptions = {}) {
 		set: commit,
 		increment: () => stepBy(step),
 		decrement: () => stepBy(-step),
+		/** Negates the current numeric value (or toggles a leading `-` while empty) for mobile keyboards lacking a minus key. */
+		toggle_sign,
 		increment_button: bind_repeat({
 			on_step: () => stepBy(step),
 			disabled: () => disabled || (value !== null && value >= max)
@@ -287,7 +335,10 @@ export function create_number_input(options: NumberInputOptions = {}) {
 		input_attrs() {
 			return {
 				role: 'spinbutton' as const,
-				inputmode: decimals > 0 ? ('decimal' as const) : ('numeric' as const),
+				inputmode: inputMode,
+				autocorrect: 'off' as const,
+				spellcheck: false,
+				enterkeyhint: 'done' as const,
 				value: text,
 				disabled: disabled || undefined,
 				'aria-label': options.label,
@@ -307,7 +358,7 @@ export function create_number_input(options: NumberInputOptions = {}) {
 					}
 				},
 				onkeydown: (event: KeyboardEvent) => {
-					if (disabled) return;
+					if (disabled || is_composing(event)) return;
 					const page = step * 10;
 					if (event.key === 'ArrowUp') {
 						event.preventDefault();
@@ -406,7 +457,8 @@ export function create_rating(options: RatingOptions = {}) {
 				disabled: disabled || undefined,
 				tabindex: rov.tabindex,
 				onfocus: rov.onfocus,
-				onpointerenter: () => {
+				onpointerenter: (event?: PointerEvent) => {
+					if (event?.pointerType === 'touch') return;
 					if (!disabled) hovered = score;
 				},
 				onclick: () => rate(score)

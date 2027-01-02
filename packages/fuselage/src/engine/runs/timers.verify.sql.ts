@@ -5,7 +5,9 @@ import type { Trigger } from '../../decl/runtime/automation.ts';
 import type { Period } from '../../decl/values.ts';
 import { commitSql, type Commit } from '../db/captured.ts';
 import type { EngineManifest } from '../manifest.ts';
+import { Chain } from '../write/sql.ts';
 import {
+	armTurnedOn,
 	branchNextDueSql,
 	cronZonesSql,
 	dispatchCommit,
@@ -27,7 +29,7 @@ const job = (trigger: Trigger): EngineManifest['automations'][string] => ({
 });
 const every = (period: Period) => job({ model: 'orders', at: 'created_at', every: period });
 /** `m` with one automation per shape of trigger its models can hold. */
-const timed = (m: EngineManifest): EngineManifest => ({
+export const timed = (m: EngineManifest): EngineManifest => ({
 	...m,
 	automations: {
 		once: job({ model: 'orders', at: 'created_at' }),
@@ -65,6 +67,11 @@ export const cases = (reference: EngineManifest) => {
 	];
 	const dispatch = (candidates: readonly DueGroup[]) =>
 		committed(dispatchCommit(m, compiled, candidates, Date.parse(NOW)));
+	const turnedOn = (zones: readonly { readonly zone: string }[]) => {
+		const c = new Chain();
+		const armed = armTurnedOn(c, m, compiled, [zones], NOW);
+		return c.sql(armed.map((name) => `(SELECT min(due_at) FROM ${name})`).join(', '));
+	};
 	const { drop, arms } = reconcileSql(m, compiled, [[{ zone: 'Asia/Singapore' }]], NOW);
 	return [
 		{ name: "a timed run's live records", statement: liveTimerRecordsSql(RUN, 1) },
@@ -88,6 +95,11 @@ export const cases = (reference: EngineManifest) => {
 			name: `reconcile arms, statement ${index + 1}`,
 			statement
 		})),
+		{
+			name: 'every trigger armed as it is turned on',
+			statement: turnedOn([{ zone: 'Asia/Singapore' }])
+		},
+		{ name: 'armed as it is turned on, no record naming a zone', statement: turnedOn([]) },
 		{ name: "the branch's next deadline", statement: branchNextDueSql() }
 	];
 };

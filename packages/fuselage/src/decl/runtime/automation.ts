@@ -312,7 +312,9 @@ export type AutomationSpec =
 			 * What starts it besides an explicit start or `ctx.schedule`:
 			 * - Write trigger `{ model, verbs?, changed?, where?, enters? }` (with optional top-level `batch` to coalesce bursts).
 			 * - Time trigger `{ model, at, offset?, every?, time?, zone?, grain?, where? }` armed/disarmed inside writes (`fus_timer`).
-			 * - Calendar trigger `{ cron, zone?, rest? }` in a fixed zone or per distinct zone of `{ model, field }`.
+			 * - Calendar trigger `{ cron, zone?, rest? }` in a fixed zone or per distinct zone of `{ model, field }`. A time the
+			 *   clock skips runs once that day, as long after the change; one that comes twice runs once, at its first, unless the
+			 *   hour field starts with `*`.
 			 */
 			on?: readonly Trigger[];
 			/**

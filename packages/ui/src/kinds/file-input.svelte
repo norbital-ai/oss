@@ -29,6 +29,8 @@ the limits are the trigger's hint); files dropped anywhere on the field upload t
 		disabled?: boolean;
 		/** Marks the field invalid. */
 		invalid?: boolean;
+		/** Camera capture hint forwarded to `<input type="file">` on mobile (`'user'` front, `'environment'` rear). */
+		capture?: 'user' | 'environment';
 	};
 </script>
 
@@ -51,7 +53,8 @@ the limits are the trigger's hint); files dropped anywhere on the field upload t
 		name,
 		id = claimFieldControl(),
 		disabled = false,
-		invalid = false
+		invalid = false,
+		capture
 	}: FileInputProps = $props();
 	const host = $derived(ctx.ui.kinds);
 	// the upload target is `<model>.<field>`, or `<automation>.$input.<input>` in a start form; a submit of the
@@ -204,7 +207,7 @@ the limits are the trigger's hint); files dropped anywhere on the field upload t
 				<label
 					for={id}
 					class={cn(
-						'inline-flex cursor-pointer items-center gap-1.5 rounded-sm text-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-within:ring-2 focus-within:ring-ring/50',
+						'hit-expand inline-flex cursor-pointer items-center gap-1.5 rounded-sm text-sm text-muted-foreground hover:bg-muted hover:text-foreground active:bg-muted focus-within:ring-2 focus-within:ring-ring/50',
 						empty ? 'h-7 px-2' : 'size-7 justify-center'
 					)}
 					title={hint}
@@ -220,7 +223,8 @@ the limits are the trigger's hint); files dropped anywhere on the field upload t
 						class="sr-only"
 						accept={kind.accept.join(',')}
 						multiple={kind.many}
-						aria-describedby={hintId}
+						{capture}
+						aria-describedby={hint ? hintId : undefined}
 						onchange={(e) => {
 							start([...(e.currentTarget.files ?? [])]);
 							e.currentTarget.value = '';

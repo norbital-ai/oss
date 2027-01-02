@@ -25,7 +25,9 @@
 			data-tabs-more
 			data-state={active ? 'active' : 'inactive'}
 		>
-			<Icon name="lucide:ellipsis" class={TAB_ICON} /><span class="truncate">{label}</span>
+			<Icon name="lucide:ellipsis" class={TAB_ICON} /><span class="max-w-[10rem] truncate"
+				>{label}</span
+			>
 		</button>
 	{/snippet}
 </Popover.Trigger>

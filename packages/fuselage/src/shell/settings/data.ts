@@ -1,11 +1,12 @@
 // Administrator settings reads and decoded identity/secret operations.
+import { isJsonObject } from '@norbital-ai/store';
 import { Effect, Option, type PubSub, Schema } from 'effect';
 import type { EngineError } from '../../engine/errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import type { SecretsShape } from '../../engine/secrets.ts';
 import type { EngineManifest } from '../../engine/manifest.ts';
 import type { Authority } from '../../engine/contracts.ts';
-import type { DeadlinesShape, Live } from '../../engine/services.ts';
+import type { Live, WakeShape } from '../../engine/services.ts';
 import type { TenantDbShape } from '../../engine/db/tenant-db.ts';
 import { ConnectionState, ConnectionStatus } from '../../decl/runtime/connection.ts';
 import type { Json } from '../../decl/values.ts';
@@ -40,9 +41,9 @@ import {
 	type WorkspaceThemeDataType
 } from '../../decl/theme.ts';
 import { saveWorkspaceTheme, workspaceTheme } from '../../engine/theme.ts';
-import { isObj } from '../../engine/agent/json.ts';
+import { alertSettings, saveAlertSettings } from '../../engine/notifications/workspace.ts';
 import type { AgentChoice, SettingsNow } from '../../decl/workspace-client.ts';
-import type { PolicySummary } from '../../protocol/shell-schemas.ts';
+import { WorkspaceAlerts, type PolicySummary } from '../../protocol/shell-schemas.ts';
 import {
 	Retention,
 	RETENTION_DEFAULTS,
@@ -411,6 +412,7 @@ export const WorkspaceSettingsOp = Schema.Union([
 	Schema.Struct({ op: Schema.Literal('set_retention'), input: Retention }),
 	Schema.Struct({ op: Schema.Literal('set_access'), input: AccessSettings }),
 	Schema.Struct({ op: Schema.Literal('set_theme'), input: SetThemeInput }),
+	Schema.Struct({ op: Schema.Literal('set_alerts'), input: WorkspaceAlerts }),
 	Schema.Struct({
 		op: Schema.Literal('set_automation_enabled'),
 		input: Schema.Struct({
@@ -452,13 +454,15 @@ const kept = Effect.fnUntraced(function* (
 			return {
 				...stored,
 				...input,
-				system: { ...stored.system, ...(isObj(input['system']) ? input['system'] : {}) }
+				system: { ...stored.system, ...(isJsonObject(input['system']) ? input['system'] : {}) }
 			};
 		}
 		case 'set_retention':
 			return { ...(yield* retentionState(db)).settings, ...input };
 		case 'set_access':
 			return { ...(yield* accessSettings(db)), ...input };
+		case 'set_alerts':
+			return { ...(yield* alertSettings(db)), ...input };
 		default:
 			return input;
 	}
@@ -468,7 +472,7 @@ const whole = <A>(schema: Schema.Decoder<A>) =>
 	Effect.fnUntraced(function* (db: Pick<IdentityHost['db'], 'one'>, { op, input }: Given) {
 		return yield* Schema.decodeUnknownEffect(schema, { onExcessProperty: 'error' })({
 			op,
-			input: isObj(input) ? yield* kept(db, op, input) : input
+			input: isJsonObject(input) ? yield* kept(db, op, input) : input
 		}).pipe(Effect.mapError((error) => FuselageError.make('invalid', 'decode', error.message)));
 	});
 export const settingsOp = whole(SettingsOp);
@@ -495,6 +499,7 @@ export const settingsNow = Effect.fn('shell.settings_now')(function* (
 		{ settings: retention } = yield* retentionState(h.db),
 		access = yield* accessSettings(h.db),
 		theme = yield* workspaceTheme(h.db),
+		alerts = yield* alertSettings(h.db),
 		kept = yield* h.db.one(Schema.Struct({ value: Schema.String }), signupConfigSql()),
 		disabled_automations = yield* disabledAutomations(h.db);
 	const now: SettingsNow = {
@@ -502,6 +507,7 @@ export const settingsNow = Effect.fn('shell.settings_now')(function* (
 		retention,
 		access,
 		theme,
+		alerts,
 		signup:
 			h.signup === undefined
 				? null
@@ -515,7 +521,7 @@ export type SettingsApplyContext = {
 	readonly rawDb?: TenantDbShape | undefined;
 	readonly publish?: Live['Service']['publish'] | undefined;
 	readonly ends?: PubSub.PubSub<readonly string[]> | undefined;
-	readonly deadlines?: DeadlinesShape | undefined;
+	readonly wake: WakeShape;
 };
 /** Settings dispatch uses the decoded union; identity owns authorization and database errors. */
 export const applySettings = Effect.fn('shell.settings_op')(function* (
@@ -524,7 +530,7 @@ export const applySettings = Effect.fn('shell.settings_op')(function* (
 	auth: Authority,
 	op: SettingsOp,
 	secrets: SecretsShape,
-	context: SettingsApplyContext = {}
+	context: SettingsApplyContext
 ) {
 	const secret = (name: string, effect: Effect.Effect<void, EngineError>) =>
 		Effect.gen(function* () {
@@ -557,7 +563,7 @@ export const applyWorkspaceSettings = Effect.fn('shell.workspace_settings_op')(f
 	m: EngineManifest,
 	auth: Authority,
 	op: WorkspaceSettingsOp,
-	context: SettingsApplyContext = {}
+	context: SettingsApplyContext
 ) {
 	yield* requireAdmin(auth);
 	switch (op.op) {
@@ -606,6 +612,8 @@ export const applyWorkspaceSettings = Effect.fn('shell.workspace_settings_op')(f
 			const next = mergeWorkspaceTheme(current, op.input);
 			return yield* saveWorkspaceTheme(h.db, next);
 		}
+		case 'set_alerts':
+			return yield* saveAlertSettings(h.db, op.input);
 		case 'set_automation_enabled':
 			return yield* setAutomationEnabled(
 				{
@@ -614,7 +622,7 @@ export const applyWorkspaceSettings = Effect.fn('shell.workspace_settings_op')(f
 					rawDb: context.rawDb,
 					publish: context.publish ?? h.publication,
 					ends: context.ends,
-					deadlines: context.deadlines
+					wake: context.wake
 				},
 				op.input.automation,
 				op.input.enabled

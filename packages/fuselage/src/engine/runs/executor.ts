@@ -39,12 +39,12 @@ import type { makeParking } from '../parking.ts';
 import { Logs, RunUnits } from '../ports.ts';
 import {
 	Automations,
-	Deadlines,
 	Identity,
 	Live,
 	Manifest,
 	RunEnds,
 	RunHandlers,
+	Wake,
 	type AutomationJob,
 	type RunHandler,
 	type ScheduleIntent
@@ -171,7 +171,7 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 		db = yield* TenantDb,
 		audit = yield* Audit,
 		live = yield* Live,
-		deadlines = yield* Deadlines;
+		wake = yield* Wake;
 	const identity = yield* Identity,
 		automations = yield* Automations,
 		registry = yield* RunHandlers,
@@ -378,11 +378,8 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 		const endedIds = settled.captured
 			.filter((row) => row.new?.['state'] !== 'queued')
 			.map((row) => row.id);
-		if (settled.next_queued !== undefined) {
-			if (settled.next_queued === null || schedules?.some((s) => s.kind === 'cancel'))
-				yield* deadlines.settle(settled.next_queued);
-			else yield* deadlines.announce(settled.next_queued);
-		}
+		// only ever sooner: a schedule it took back leaves the host as this wake ends, or in the one its cron asks for next
+		if (settled.next_queued != null) yield* wake.at(settled.next_queued);
 		if (endedIds.length > 0) yield* PubSub.publish(ends, endedIds);
 		// a run stopped while it ran, or handed to a later attempt, did not end here
 		if (committed.includes(head.id)) yield* ended.settled(head, outcome, { due, ms: at - now });
@@ -433,14 +430,7 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 		function* (rows: readonly Row[], ledger: Ledger = QUEUED) {
 			const first = rows[0];
 			if (first === undefined) return [];
-			if (!ANSWERING.has(first.automation)) {
-				yield* (yield* RunUnits).next();
-				// the host found memory for a generation that is closing: the run starts in the next one
-				if (parking.parked) {
-					yield* interrupted(rows, 'The run had not started when its generation closed.', ledger);
-					return [];
-				}
-			}
+			if (!ANSWERING.has(first.automation)) yield* (yield* RunUnits).next();
 			let head = first;
 			if (first.trigger?.kind === 'system' && first.trigger.cause === 'time') {
 				const records = yield* liveTimerRecords(db, first.id, first.attempts);
@@ -458,7 +448,12 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 				dues: number[] = [],
 				warnings: string[] = [];
 			let activeJob: AutomationJob | undefined;
-			if (spec !== undefined) parking.enter(head.id);
+			// the last thing asked before it starts: its generation may have begun to close since it was claimed, and then it
+			// starts in the next one. The close waits for an automation alone, never for the platform's own work
+			if (spec === undefined ? parking.parked : !parking.enter(head.id)) {
+				yield* interrupted(rows, 'The run had not started when its generation closed.', ledger);
+				return [];
+			}
 			let input: Json = head.input;
 			const decoded =
 				spec?.input === undefined ? undefined : decodeAutomationInput(spec.input, input);

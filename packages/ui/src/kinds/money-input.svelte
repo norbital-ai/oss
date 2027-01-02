@@ -32,16 +32,24 @@ the currency's minor digits once the box loses focus. Kept as its exact decimal 
 		disabled?: boolean;
 		/** Marks the box invalid (a value problem marks it too). */
 		invalid?: boolean;
+		/** Lowest allowed amount; when >= 0, hides the touch sign toggle and disallows negative signs. */
+		min?: number;
 	};
 </script>
 
 <script lang="ts">
 	import { watch } from '../behaviors/index.js';
 	import { COUNTRY_CODES, flagOf } from '../primitives/country-picker/countries.js';
-	import { claimFieldControl, cn, ui_text, use_controls } from '../primitives/utils.js';
+	import {
+		claimFieldControl,
+		cn,
+		coarsePointer,
+		ui_text,
+		use_controls
+	} from '../primitives/utils.js';
 	import { CONTROL, PROBLEM } from './classes.js';
 	import CopyText from '../primitives/copy-text/copy-text.svelte';
-	import { format, minorDigits, moneyProblem } from './kind.js';
+	import { format, minorDigits, moneyProblem, normalizeDecimalInput } from './kind.js';
 
 	let {
 		ctx,
@@ -52,11 +60,13 @@ the currency's minor digits once the box loses focus. Kept as its exact decimal 
 		id = claimFieldControl(),
 		readonly,
 		disabled,
-		invalid = false
+		invalid = false,
+		min
 	}: MoneyInputProps = $props();
 	const controls = use_controls();
 	const host = $derived(ctx.ui.kinds);
 	const off = $derived(disabled ?? controls.disabled);
+	const allowNegative = $derived(min === undefined || min < 0);
 	const minor = $derived(currency === undefined ? undefined : minorDigits(currency));
 	const digits = $derived(scale ?? minor);
 	const t = ui_text();
@@ -95,9 +105,14 @@ the currency's minor digits once the box loses focus. Kept as its exact decimal 
 	);
 
 	function input(raw: string) {
-		// digits, one leading minus, one point, at most the currency's minor digits
-		const clean = raw
-			.replace(/[^\d.-]/g, '')
+		// normalize locale decimal commas before stripping grouping separators, then keep digits, one leading minus, one point
+		const filtered = raw.replace(
+			allowNegative ? /[^\d.,\s_\u00A0\u202F'-]/g : /[^\d.,\s_\u00A0\u202F']/g,
+			''
+		);
+		const normalized = normalizeDecimalInput(filtered, host.locale);
+		const clean = normalized
+			.replace(allowNegative ? /[^\d.-]/g : /[^\d.]/g, '')
 			.replace(/(?!^)-/g, '')
 			.replace(/(\..*)\./g, '$1');
 		const [whole, fraction] = clean.split('.');
@@ -113,6 +128,11 @@ the currency's minor digits once the box loses focus. Kept as its exact decimal 
 			last = next;
 			on_change(next);
 		}
+	}
+
+	function toggleSign() {
+		if (off || !allowNegative) return;
+		input(text.startsWith('-') ? text.slice(1) : `-${text}`);
 	}
 </script>
 
@@ -147,7 +167,9 @@ the currency's minor digits once the box loses focus. Kept as its exact decimal 
 			{id}
 			type="text"
 			inputmode="decimal"
+			enterkeyhint="next"
 			autocomplete="off"
+			spellcheck={false}
 			class="h-full min-w-0 flex-1 bg-transparent px-3 tabular-nums outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
 			placeholder={minor === undefined || minor === 0 ? '0' : `0.${'0'.repeat(minor)}`}
 			title={problem}
@@ -167,6 +189,23 @@ the currency's minor digits once the box loses focus. Kept as its exact decimal 
 			onblur={() => (focused = false)}
 			oninput={(e) => input(e.currentTarget.value)}
 		/>
+		{#if allowNegative && coarsePointer.current}
+			<button
+				type="button"
+				class={cn(
+					'hit-expand hit-expand-end [--hit-target:0px] mr-1.5 inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground active:bg-accent disabled:pointer-events-none disabled:opacity-50',
+					text.startsWith('-') && 'bg-accent text-accent-foreground'
+				)}
+				aria-label="±"
+				aria-pressed={text.startsWith('-')}
+				disabled={off}
+				data-sign-toggle
+				onpointerdown={(e) => e.preventDefault()}
+				onclick={toggleSign}
+			>
+				±
+			</button>
+		{/if}
 		{#if problem}<p class={PROBLEM} role="alert">{problem}</p>{/if}
 	</div>
 {/if}

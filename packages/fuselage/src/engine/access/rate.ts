@@ -9,7 +9,13 @@ import type { Chain } from '../write/sql.ts';
 import type { Authority } from '../contracts.ts';
 import { createHmac } from 'node:crypto';
 import { duration } from '../runs/time.ts';
-import { RateWindows, resetAfter, windowStart, type Charge } from './rate-windows.kernel.ts';
+import {
+	MAX_BUCKETS,
+	RateWindows,
+	resetAfter,
+	windowStart,
+	type Charge
+} from './rate-windows.kernel.ts';
 export { RateWindows, resetAfter, type Charge };
 
 /** `'600/min'` → 600 per 60 000 ms; `'1/15min'` → 1 per 900 000 ms. */
@@ -26,11 +32,20 @@ export function parse_rate(rate: string): { limit: number; windowMs: number } {
 export const OpenWindow = Schema.Struct({
 	rule: Schema.String,
 	bucket: Schema.String,
-	start: Schema.Number,
+	end: Schema.Number,
 	n: Schema.Number
 });
-/** The one read that loads a tenant's open windows (longest window a limit declares: a day), newest first. */
-export const OPEN_WINDOWS_SQL = `SELECT rule, bucket, (extract(epoch FROM window_start) * 1000)::float8 AS start, n FROM fus_rate WHERE window_start > now() - interval '1 day' ORDER BY window_start DESC LIMIT 10000`;
+/**
+ * The one read that loads a tenant's open windows. A rule names its own length (`agent:100/h:actor`, `start:import:30/min`),
+ * so a window that ended is not read: a busy day saves more ended minutes than the memory holds, and an open hour must not
+ * wait behind them. What ends last comes first. Sign-in's rules name no length and are judged by their statement alone.
+ */
+export const OPEN_WINDOWS_SQL = `WITH lengths AS MATERIALIZED (
+		SELECT rule, make_interval(secs => extract(epoch FROM (CASE WHEN every ~ '^[0-9]' THEN every ELSE '1' || every END)::interval)::float8) AS length
+		FROM (SELECT DISTINCT rule FROM fus_rate) rules, LATERAL (SELECT substring(rule FROM '/([0-9.]*(?:s|min|h|d))(?::|$)') AS every) named
+	)
+	SELECT rule, bucket, (extract(epoch FROM window_start + length) * 1000)::float8 AS "end", n FROM fus_rate JOIN lengths USING (rule)
+	WHERE window_start > now() - length ORDER BY "end" DESC LIMIT ${MAX_BUCKETS}`;
 
 /**
  * The persisted piece of an act's statement: CTE `rate` upserts every bucket and returns only the ones still under

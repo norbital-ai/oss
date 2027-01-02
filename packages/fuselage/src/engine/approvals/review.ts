@@ -1,6 +1,7 @@
 // A requester's resubmission: each record the request's act named, its own checkpoint against the final proposal,
 // including held child changes, as the before/set/after envelopes the verdicts judge, one batch per verb as the act's
 // were, and the (path, field) needs the admitting arms must cover.
+import { isJsonList } from '@norbital-ai/store';
 import { Array as EffectArray, Effect, Predicate, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import type { Bindings, RowData } from '../contracts.ts';
@@ -21,7 +22,6 @@ import type { Holder } from './lock.ts';
 import { checkpointsSql } from './review.sql.ts';
 import { rebasedRow } from './snapshot.ts';
 
-const jsonArray = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
 /**
  * What `verb`'s verdict judges of a resubmission: every held record of the request's model its act or this save (`named`)
  * names, that the request as it now stands creates, updates or deletes. One it created and no longer has is nothing to
@@ -241,7 +241,7 @@ export const reviewChanges = Effect.fn('Approvals.reviewChanges')(function* (
 				);
 	}
 	const rowList = (value: Json | undefined, path: string): readonly RowData[] => {
-		if (!jsonArray(value))
+		if (!isJsonList(value))
 			throw FuselageError.make('internal', 'decode', `The stored review tree is missing ${path}.`);
 		if (value.length > LIMITS.page.max)
 			throw FuselageError.make(

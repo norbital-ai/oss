@@ -4,14 +4,10 @@ import { Clock, Effect, Result } from 'effect';
 import { TestClock } from 'effect/testing';
 import { RateWindows } from '../src/engine/access/rate.ts';
 import type { RowData } from '../src/engine/contracts.ts';
+import { MEMO_MS } from '../src/engine/db/held.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import { DbError } from '@norbital-ai/host-api';
-import {
-	authenticate,
-	defaultName,
-	make_identity_host,
-	SESSION_MEMO_MS
-} from '../src/engine/identity/session.ts';
+import { authenticate, defaultName, make_identity_host } from '../src/engine/identity/session.ts';
 
 /** An identity host whose native database answers one session row (or fails), counting reads; `later` moves its clock past the session memo. */
 const host = Effect.fnUntraced(function* (
@@ -35,7 +31,7 @@ const host = Effect.fnUntraced(function* (
 		keys: { session: Buffer.alloc(32), ipMac: Buffer.alloc(32) },
 		public_url: 'https://w.test'
 	}).pipe(Effect.provide(BunCrypto.layer));
-	return { h, reads: () => reads, later: TestClock.adjust(SESSION_MEMO_MS) };
+	return { h, reads: () => reads, later: TestClock.adjust(MEMO_MS) };
 });
 const row = {
 	id: 's1',

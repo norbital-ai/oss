@@ -3,6 +3,7 @@ import {
 	Clock,
 	Deferred,
 	Effect,
+	FiberHandle,
 	FiberSet,
 	Layer,
 	Option,
@@ -14,10 +15,10 @@ import type { Row } from './rows.ts';
 import { makeParking } from '../parking.ts';
 import type { EngineError } from '../errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
-import { TenantDb } from '../db/tenant-db.ts';
+import { Held } from '../db/held.ts';
+import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
 import { Drivers } from '../ports.ts';
 import {
-	Deadlines,
 	Live,
 	Manifest,
 	RunEnds,
@@ -39,6 +40,20 @@ import { cronLedger } from './ledger.ts';
 import { disabledAutomations } from './disabled.ts';
 import { triggers_of } from './queue.ts';
 import { dispatchTimers } from './timers.ts';
+import {
+	alarmAt,
+	ask,
+	CLOSED,
+	closes,
+	heldBack,
+	nextWake,
+	OPENED,
+	passBegins,
+	passEnds,
+	passFailed,
+	runEnded,
+	type Tick
+} from './tick.kernel.ts';
 import { iso } from './time.ts';
 import { notice_push } from './push.ts';
 import { notice_mail } from './mail.ts';
@@ -53,21 +68,11 @@ import { INDEX, indexRun } from '../write/index-run.ts';
 import { MEMORY_UPKEEP_RUN } from '../agent/memory.ts';
 import { memoryUpkeepRun } from '../agent/memory-upkeep.ts';
 import { TURN_RUN } from '../agent/turns.ts';
-/** How soon a parked generation's wake asks again. */
-const PARKED_WAKE_MS = 5_000,
-	/** How often an awake database's queue is checked for a wake lost after its commit. */
-	RECHECK_MS = 5 * 60_000,
-	/** TTL for the in-memory disabled job-automation set (also invalidated immediately on `db.configWrites()`). */
-	DISABLED_CACHE_TTL_MS = 5_000,
+/** How often an awake database's queue is checked for a wake lost after its commit. */
+const RECHECK_MS = 5 * 60_000,
 	/** Rest window returned by `Runs.fire` for a disabled cron so Colony's timetable never hot-spins. */
 	DISABLED_REST_MS = 24 * 3_600_000;
-export const WakeLive = Layer.effect(
-	Wake,
-	Effect.gen(function* () {
-		const deadlines = yield* Deadlines;
-		return { at: deadlines.announce, settle: deadlines.settle };
-	})
-).pipe(Layer.provideMerge(Layer.effect(RunEnds, PubSub.unbounded<readonly string[]>())));
+export const RunEndsLive = Layer.effect(RunEnds, PubSub.unbounded<readonly string[]>());
 export const RunHandlersLive = Layer.sync(RunHandlers, () => {
 	const handlers = new Map<string, RunHandler>(),
 		retries = new Map<string, RetrySpec>();
@@ -104,6 +109,20 @@ export const RunHandlersLive = Layer.sync(RunHandlers, () => {
 		retry: (name: string) => Effect.sync(() => Option.fromNullishOr(retries.get(name)))
 	};
 });
+/**
+ * Whether an administrator turned an automation off, from memory while no statement writing `sys_config` has finished
+ * since the read began and 5 s have not passed: a switch that lands while it reads is read again at the next slot.
+ */
+export const turnedOff = (db: TenantDbShape) => {
+	let held: Held<ReadonlySet<string>> | undefined;
+	return Effect.fn('Runs.isDisabled')(function* (automation: string, now: number) {
+		if (held === undefined || !held.stands(now))
+			held = yield* Held.reading(db.configWrites, () =>
+				Effect.map(db.quietly(disabledAutomations(db)), (names) => new Set(names))
+			);
+		return held.value.has(automation);
+	});
+};
 export const RunsLive = Layer.effect(
 	Runs,
 	Effect.gen(function* () {
@@ -111,7 +130,7 @@ export const RunsLive = Layer.effect(
 			db = yield* TenantDb,
 			live = yield* Live,
 			registry = yield* RunHandlers,
-			deadlines = yield* Deadlines,
+			wake = yield* Wake,
 			drivers = yield* Drivers;
 		const crons = [...triggers_of(m).crons, ...(drivers.available ? syncTriggers(m) : [])];
 		const stopping = new Set<string>();
@@ -130,23 +149,7 @@ export const RunsLive = Layer.effect(
 		const locks = new Map<string, Semaphore.Semaphore>();
 		/** Each resting cron's end, as this generation learned it. */
 		const restEnds = new Map<string, number>();
-		/** Cached disabled job automation names: refreshed unconditionally on `db.configWrites()` or after 5 s TTL. */
-		let disabledCache:
-			| { readonly set: ReadonlySet<string>; readonly writes: number; readonly at: number }
-			| undefined;
-		const isDisabled = Effect.fn('Runs.isDisabled')(function* (automation: string, now: number) {
-			const writes = db.configWrites();
-			if (
-				disabledCache === undefined ||
-				disabledCache.writes !== writes ||
-				now - disabledCache.at >= DISABLED_CACHE_TTL_MS ||
-				now < disabledCache.at
-			) {
-				const list = yield* db.quietly(disabledAutomations(db));
-				disabledCache = { set: new Set(list), writes: db.configWrites(), at: now };
-			}
-			return disabledCache.set.has(automation);
-		});
+		const isDisabled = turnedOff(db);
 		/**
 		 * The slots this generation fired of idempotent handlers, which claim no row before they run: a repeat of one is
 		 * still never entered again, without asking the database. Recent ones are enough: a repeat follows its slot.
@@ -158,13 +161,17 @@ export const RunsLive = Layer.effect(
 				locks.set(automation, (held = Semaphore.makeUnsafe(capacities[automation] ?? 1)));
 			return held;
 		};
-		let activeTick: (() => Effect.Effect<void>) | undefined;
+		let state: Tick = CLOSED,
+			/** Starts the open tick's next claim pass. */
+			startPass: Effect.Effect<void> = Effect.void;
 		const pulse = pulseGate.withPermit(
-			Effect.suspend(() =>
-				activeTick === undefined || parking.parked
-					? Effect.succeed(false)
-					: activeTick().pipe(Effect.as(true))
-			)
+			Effect.suspend(() => {
+				const asked = ask(state, parking.parked);
+				state = asked.tick;
+				return (asked.answer === 'begins' ? startPass : Effect.void).pipe(
+					Effect.as(asked.answer !== 'refused')
+				);
+			})
 		);
 		yield* registry.register(
 			{
@@ -201,10 +208,23 @@ export const RunsLive = Layer.effect(
 			Effect.scoped(
 				Effect.gen(function* () {
 					const now = yield* Clock.currentTimeMillis;
-					// parked, this generation is closing: the wake comes back soon and lands on the next one
-					if (parking.parked) return yield* deadlines.settle(iso(now + PARKED_WAKE_MS));
+					// this generation is closing: the wake comes back soon and lands on the next one
+					const back = heldBack(parking.parked, now);
+					if (back !== null) return yield* wake.settle(iso(back));
+					yield* pulseGate.withPermit(
+						Effect.sync(() => {
+							state = OPENED;
+						})
+					);
 					const inflight = yield* FiberSet.make<void, never>();
 					const fork = yield* FiberSet.runtime(inflight)();
+					/** Asks for a pass as what the last one left comes due, while others still run; it ends with the tick. */
+					const alarm = yield* FiberHandle.make<boolean>();
+					const ring = Effect.fnUntraced(function* (at: number | null) {
+						if (at === null) return yield* FiberHandle.clear(alarm);
+						const wait = at - (yield* Clock.currentTimeMillis);
+						yield* FiberHandle.run(alarm, Effect.andThen(Effect.sleep(wait), pulse));
+					});
 					let errors: Cause.Cause<EngineError> = Cause.empty;
 					const dues: number[] = [];
 					const track = (work: Effect.Effect<void, EngineError>) =>
@@ -221,7 +241,6 @@ export const RunsLive = Layer.effect(
 								)
 							);
 						});
-					let lastNext: string | null | undefined;
 					const run = (automation: string, rows: readonly Row[]) =>
 						lock(automation)
 							.withPermit(execute(rows))
@@ -233,7 +252,7 @@ export const RunsLive = Layer.effect(
 								),
 								Effect.ensuring(
 									Effect.sync(() => {
-										lastNext = undefined;
+										state = runEnded(state);
 									})
 								),
 								Effect.asVoid
@@ -241,8 +260,6 @@ export const RunsLive = Layer.effect(
 					const pass = yield* daily(now);
 					let pruned = pass !== undefined;
 					if (pass?.continued !== undefined) dues.push(pass.continued);
-					let requested = false,
-						claiming: object | undefined;
 					// Each settled run frees room in its automation: it claims again.
 					const start = (claimed: readonly Row[]) => {
 						if (claimed.some((row) => row.automation === PRUNE)) pruned = true;
@@ -265,73 +282,64 @@ export const RunsLive = Layer.effect(
 							{ discard: true }
 						);
 					};
-					const scan = (token: object) =>
-						Effect.gen(function* () {
-							for (;;) {
-								yield* pulseGate.withPermit(
-									Effect.sync(() => {
-										requested = false;
-									})
-								);
-								const tickNow = yield* Clock.currentTimeMillis;
-								const timers = yield* dispatchTimers(m, db, live.publish, tickNow);
-								const claimed = yield* claim(yield* Clock.currentTimeMillis, pruned);
-								lastNext = claimed.runs.length === 0 ? claimed.next : undefined;
-								yield* start(claimed.runs);
-								// a claim that reached its input bound left due runs with room: they start now, not when these end
-								if (claimed.more && claimed.runs.length > 0) continue;
-								if (timers.full) continue;
-								const again = yield* pulseGate.withPermit(
-									Effect.sync(() => {
-										if (requested) return true;
-										claiming = undefined;
-										return false;
-									})
-								);
-								if (!again) return;
-							}
-						}).pipe(
-							Effect.ensuring(
-								pulseGate.withPermit(
-									Effect.sync(() => {
-										if (claiming === token) claiming = undefined;
-									})
-								)
+					const scan = Effect.gen(function* () {
+						for (;;) {
+							yield* pulseGate.withPermit(
+								Effect.sync(() => {
+									state = passBegins(state);
+								})
+							);
+							const began = yield* Clock.currentTimeMillis;
+							const timers = yield* dispatchTimers(m, db, live.publish, began);
+							const claimed = yield* claim(yield* Clock.currentTimeMillis, pruned);
+							yield* start(claimed.runs);
+							yield* ring(alarmAt(claimed.next == null ? null : Date.parse(claimed.next), began));
+							const again = yield* pulseGate.withPermit(
+								Effect.sync(() => {
+									const ended = passEnds(state, {
+										runs: claimed.runs.length,
+										// the cleanup this tick leaves for the next one is due too: the queue says so at the close
+										next: pruned ? undefined : claimed.next,
+										more: claimed.more,
+										timersFull: timers.full
+									});
+									state = ended.tick;
+									return ended.again;
+								})
+							);
+							if (!again) return;
+						}
+					}).pipe(
+						Effect.onError(() =>
+							pulseGate.withPermit(
+								Effect.sync(() => {
+									state = passFailed(state);
+								})
 							)
-						);
-					yield* pulseGate.withPermit(
-						Effect.sync(() => {
-							activeTick = () =>
-								Effect.suspend(() => {
-									requested = true;
-									if (claiming !== undefined) return Effect.void;
-									const token = {};
-									claiming = token;
-									return track(scan(token));
-								});
-						})
+						)
 					);
-					yield* pulse;
+					startPass = track(scan);
+					yield* startPass;
 					for (;;) {
 						yield* FiberSet.awaitEmpty(inflight);
 						const closed = yield* pulseGate.withPermit(
 							Effect.gen(function* () {
-								if ((yield* FiberSet.size(inflight)) > 0) return false;
-								activeTick = undefined;
-								return true;
+								const left = yield* FiberSet.size(inflight);
+								state = closes(state, left);
+								return state.tag === 'closed';
 							})
 						);
 						if (closed) break;
 					}
-					const queued = lastNext !== undefined ? lastNext : yield* next;
-					const earliest = Math.min(...dues, queued === null ? Infinity : Date.parse(queued));
-					yield* deadlines.settle(Number.isFinite(earliest) ? iso(earliest) : null);
+					const queued = state.next !== undefined ? state.next : yield* next;
+					const at = nextWake(dues, queued === null ? null : Date.parse(queued));
+					yield* wake.settle(at === null ? null : iso(at));
 					if (errors.reasons.length > 0) return yield* Effect.failCause(errors);
 				}).pipe(
 					Effect.ensuring(
 						pulseGate.withPermit(
 							Effect.sync(() => {
-								activeTick = undefined;
+								state = CLOSED;
 							})
 						)
 					)
@@ -420,7 +428,6 @@ export const RunsLive = Layer.effect(
 			park: parking.park,
 			view,
 			stop,
-			next,
 			crons: Effect.succeed(crons),
 			fire
 		};

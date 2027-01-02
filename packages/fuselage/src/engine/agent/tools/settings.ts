@@ -1,4 +1,5 @@
 // `ctx.settings`: the person's own notices, and the Settings page's operations, each on an administrator's card.
+import { isJsonObject } from '@norbital-ai/store';
 import { Effect, Schema } from 'effect';
 import { DbError, FacilityFailure } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
@@ -15,10 +16,10 @@ import { Audit } from '../../audit.ts';
 import { audited, auditContext } from '../../audit-operation.ts';
 import { type IdentityHost, SIGNUP_KEY } from '../../identity/session.ts';
 import { ACCESS_KEY } from '../../identity/settings.ts';
+import { ALERTS_KEY } from '../../notifications/workspace.sql.ts';
 import { THEME_KEY } from '../../theme.ts';
 import { AUTOMATIONS_DISABLED_KEY } from '../../runs/disabled.ts';
 import { RETENTION_KEY } from '../../runs/retention.ts';
-import { isObj } from '../json.ts';
 import { AGENT_KEY } from '../settings.ts';
 import { internal, memberId, throughAgent } from './consent.ts';
 import { settingsTool } from './definitions.ts';
@@ -31,10 +32,10 @@ const invalid = (message: string) => FuselageError.make('invalid_input', 'decode
 /** Whether a change of the assistant's settings names one of its spending limits. */
 const limitsSpending = (input: Json): boolean => {
 	const holds = (value: Json | undefined, keys: readonly string[]) =>
-		isObj(value) && keys.some((key) => Object.hasOwn(value, key));
+		isJsonObject(value) && keys.some((key) => Object.hasOwn(value, key));
 	return (
 		holds(input, ['monthly', 'member', 'translation', 'policies']) ||
-		holds(isObj(input) ? input['system'] : undefined, ['monthly', 'task'])
+		holds(isJsonObject(input) ? input['system'] : undefined, ['monthly', 'task'])
 	);
 };
 
@@ -45,7 +46,7 @@ const checkModels = Effect.fnUntraced(function* (
 	input: AgentSettings
 ) {
 	const { models, deciders } = yield* x.aiModels,
-		names = (key: string) => isObj(given) && Object.hasOwn(given, key);
+		names = (key: string) => isJsonObject(given) && Object.hasOwn(given, key);
 	const named = [
 		...(names('system1') ? [{ id: input.system1, listing: deciders }] : []),
 		...(names('system2') ? [{ id: input.system2, listing: models }] : []),
@@ -87,6 +88,8 @@ export const targetOf = (change: WorkspaceSettingsOp) => {
 			return config(SIGNUP_KEY);
 		case 'set_automation_enabled':
 			return config(AUTOMATIONS_DISABLED_KEY);
+		case 'set_alerts':
+			return config(ALERTS_KEY);
 		case 'revokeInvitation':
 		case 'resendInvitation':
 			return {
@@ -178,7 +181,8 @@ const commit = Effect.fn('AgentTool.commitSettings')(function* (
 		applyWorkspaceSettings(through, x.engine.manifest, authority, change, {
 			rawDb: identity.db,
 			publish: x.engine.live.publish,
-			ends: x.engine.runEnds
+			ends: x.engine.runEnds,
+			wake: x.engine.wake
 		}).pipe(
 			Effect.mapError((error) =>
 				error instanceof DbError &&

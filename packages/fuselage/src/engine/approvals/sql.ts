@@ -1,5 +1,6 @@
 import { literal } from '@norbital-ai/store';
 import { OPEN } from './machine.kernel.ts';
+import { RETURNING } from './route.kernel.ts';
 
 /** Native state spelling comes from the machine; compact preserves history SQL's existing bytes. */
 export const open_sql = (column: 'state' | 'a.state' | 'ap.state', compact = false): string =>
@@ -17,27 +18,28 @@ export const step_sql = (a: string): string => `(${a}.route -> 'steps' -> ${a}.s
 export const gates_sql = (step: string): string =>
 	`coalesce(${step} -> 'all', jsonb_build_array(${step}))`;
 
+/** Whether who asked (`<kind>:<id>`) is still there: an active member, a key nobody revoked, or anyone else. */
+const active_sql = (requestor: 'requestor' | 'a.requestor'): string =>
+	`CASE split_part(${requestor}, ':', 1)
+		WHEN 'member' THEN EXISTS (SELECT 1 FROM sys_user m WHERE m.id = substr(${requestor}, 8) AND m.active)
+		WHEN 'api_key' THEN EXISTS (SELECT 1 FROM sys_api_key k WHERE k.id = substr(${requestor}, 9) AND k.revoked_at IS NULL)
+		ELSE true END`;
+/** A request's `requester_active` (`route.kernel.ts` `answerable` reads it). */
+export const REQUESTER_ACTIVE = active_sql('a.requestor');
+/** `answerable` of request `a`, for a write's own statement: the kernel's kinds, in SQL. */
+export const ANSWERABLE = `(NOT a.route ? '__fuselageReadGuards' AND split_part(a.requestor, ':', 1) IN (${RETURNING.map(literal).join(', ')}) AND ${REQUESTER_ACTIVE})`;
+
 /**
- * Unified eligibility predicate (isomorphic to `route.ts` `canApprove` & `isExactRequester`):
- * - Pending: non-requester (never previewed by requester) who can sign an unsatisfied gate, respecting `distinct_approvers`.
- * - ChangesRequested: exact requester with no active preview (`previewBy IS NULL`).
+ * Eligibility predicate for mutating records held by an open approval request:
+ * only the exact requester with no active preview (`previewBy IS NULL`) while the request is in `ChangesRequested`.
+ * Pending requests are never mutated directly; approvers must use `request_changes` first.
  */
-export const eligible = (team: string, id: string, ref: string, previewBy: string): string =>
-	`coalesce((a.state = 'Pending' AND ${id}::text IS NOT NULL
-			AND a.requestor <> ${ref} AND a.requestor_user IS DISTINCT FROM ${id}::text
-			AND (${previewBy}::text IS NULL OR (a.requestor <> ('member:' || ${previewBy}::text) AND a.requestor_user IS DISTINCT FROM ${previewBy}::text))
-			AND (NOT coalesce((a.route ->> 'distinct_approvers')::boolean, false)
-				OR (NOT EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(a.route -> '__fuselageGateSigners', '[]'::jsonb)) gs WHERE gs ? ${id}::text)
-					AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(a.route -> '__fuselagePriorSigners', '[]'::jsonb)) ps WHERE (ps -> 'signers') ? ${id}::text)))
-			AND EXISTS (SELECT 1 FROM jsonb_array_elements(${gates_sql(step_sql('a'))}) WITH ORDINALITY AS gate(g, ord)
-				WHERE (gate.g -> 'teams' ?| ARRAY(SELECT jsonb_array_elements_text(${team}::jsonb)) OR gate.g -> 'users' ? ${id}::text)
-				AND coalesce(jsonb_array_length(a.route -> '__fuselageGateSigners' -> (gate.ord - 1)::int), 0) < (gate.g ->> 'required')::int
-				AND NOT coalesce((a.route -> '__fuselageGateSigners' -> (gate.ord - 1)::int) ? ${id}::text, false)))
-			OR (a.state = 'ChangesRequested' AND ${previewBy}::text IS NULL AND a.requestor = ${ref}), false)`;
+export const eligible = (ref: string, previewBy: string): string =>
+	`coalesce(a.state = 'ChangesRequested' AND ${previewBy}::text IS NULL AND a.requestor = ${ref}, false)`;
 /**
  * Selects stored requests (list.ts `StoredRow`). `fus_approvals` is a ledger no migration may write, so its columns
  * keep the names they were created with (`state`, `collection`, `requestor`); every read of it gives them the engine's.
  */
 export const STORED = `SELECT id::text AS id,
-		(SELECT revision FROM approval_request WHERE id = fus_approvals.id) AS revision, state AS status, step, requestor AS requester, requestor_user AS "user", route, collection AS model, record,
+		(SELECT revision FROM approval_request WHERE id = fus_approvals.id) AS revision, state AS status, step, requestor AS requester, requestor_user AS "user", ${active_sql('requestor')} AS requester_active, route, collection AS model, record,
 		${record_op_sql('fus_approvals')} AS action, action AS verb, records, log, to_json(at)#>>'{}' AS at_text FROM fus_approvals`;

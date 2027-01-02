@@ -1,3 +1,4 @@
+import { isJsonList } from '@norbital-ai/store';
 import { Predicate, Schema } from 'effect';
 import type { Json } from '@norbital-ai/store';
 import { FieldSpec } from '@norbital-ai/store/kind';
@@ -19,7 +20,6 @@ export type {
 	RestorePreview,
 	RestoreSkip
 } from '@norbital-ai/ui';
-const jsonArray = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
 /** A row's resolved label and its kept translations: the engine answers them on every read level, related rows included. */
 export const RowLevelFields = {
 	$label: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -103,7 +103,7 @@ export function answered_rows(answer: Json | undefined, model?: string): readonl
 	return Object.entries<Json>(model === undefined ? answer : { [model]: answer }).flatMap(
 		([root, page]) => {
 			const rows = Predicate.isObject(page) && 'rows' in page ? page['rows'] : undefined;
-			return !jsonArray(rows)
+			return !isJsonList(rows)
 				? []
 				: rows.flatMap((row): AnsweredRow[] => {
 						const id = Predicate.isObject(row) && 'id' in row ? row['id'] : undefined;

@@ -81,7 +81,7 @@ writes `{ model, id }`. Cleared text writes `null`.
 	import TimeInput from './time-input.svelte';
 	import { presentation } from './registry.js';
 	import { code_height, PROBLEM } from './classes.js';
-	import { arcOf, isFile } from './kind.js';
+	import { arcOf, isFile, required } from './kind.js';
 	import { humanize } from '../text/messages.js';
 	import TimeRangeInput from './time-range-input.svelte';
 	import Picker from './picker.svelte';
@@ -349,7 +349,7 @@ writes `{ model, id }`. Cleared text writes `null`.
 		aria-invalid={invalid ? 'true' : undefined}
 	/>
 {:else if plan.editor === 'typed'}
-	<TypedInput {kind} {value} {on_change} {id} {disabled} {invalid} />
+	<TypedInput {kind} {value} {on_change} {id} {disabled} {invalid} locale={host.locale} />
 {:else if plan.editor === 'currency'}
 	<Combobox
 		{id}
@@ -373,6 +373,7 @@ writes `{ model, id }`. Cleared text writes `null`.
 			{id}
 			{disabled}
 			{invalid}
+			required={required(kind)}
 		/>
 	{:else}
 		<TimeInput
@@ -384,6 +385,7 @@ writes `{ model, id }`. Cleared text writes `null`.
 			{id}
 			{disabled}
 			{invalid}
+			required={required(kind)}
 		/>
 	{/if}
 {:else if plan.editor === 'period' && kind.kind === 'period'}
@@ -396,6 +398,7 @@ writes `{ model, id }`. Cleared text writes `null`.
 		{id}
 		{disabled}
 		{invalid}
+		required={required(kind)}
 	/>
 {:else if plan.editor === 'enumMany' && kind.kind === 'enum'}
 	<div class="flex flex-wrap gap-3" role="group" {id} aria-labelledby={labelledby}>

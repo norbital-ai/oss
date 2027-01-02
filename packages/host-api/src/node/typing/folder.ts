@@ -1,23 +1,32 @@
 /// <reference types="node" />
 // A workspace in a folder of this machine, as the type service is asked about it. Its packages are filed when they are
 // first seen, and again when what is installed has changed.
-import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+	closeSync,
+	constants as fsConstants,
+	existsSync,
+	openSync,
+	readFileSync,
+	realpathSync,
+	statSync
+} from 'node:fs';
 import {
 	lstat,
 	mkdir,
+	open,
 	readdir,
 	readFile,
-	rename,
+	realpath,
 	rm,
 	stat,
-	utimes,
-	writeFile
+	utimes
 } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, relative, resolve, sep } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Clock, Effect, Schema } from 'effect';
 import { NAMES_INDEX } from '../../typing.ts';
+import { write_whole } from '../write-whole.ts';
 import type { Source } from './client.ts';
 import { filePackages, packagesIn, PackageSet, RULE } from './packages.ts';
 import { TypingError, typingFailed } from './process.ts';
@@ -116,12 +125,10 @@ export const installed = Effect.fn('hostApi.types.installed')(function* (
 		try: async () => {
 			await mkdir(sets, { recursive: true });
 			await sweep(store, sets, set);
-			const next = `${file}.${randomUUID()}`;
-			await writeFile(next, JSON.stringify({ stamp, at, set }));
-			await rename(next, file);
 		},
 		catch: typingFailed
 	});
+	yield* write_whole(file, JSON.stringify({ stamp, at, set })).pipe(Effect.mapError(typingFailed));
 	return set;
 });
 
@@ -133,14 +140,52 @@ const MOST_BYTES = 64 * 1024 ** 2;
 const SETUP = ['.norbital/tsconfig.json', '.norbital/fuselage.d.ts'];
 /** Where a build of the workspace in `root` keeps what it was built from. */
 export const builtIn = (root: string) => join(root, '.norbital', 'bundle', 'workspace');
+const isContained = (realRoot: string, realTarget: string): boolean => {
+	const within = relative(realRoot, realTarget);
+	return within !== '' && within !== '..' && !within.startsWith(`..${sep}`) && !isAbsolute(within);
+};
+const isMissingFileError = (cause: unknown): boolean =>
+	cause !== null &&
+	typeof cause === 'object' &&
+	'code' in cause &&
+	(cause.code === 'ENOENT' || cause.code === 'ENOTDIR');
+const readContainedUtf8 = async (realRoot: string, root: string, rel: string): Promise<string> => {
+	const target = resolve(root, rel);
+	const realTarget = await realpath(target);
+	if (!isContained(realRoot, realTarget))
+		throw new TypingError({
+			reason: 'refused',
+			message: `Refused path escaping workspace root: ${rel}`
+		});
+	const handle = await open(target, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+	try {
+		return await handle.readFile('utf8');
+	} finally {
+		await handle.close();
+	}
+};
+const readContainedUtf8Sync = (workspace: string, rel: string): string | undefined => {
+	const target = resolve(workspace, rel);
+	if (!existsSync(target)) return undefined;
+	const realRoot = realpathSync(workspace);
+	const realTarget = realpathSync(target);
+	if (!isContained(realRoot, realTarget))
+		throw new TypingError({
+			reason: 'refused',
+			message: `Refused path escaping workspace root: ${rel}`
+		});
+	const fd = openSync(target, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+	try {
+		return readFileSync(fd, 'utf8');
+	} finally {
+		closeSync(fd);
+	}
+};
 /** The names index of the release built from `workspace`. */
 export const builtNames = (workspace: string) =>
 	Effect.try({
-		try: () =>
-			existsSync(join(workspace, NAMES_INDEX))
-				? readFileSync(join(workspace, NAMES_INDEX), 'utf8')
-				: undefined,
-		catch: typingFailed
+		try: () => readContainedUtf8Sync(workspace, NAMES_INDEX),
+		catch: (cause) => (cause instanceof TypingError ? cause : typingFailed(cause))
 	});
 /** Every file the compiler may read of the workspace in `root`, with the index of its names, which no folder holds. */
 export const workspaceFiles = Effect.fn('hostApi.types.files')(function* (
@@ -149,21 +194,49 @@ export const workspaceFiles = Effect.fn('hostApi.types.files')(function* (
 ) {
 	const read = yield* Effect.tryPromise({
 		try: async () => {
-			// the heavy and derived folders sit at the root, but for what a test run keeps in a `node_modules` of its own
-			const paths = SETUP.filter((path) => existsSync(join(root, path)));
+			const realRoot = await realpath(root);
+			const paths: string[] = [];
+			for (const setup of SETUP) {
+				const target = resolve(root, setup);
+				const entry = await lstat(target).catch((cause: unknown) => {
+					if (isMissingFileError(cause)) return undefined;
+					throw cause;
+				});
+				if (entry === undefined || entry.isSymbolicLink() || !entry.isFile()) continue;
+				const realTarget = await realpath(target);
+				if (isContained(realRoot, realTarget)) paths.push(setup);
+			}
 			for (const entry of await readdir(root, { withFileTypes: true }))
-				if (SKIPPED.has(entry.name)) continue;
+				if (SKIPPED.has(entry.name) || entry.isSymbolicLink()) continue;
 				else if (entry.isFile()) paths.push(entry.name);
 				else if (entry.isDirectory())
 					for (const inner of await readdir(join(root, entry.name), {
 						recursive: true,
 						withFileTypes: true
 					})) {
+						if (inner.isSymbolicLink() || !inner.isFile()) continue;
 						const path = relative(root, join(inner.parentPath, inner.name)).split(sep).join('/');
-						if (inner.isFile() && !path.includes('/node_modules/')) paths.push(path);
+						if (!path.includes('/node_modules/')) paths.push(path);
 					}
 			const texts = paths.filter((path) => TEXT.test(path)).sort(),
-				sizes = await Promise.all(texts.map(async (path) => (await stat(join(root, path))).size)),
+				sizes = await Promise.all(
+					texts.map(async (path) => {
+						const target = resolve(root, path);
+						const realTarget = await realpath(target);
+						if (!isContained(realRoot, realTarget))
+							throw new TypingError({
+								reason: 'refused',
+								message: `Refused path escaping workspace root: ${path}`
+							});
+						const info = await lstat(target);
+						if (info.isSymbolicLink() || !info.isFile())
+							throw new TypingError({
+								reason: 'refused',
+								message: `Refused non-regular file in workspace: ${path}`
+							});
+						return info.size;
+					})
+				),
 				bytes = sizes.reduce((sum, size) => sum + size, 0);
 			if (bytes > MOST_BYTES)
 				throw new TypingError({
@@ -171,10 +244,10 @@ export const workspaceFiles = Effect.fn('hostApi.types.files')(function* (
 					message: `The workspace holds ${Math.ceil(bytes / 1024 ** 2)} MB of source and JSON, and its types can be read of ${MOST_BYTES / 1024 ** 2} MB.`
 				});
 			return Promise.all(
-				texts.map(async (path) => [path, await readFile(join(root, path), 'utf8')] as const)
+				texts.map(async (path) => [path, await readContainedUtf8(realRoot, root, path)] as const)
 			);
 		},
-		catch: typingFailed
+		catch: (cause) => (cause instanceof TypingError ? cause : typingFailed(cause))
 	});
 	return new Map([...read, ...(names === undefined ? [] : [[NAMES_INDEX, names] as const])]);
 });
@@ -236,8 +309,8 @@ export const folderScripts = Effect.fn('hostApi.types.scripts')(function* (
 		const names = yield* builtNames(built);
 		if (names === undefined) return null;
 		const ambient = yield* Effect.tryPromise({
-			try: () => readFile(join(built, '.norbital/fuselage.d.ts'), 'utf8'),
-			catch: typingFailed
+			try: async () => readContainedUtf8(await realpath(built), built, '.norbital/fuselage.d.ts'),
+			catch: (cause) => (cause instanceof TypingError ? cause : typingFailed(cause))
 		});
 		// the index holds every type itself: the workspace's own files are not needed
 		types.set(NAMES_INDEX, names).set('.norbital/fuselage.d.ts', ambient);

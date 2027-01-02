@@ -10,6 +10,7 @@ import {
 	envoyName,
 	filesOf,
 	openingCatalogue,
+	picturesSeen,
 	projection,
 	senderAsides,
 	state as conversationState,
@@ -19,9 +20,10 @@ import {
 } from './context.ts';
 import { route } from './ingest.ts';
 import { given } from './json.ts';
+import { writeIn } from './language.ts';
 import { learnedWork, recentWork, workScope } from './learning.ts';
 import { AGENT_LIMITS } from './limits.ts';
-import { lookUp } from './lookup.ts';
+import { effortOf, lookUp } from './lookup.ts';
 import { listMemory, memoryOwner, memoryText } from './memory.ts';
 import { FIXED, NUDGE } from './replies.ts';
 import { inApp, TASK, type ConversationRow, type MessageRow } from './schema.ts';
@@ -34,12 +36,14 @@ import {
 } from './settings.ts';
 import { model_step } from './step.ts';
 import { catalogue, catalogueNote, JOBS, turnFacts } from './tools.ts';
-import type { CatalogueIndex } from './tools/types.ts';
+import { silentLines } from './tools/mcp.ts';
+import type { Catalogue, ToolContext } from './tools/types.ts';
 import { executeCalls } from './turn-calls.ts';
 import {
 	audienceOf,
 	buildToolContext,
 	newestSender,
+	personLanguage,
 	servedBy,
 	unheardEvents
 } from './turn-context.ts';
@@ -121,12 +125,12 @@ const limitOf = Effect.fnUntraced(function* (
 
 /** Whom the step serves and the transcript it goes on from; none when the turn may not serve them, or no further. */
 const serve = Effect.fnUntraced(function* (conv: ConversationRow, settings: AgentSettings) {
-	const { agent, id, state, work } = yield* Turn;
+	const { agent, id, turn, state, work } = yield* Turn;
 	const { config, store } = agent,
 		{ db, manifest } = config.engine;
 	// each job that finished since the last step says so once, at the end of the context (the cached
 	// prefix is unchanged)
-	for (const line of work.take()) yield* systemRow(line.text, line.meta);
+	for (const line of work.take()) yield* store.tellJob(id, turn, line);
 	state.as ??= (yield* newestSender(db, id, null))[0]?.as ?? null;
 	const sender = state.as,
 		authority = sender && (yield* agent.resolve(sender));
@@ -160,19 +164,35 @@ const stillOurs = ({ agent, id, turn }: Attended) =>
 	);
 /**
  * The catalogue as of the conversation's start (or its last checkpoint) is one note; a merge since is one more of what
- * changed, written when the conversation next runs.
+ * changed, written when the conversation next runs. An MCP server that does not answer keeps the line last told of it.
  */
 const tellCatalogue = Effect.fnUntraced(function* (
 	shown: readonly MessageRow[],
-	index: CatalogueIndex
+	{ index: lines }: Catalogue,
+	{ mcpTools }: ToolContext
 ) {
 	const before = shown
 		.flatMap(({ meta }) => (meta?.tag === 'note' ? (meta.catalogue ?? []) : []))
-		.at(-1);
-	const changes = catalogueNote(index, before?.index);
+		.at(-1)?.index;
+	const kept = Object.keys(silentLines(mcpTools)).flatMap((key) => {
+		const line = before?.[key];
+		return line === undefined ? [] : [[key, line] as const];
+	});
+	const index = { ...lines, ...Object.fromEntries(kept) },
+		changes = catalogueNote(index, before);
 	if (changes === undefined) return [];
 	return [yield* systemRow(changes, { tag: 'note', catalogue: { index } })];
 });
+
+/**
+ * The tokens the conversation's last call read, by its newest reply since a checkpoint: this model's provider caches, and
+ * holds them for the next. 0 where no reply says so.
+ */
+const readBefore = (shown: readonly MessageRow[], model: string): number => {
+	const meta = shown.findLast((row) => row.meta?.tag === 'reply')?.meta,
+		usage = meta?.tag === 'reply' ? meta.usage : undefined;
+	return usage?.model === model && (usage.cached ?? 0) > 0 ? (usage.context ?? 0) : 0;
+};
 
 /** The step's tools and the prefix its model calls share; a changed catalogue is told at the transcript's end. */
 const equip = Effect.fnUntraced(function* (
@@ -181,7 +201,7 @@ const equip = Effect.fnUntraced(function* (
 	brief: string | undefined
 ) {
 	const attended = yield* Turn;
-	const { ai, windows } = attended.agent.config;
+	const { ai } = attended.agent.config;
 	const { conv, authority, envoy } = served;
 	const catalog =
 		ai === undefined
@@ -202,16 +222,18 @@ const equip = Effect.fnUntraced(function* (
 	const toolset = yield* catalogue({ ...ctx, beforeCall: stillOurs(attended) });
 	const shown = projection(served.rows, conv),
 		added = [
-			...(yield* tellCatalogue(shown, toolset.index)),
-			...(yield* lookUp(served, shown, toolset))
+			...(yield* tellCatalogue(shown, toolset, ctx)),
+			...(yield* lookUp(served, shown, toolset, ctx.skills))
 		];
-	const told = [...shown, ...added],
+	attended.state.follows(readBefore(shown, conv.model));
+	const rows = [...served.rows, ...added],
+		told = [...shown, ...added],
 		opening = openingCatalogue(told);
 	const step: Step = {
 		...served,
 		ctx,
 		toolset,
-		rows: [...served.rows, ...added],
+		rows,
 		shown: told,
 		prefix: {
 			model: conv.model,
@@ -227,23 +249,40 @@ const equip = Effect.fnUntraced(function* (
 				catalogue: opening && text(opening)
 			}),
 			// one list for the conversation: its audience's direct tools and the host's
-			tools: toolset.direct.map(({ name, description, input }) => ({ name, description, input }))
+			tools: toolset.direct.map(({ name, description, input }) => ({ name, description, input })),
+			...given({ reasoning_effort: effortOf(ai, rows) })
 		},
-		window: windows?.[conv.model] ?? listed(model)?.context ?? AGENT_LIMITS.window
+		window: listed(model)?.context ?? AGENT_LIMITS.window
 	};
 	return step;
 });
 
-/** What closes the request, after everything the provider caches: the time, the person's own context, and the plan. */
-const closingNote = Effect.fnUntraced(function* ({ conv, authority, ctx, toolset }: Step) {
-	const { agent, state } = yield* Turn;
+/**
+ * What closes the request, after everything the provider caches: the time, the person's own context and language, and the
+ * plan.
+ */
+const closingNote = Effect.fnUntraced(function* (step: Step) {
+	const { conv, sender, authority, ctx, toolset, shown } = step;
+	const { agent, closed, state } = yield* Turn;
 	const { engine } = agent.config,
 		scope = state.steps === 0 ? workScope(ctx, agent.manifestHash) : undefined,
 		owner = ctx.inApp && !ctx.child ? memoryOwner(authority) : null;
+	const [language, notes] = yield* Effect.all(
+		[
+			personLanguage(engine, conv, sender),
+			owner === null ? Effect.undefined : listMemory(engine.db, owner)
+		],
+		{ concurrency: 'unbounded' }
+	);
 	const facts = [
 		turnFacts(engine, authority, ctx.bindings, ctx.tz),
 		scope === undefined ? undefined : yield* recentWork(ctx, scope, toolset.index),
-		owner === null ? undefined : memoryText(yield* listMemory(engine.db, owner))
+		notes && memoryText(notes),
+		picturesSeen(shown, state.files),
+		closed.length === 0
+			? undefined
+			: `A card closed unanswered when this message came. Not saved, not sent and no longer waiting: ${closed.join(', ')}.`,
+		language && writeIn(language)
 	];
 	return conversationState(conv, ctx.mode, facts.filter((fact) => fact !== undefined).join('\n'));
 });
@@ -252,7 +291,8 @@ const closingNote = Effect.fnUntraced(function* ({ conv, authority, ctx, toolset
 const ask = Effect.fnUntraced(function* (step: Step, note: string | undefined) {
 	const { agent, id, turn, state } = yield* Turn;
 	const { insert, messageStatement } = agent.store,
-		{ cut, files, lookedUp } = state;
+		{ cut, files } = state,
+		{ reasoning_effort: effort } = step.prefix;
 	const request = given({
 		messages: withStateNote(step.rows, step.conv, note, { continuing: cut !== null }),
 		// each stays where it is for the turn: the provider's cached prefix holds it
@@ -262,7 +302,7 @@ const ask = Effect.fnUntraced(function* (step: Step, note: string | undefined) {
 				: files.map(({ mime, bytes, name, call }) => given({ mime, bytes, name, call })),
 		continuation: cut?.continuation,
 		// thinking with a picture in view goes round its doubtful marks for most of a minute and reads them no better
-		reasoning_effort: files.length > 0 && lookedUp.effort === 'low' ? 'none' : lookedUp.effort
+		reasoning_effort: files.length > 0 && effort === 'low' ? 'none' : effort
 	});
 	state.steps++;
 	// the chat shows the assistant is on it while the model writes: a pending reply is silence the sender would read as being ignored

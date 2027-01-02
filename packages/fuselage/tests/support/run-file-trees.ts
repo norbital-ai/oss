@@ -14,7 +14,7 @@ export const REPORT: Tree = {
 		'description: Monthly sales report',
 		'---',
 		'## Run',
-		'run_js { file: "report/scripts/report.js", args: ["/in/sales.csv", "/out/summary.json"] }'
+		'run_js { stored_script: "report/scripts/report.js", args: ["/in/sales.csv", "/out/summary.json"] }'
 	),
 	'scripts/report.js': lines(
 		"const fs = require('fs');",

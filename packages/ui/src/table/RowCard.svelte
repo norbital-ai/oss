@@ -40,7 +40,10 @@ record; it is not a `<button>`, so a row's own controls inside keep their tap.
 <div
 	role={opens ? 'button' : undefined}
 	tabindex={opens ? 0 : undefined}
-	class={['flex min-w-0 flex-1 flex-col justify-center gap-1 text-left', opens && 'cursor-pointer']}
+	class={[
+		'flex min-w-0 flex-1 flex-col justify-center gap-1 rounded-sm text-left transition-colors',
+		opens && 'cursor-pointer active:bg-accent/50'
+	]}
 	data-row-card
 	onclick={on_press}
 	onkeydown={(e) => {
@@ -55,12 +58,15 @@ record; it is not a `<button>`, so a row's own controls inside keep their tap.
 		>{/if}
 	{#if fields.length > 0}
 		<div
-			class="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs leading-4.5 [&_[data-enum-list]]:flex-nowrap [&_[data-enum-value]]:h-auto [&_[data-enum-value]]:border-0 [&_[data-enum-value]]:bg-transparent [&_[data-enum-value]]:p-0 [&_[data-enum-value]]:font-normal"
+			class="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-4.5 [&_[data-enum-list]]:flex-nowrap [&_[data-enum-value]]:h-auto [&_[data-enum-value]]:border-0 [&_[data-enum-value]]:bg-transparent [&_[data-enum-value]]:p-0 [&_[data-enum-value]]:font-normal"
 		>
 			{#each opens ? fields.slice(0, 3) : fields as c, idx (c.field)}
-				{#if idx > 0}<span class="text-content-tertiary select-none" aria-hidden="true">·</span
-					>{/if}
-				<span class="inline-flex max-w-full min-w-0 items-baseline gap-1 whitespace-nowrap"
+				<span
+					class={[
+						'inline-flex max-w-full min-w-0 items-baseline gap-1 whitespace-nowrap',
+						idx > 0 &&
+							"before:mr-0.5 before:text-content-tertiary before:select-none before:content-['·']"
+					]}
 					><span class="sr-only">{c.label}</span>
 					{#if c.card_label}<span class="shrink-0 font-medium" aria-hidden="true"
 							>{c.card_label}</span

@@ -6,6 +6,7 @@ import type { ProviderDef } from '../abi.ts';
 import {
 	BadRequest,
 	chatProvider,
+	laterParts,
 	nothing,
 	PlatformError,
 	Unverified,
@@ -20,8 +21,8 @@ import { decode, decodeJson } from '../chat/http.ts';
 import { same, str } from '../util.ts';
 
 const API = 'https://slack.com/api';
+const LIMITED = new Set(['ratelimited', 'rate_limited']);
 const TRANSIENT = new Set([
-	'ratelimited',
 	'internal_error',
 	'fatal_error',
 	'service_unavailable',
@@ -90,13 +91,21 @@ const apiCall = async <A>(
 		`Slack ${method}: malformed answer`,
 		`Slack ${method}: response was not JSON`
 	);
-	if (!answer.ok)
+	if (!answer.ok) {
+		const error = answer.error ?? '';
 		throw new PlatformError(
 			`Slack ${method}: ${answer.error ?? response.status}`,
-			response.status >= 400 ? response.status : TRANSIENT.has(answer.error ?? '') ? 503 : 400,
+			response.status >= 400
+				? response.status
+				: LIMITED.has(error)
+					? 429
+					: TRANSIENT.has(error)
+						? 503
+						: 400,
 			undefined,
 			answer.error
 		);
+	}
 	return decode(schema, answer, `Slack ${method}: malformed result`);
 };
 
@@ -225,36 +234,38 @@ const platform: ChatPlatform<'history'> = {
 					unfurl_media: false,
 					...(ts === undefined ? {} : { thread_ts: ts })
 				});
-				const uploaded: { id: string; title: string }[] = [];
-				for (const file of files) {
-					const got = await apiCall(
-						host,
-						Upload,
-						botToken,
-						'files.getUploadURLExternal',
-						new URLSearchParams({ filename: file.name, length: String(file.bytes.byteLength) })
-					);
-					const response = await host.fetch(got.upload_url, {
-						method: 'POST',
-						headers: { 'content-type': file.mime },
-						body: file.bytes.slice()
-					});
-					if (response.status >= 400)
-						throw new PlatformError(`Slack file upload: ${response.status}`, response.status);
-					uploaded.push({ id: got.file_id, title: file.name });
-				}
-				if (uploaded.length > 0)
-					await apiCall(
-						host,
-						Schema.Unknown,
-						botToken,
-						'files.completeUploadExternal',
-						new URLSearchParams({
-							files: JSON.stringify(uploaded),
-							channel_id: channel,
-							...(ts === undefined ? {} : { thread_ts: ts })
-						})
-					);
+				await laterParts(async () => {
+					const uploaded: { id: string; title: string }[] = [];
+					for (const file of files) {
+						const got = await apiCall(
+							host,
+							Upload,
+							botToken,
+							'files.getUploadURLExternal',
+							new URLSearchParams({ filename: file.name, length: String(file.bytes.byteLength) })
+						);
+						const response = await host.fetch(got.upload_url, {
+							method: 'POST',
+							headers: { 'content-type': file.mime },
+							body: file.bytes.slice()
+						});
+						if (response.status >= 400)
+							throw new PlatformError(`Slack file upload: ${response.status}`, response.status);
+						uploaded.push({ id: got.file_id, title: file.name });
+					}
+					if (uploaded.length > 0)
+						await apiCall(
+							host,
+							Schema.Unknown,
+							botToken,
+							'files.completeUploadExternal',
+							new URLSearchParams({
+								files: JSON.stringify(uploaded),
+								channel_id: channel,
+								...(ts === undefined ? {} : { thread_ts: ts })
+							})
+						);
+				});
 				return { id: `${sent.channel}:${sent.ts}` };
 			},
 			async history(thread, since) {

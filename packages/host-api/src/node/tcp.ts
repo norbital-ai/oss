@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // Outbound TCP/TLS (`TcpPort`) over Node's sockets: the destination checked first (the public guard pins the resolved
-// addresses; the test kit's reaches this machine only), TLS verified against the endpoint's name.
+// addresses), TLS verified against the endpoint's name.
 import { Effect } from 'effect';
 import { connect as netConnect, isIP, type Socket } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
@@ -166,17 +166,4 @@ export const public_or_loopback_tcp_port: TcpPort = tcpOver((host, port) => {
 	return loopback !== undefined
 		? Effect.succeed({ hostname: loopback.address, addresses: [loopback] })
 		: public_destination(host, port);
-});
-
-/** Outbound TCP/TLS to this machine only (the test kit's fake servers); any other host is refused. */
-export const loopback_tcp_port: TcpPort = tcpOver((host) => {
-	const address = LOOPBACK[host];
-	return address === undefined
-		? Effect.fail(
-				new FacilityFailure({
-					kind: 'invalid',
-					message: 'The test host connects to this machine only.'
-				})
-			)
-		: Effect.succeed({ hostname: address.address, addresses: [address] });
 });

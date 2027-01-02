@@ -1,7 +1,8 @@
 <!--
 	The persistent record sheet the shell opens for `?record=<model>/<id|new>`. One `<Sheet>` frame stays mounted across
 	the whole tunneled record stack so navigating deeper or back never closes and reopens the panel or blinks the scrim,
-	while switching `memory="record:{top.model}"` glides cleanly to each representation's own persisted width preference.
+	and its persisted width and full-screen state stay keyed to the root page/route component (`memory`) rather than any
+	individual tunneled record's model/collection.
 -->
 <script lang="ts">
 	import { Sheet, ui_text } from '@norbital-ai/ui';
@@ -11,10 +12,16 @@
 	let {
 		ctx,
 		records,
+		memory,
+		instant = false,
 		on_close
 	}: {
 		ctx: ShellPageContext;
 		records: readonly { readonly model: string; readonly id: string; readonly approval?: string }[];
+		/** Root page/route component key under which this sheet's width and full-screen state persist. */
+		memory: string;
+		/** Paint immediately without an entry animation when booted directly onto a `?record=…` URL. */
+		instant?: boolean;
 		on_close: (depth: number) => void;
 	} = $props();
 
@@ -52,7 +59,8 @@
 	{/snippet}
 	<Sheet
 		open
-		memory={`record:${top.model}`}
+		{memory}
+		{instant}
 		leading={records.length > 1 ? backButton : undefined}
 		on_escape={() => {
 			if (records.length > 1) {

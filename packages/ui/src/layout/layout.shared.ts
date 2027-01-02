@@ -153,5 +153,5 @@ export const LAYOUT_INSET_CONTEXT = Symbol('layout.inset');
  */
 export const SCROLL_PORT_CONTEXT = Symbol('layout.scroll-port');
 export type ScrollPort = { readonly element: HTMLElement | null };
-/** Full-bleed chrome with its own vertical rhythm (`PageHeader`). */
+/** Full-bleed chrome with its own vertical rhythm (a page's header). */
 export const INSET_X_CLASS = 'px-4 sm:px-6';

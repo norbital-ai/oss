@@ -1,8 +1,8 @@
 // In-app smart throttle (`agent.triage`): holds visibly partial in-app Norbius chat bursts for at
 // most 3 s (once per burst) so multi-line messages arrive together before starting a turn.
-// Channel connections (WhatsApp, email, Slack, Discord, Telegram, etc.) use `ChannelTriage`
+// Channel connections (WhatsApp, email, Slack, Discord, Telegram, etc.) use `channelTriage`
 // (`conversations/triage.ts`) instead.
-import { Clock, Context, Effect, FiberSet, Layer, Option, RcMap, Schema, Semaphore } from 'effect';
+import { Clock, Context, Effect, FiberSet, Layer, Option, Schema } from 'effect';
 import { type DecisionRequest, uuidv7 } from '@norbital-ai/host-api';
 import type { Json } from '../../decl/values.ts';
 import type { Charged } from '../access/rate.ts';
@@ -24,7 +24,9 @@ import { Live, Manifest, RunHandlers, Turns, Wake } from '../services.ts';
 import { inserted, makeCommit } from './commit.ts';
 import { opened } from './conversation.sql.ts';
 import { personMessage } from './queue.ts';
+import { keyedSerial } from '../keyed-serial.ts';
 import { cachedAgentSettings } from './settings.ts';
+import { burstAction, burstStands, holdable } from './throttle.kernel.ts';
 import {
 	backstopChain,
 	burstSql,
@@ -33,7 +35,6 @@ import {
 	postCommit,
 	releaseChain
 } from './throttle.sql.ts';
-import { TurnHandlers } from './turns.ts';
 
 /** The durable run's name for in-app burst holds. */
 export const THROTTLE_RUN = 'agent.triage';
@@ -59,7 +60,7 @@ const BurstRow = Schema.Struct({
 	files: Schema.Boolean,
 	pending: Schema.Array(Schema.Struct({ id: Schema.String, ...said })),
 	earlier: Schema.Array(Schema.Struct({ role: Schema.NullOr(Schema.String), ...said })),
-	run: Schema.NullOr(Schema.Struct({ held: Schema.Boolean, due: Schema.Number }))
+	run: Schema.NullOr(Schema.Struct({ held: Schema.Boolean, due: Schema.NullOr(Schema.Number) }))
 });
 
 /** What a conversation's pending messages wait for; `decide` makes the one move each allows. */
@@ -75,18 +76,6 @@ type Burst =
 	  }
 	/** System 1 says whether its writer has finished: it is held, once, or answered. */
 	| { readonly _tag: 'Open'; readonly row: typeof BurstRow.Type };
-
-/** One holder per key at a time; a key's lock lives only while someone holds or waits for it. */
-export const keyedSerial = Effect.fn('SmartThrottle.keyedSerial')(function* () {
-	const locks = yield* RcMap.make({ lookup: (_key: string) => Semaphore.make(1) });
-	return {
-		serial:
-			(key: string) =>
-			<A, E, R>(work: Effect.Effect<A, E, R>) =>
-				Effect.scoped(RcMap.get(locks, key).pipe(Effect.flatMap((lock) => lock.withPermit(work)))),
-		keys: RcMap.keys(locks)
-	};
-});
 
 export const smartThrottle = Effect.fn('SmartThrottle.make')(function* () {
 	const manifest = yield* Manifest,
@@ -131,16 +120,17 @@ export const smartThrottle = Effect.fn('SmartThrottle.make')(function* () {
 	) {
 		const found = yield* db.one(BurstRow, burstSql(conversation));
 		const row = Option.getOrUndefined(found);
-		if (row === undefined || row.status === 'stopped' || row.pending.length === 0)
-			return { _tag: 'Over' } satisfies Burst;
-		const { run } = row;
-		if (run !== null && run.held && run.due - Date.parse(now) > 25)
-			return { _tag: 'Held' } satisfies Burst;
+		if (row === undefined) return { _tag: 'Over' } satisfies Burst;
+		const { status, run, files } = row;
+		const stands = burstStands(
+			{ stopped: status === 'stopped', pending: row.pending.length, run },
+			Date.parse(now)
+		);
+		if (stands !== 'Due') return { _tag: stands } satisfies Burst;
 		if (!(yield* inApp())) return { _tag: 'Complete', why: { throttled: false } } satisfies Burst;
-		// a running turn hears it at its next step; the panel's composer sends files and words in one message
-		if (ran || run?.held === true || row.status === 'running' || row.files)
-			return { _tag: 'Complete', why: { bound: true } } satisfies Burst;
-		return { _tag: 'Open', row } satisfies Burst;
+		return holdable({ held: ran || run?.held === true, running: status === 'running', files })
+			? ({ _tag: 'Open', row } satisfies Burst)
+			: ({ _tag: 'Complete', why: { bound: true } } satisfies Burst);
 	});
 
 	/** Asks System 1 whether the burst's writer has finished; answers the decision's event, and until when to hold. */
@@ -171,10 +161,11 @@ export const smartThrottle = Effect.fn('SmartThrottle.make')(function* () {
 		const decision = yield* askTriage(ai, request);
 		const took = (yield* Clock.currentTimeMillis) - asked,
 			bad = failed(decision),
-			partial = isPartialDecision(decision, bad);
+			partial = isPartialDecision(decision, bad),
+			action = burstAction(partial);
 		const event = {
 			...decisionEvent('triage', request, decision),
-			action: partial ? 'wait' : 'respond',
+			action,
 			verdicts: row.pending.map(() => (partial ? 'delay' : 'yes')),
 			pending: row.pending.length,
 			waits: 0
@@ -184,7 +175,10 @@ export const smartThrottle = Effect.fn('SmartThrottle.make')(function* () {
 			logs.write({ severity: bad ? 'warn' : 'info', event: 'decision.made', attributes: event })
 		).pipe(madeBy({ by: 'assistant', conversation, invocation: uuidv7() }));
 		const wait = Math.round(holdSeconds(decision, bad, HOLD_MAX_MS) * 1000);
-		return { event, until: partial ? new Date(Date.parse(now) + wait).toISOString() : null };
+		return {
+			event,
+			until: action === 'wait' ? new Date(Date.parse(now) + wait).toISOString() : null
+		};
 	});
 
 	const decide = Effect.fn('SmartThrottle.decide')(function* (conversation: string, ran: boolean) {
@@ -218,7 +212,7 @@ export const smartThrottle = Effect.fn('SmartThrottle.make')(function* () {
 			decide(conversation, held === true).pipe(
 				Effect.catch((error) =>
 					Effect.logWarning(error).pipe(
-						Effect.andThen(release(conversation)),
+						Effect.andThen(admit(conversation)),
 						Effect.as({ action: 'respond', failed: true })
 					)
 				)
@@ -241,8 +235,6 @@ export const smartThrottle = Effect.fn('SmartThrottle.make')(function* () {
 		inApp,
 		post,
 		release,
-		decided: FiberSet.awaitEmpty(decisions),
-		settled: Effect.andThen(FiberSet.awaitEmpty(decisions), FiberSet.awaitEmpty(started)),
 		handlers: { [THROTTLE_RUN]: run }
 	};
 });
@@ -256,7 +248,7 @@ export const SmartThrottleLive = Layer.effect(
 	SmartThrottle,
 	Effect.gen(function* () {
 		const api = yield* smartThrottle();
-		yield* (yield* TurnHandlers).release(api.release);
+		yield* (yield* Turns).on_release(api.release);
 		yield* (yield* RunHandlers).register(api.handlers);
 		return api;
 	})

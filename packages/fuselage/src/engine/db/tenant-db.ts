@@ -31,8 +31,9 @@ export type SqlReadCaptureService = {
 };
 /** Set on the work a generation owes its database, so its own statements do not wait for it. */
 const SqlOwed = Context.Reference<boolean>('fuselage/SqlOwed', { defaultValue: () => false });
-/** The people, sessions, connections, teams and settings a statement writes; one that only reads them (a notice's recipients) names none. */
-const WRITTEN = /\b(?:INTO|UPDATE|DELETE FROM)\s+"?sys_(user|session|integration|team|config)\b/gi;
+/** The people, sessions, connections, teams, settings and approvals a statement writes; one that only reads them (a notice's recipients) names none. */
+const WRITTEN =
+	/\b(?:INTO|UPDATE|DELETE FROM)\s+"?(?:sys|fus)_(user|session|integration|team|config|approvals)\b/gi;
 /** A database touched this recently is taken as still awake, so one more read costs no wake. */
 const AWAKE_MILLIS = 5 * 60_000;
 export const SqlReadCapture = Context.Reference<SqlReadCaptureService | undefined>(
@@ -61,6 +62,8 @@ export type TenantDbShape = RawDb & {
 	readonly teamWrites: () => number;
 	/** How many writing statements on `sys_config` have finished, so cached runtime settings refresh. */
 	readonly configWrites: () => number;
+	/** How many writing statements on `fus_approvals` have finished, so the records a person may decide are read again. */
+	readonly approvalWrites: () => number;
 	/**
 	 * How many writing statements have finished, as `identityWrites` counts them: read before a read, it tells whether
 	 * anything this generation wrote could have changed what that read saw.
@@ -128,7 +131,8 @@ export class TenantDb extends Context.Service<TenantDb, TenantDbShape>()('fusela
 			identity = 0,
 			integrations = 0,
 			teams = 0,
-			configs = 0;
+			configs = 0,
+			approvals = 0;
 		const turn = Semaphore.makeUnsafe(1);
 		let laneState: DbLaneState = createDbLaneState();
 		const bgQueue: Deferred.Deferred<void>[] = [];
@@ -228,6 +232,7 @@ export class TenantDb extends Context.Service<TenantDb, TenantDbShape>()('fusela
 				if (written.has('integration')) integrations++;
 				if (written.has('team')) teams++;
 				if (written.has('config')) configs++;
+				if (written.has('approvals')) approvals++;
 			});
 		const raw: RawDb = {
 			read: (statements) =>
@@ -292,6 +297,7 @@ export class TenantDb extends Context.Service<TenantDb, TenantDbShape>()('fusela
 			integrationWrites: () => integrations,
 			teamWrites: () => teams,
 			configWrites: () => configs,
+			approvalWrites: () => approvals,
 			writes: () => writes,
 			quietly: (work) =>
 				Effect.suspend(() => {

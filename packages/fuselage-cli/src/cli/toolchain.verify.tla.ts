@@ -1,28 +1,19 @@
 // Direct-import formal verification of production `toolchain.kernel.ts`.
-// Exhaustively verifies 4-tier package-manager precedence, lockfile-order independence,
-// and build bundler/AOT runtime gating across all input combinations.
-import {
-	LOCKFILE_NAMES,
-	detectPackageManager,
-	resolveBuildToolchain,
-	type BundlerKind,
-	type PackageManager
-} from './toolchain.kernel.ts';
+// Exhaustively verifies 4-tier package-manager precedence and lockfile-order independence. The lockfile names and the
+// install commands are each manager's own, written here and not read from the kernel.
+import { LOCKFILE_NAMES, detectPackageManager, type PackageManager } from './toolchain.kernel.ts';
 
-type Focus = 'pm' | 'build';
 type PmChoice = 'none' | 'bun' | 'pnpm' | 'npm' | 'yarn' | 'unknown';
 type LockBit = 'bun' | 'pnpm' | 'npm' | 'yarn';
 
-let focus: Focus = 'pm';
 let overrideChoice: PmChoice = 'none';
 let fieldChoice: PmChoice = 'none';
 let hasBunLock = false;
 let hasPnpmLock = false;
 let hasNpmLock = false;
 let hasYarnLock = false;
-let bundler: BundlerKind = 'vite';
-let aot = false;
-let isBun = false;
+/** The row of the tables below; they are walked beside one workspace alone, which says nothing about them. */
+let row = 0;
 
 const rawOverride = (choice: PmChoice): string | undefined => {
 	switch (choice) {
@@ -53,10 +44,40 @@ const rawField = (choice: PmChoice): string | undefined => {
 };
 
 const currentLockfiles = (): readonly string[] => [
-	...(hasBunLock ? [LOCKFILE_NAMES[0]] : []),
-	...(hasPnpmLock ? [LOCKFILE_NAMES[1]] : []),
-	...(hasNpmLock ? [LOCKFILE_NAMES[2]] : []),
-	...(hasYarnLock ? [LOCKFILE_NAMES[3]] : [])
+	...(hasBunLock ? ['bun.lock'] : []),
+	...(hasPnpmLock ? ['pnpm-lock.yaml'] : []),
+	...(hasNpmLock ? ['package-lock.json'] : []),
+	...(hasYarnLock ? ['yarn.lock'] : [])
+];
+
+/** The command that installs exactly what the lockfile holds; every manager installs anew with `install`. */
+const FROZEN: Readonly<Record<PackageManager, string>> = {
+	bun: 'install --frozen-lockfile',
+	pnpm: 'install --frozen-lockfile',
+	npm: 'ci',
+	yarn: 'install --immutable'
+};
+
+/** How a name may be written, and the manager it is. Anything else is no name, so the next choice decides. */
+const WRITTEN: readonly (readonly [raw: string, manager: PackageManager | undefined])[] = [
+	['npm', 'npm'],
+	['  NPM ', 'npm'],
+	['Yarn@4.5.0', 'yarn'],
+	['pnpm@', 'pnpm'],
+	['npm@11@12', 'npm'],
+	['', undefined],
+	['   ', undefined],
+	['@', undefined],
+	['@npm', undefined],
+	['npmx', undefined],
+	['npm 11', undefined],
+	['deno', undefined]
+];
+
+/** The files of a folder, and the manager they decide for: another file than the four decides nothing. */
+const FOLDERS: readonly (readonly [files: readonly string[], manager: PackageManager])[] = [
+	[['bun.lockb', 'yarn.lock.bak', 'package.json'], 'bun'],
+	[['package.json', 'yarn.lock'], 'yarn']
 ];
 
 const isValidPm = (choice: PmChoice): choice is PackageManager =>
@@ -72,48 +93,36 @@ const expectedPm = (): PackageManager => {
 	return 'bun';
 };
 
-export const switchFocus = (next: Focus) => {
-	if (focus === next) return;
-	focus = next;
+export const setOverride = (choice: PmChoice) => {
+	overrideChoice = choice;
+	row = 0;
+};
+
+export const setPackageManagerField = (choice: PmChoice) => {
+	fieldChoice = choice;
+	row = 0;
+};
+
+export const toggleLockfile = (lock: LockBit) => {
+	if (lock === 'bun') hasBunLock = !hasBunLock;
+	else if (lock === 'pnpm') hasPnpmLock = !hasPnpmLock;
+	else if (lock === 'npm') hasNpmLock = !hasNpmLock;
+	else hasYarnLock = !hasYarnLock;
+	row = 0;
+};
+
+export const readNextRow = () => {
 	overrideChoice = 'none';
 	fieldChoice = 'none';
 	hasBunLock = false;
 	hasPnpmLock = false;
 	hasNpmLock = false;
 	hasYarnLock = false;
-	bundler = 'vite';
-	aot = false;
-	isBun = false;
-};
-
-export const setOverride = (choice: PmChoice) => {
-	if (focus !== 'pm') return;
-	overrideChoice = choice;
-};
-
-export const setPackageManagerField = (choice: PmChoice) => {
-	if (focus !== 'pm') return;
-	fieldChoice = choice;
-};
-
-export const toggleLockfile = (lock: LockBit) => {
-	if (focus !== 'pm') return;
-	if (lock === 'bun') hasBunLock = !hasBunLock;
-	else if (lock === 'pnpm') hasPnpmLock = !hasPnpmLock;
-	else if (lock === 'npm') hasNpmLock = !hasNpmLock;
-	else hasYarnLock = !hasYarnLock;
-};
-
-export const setBuildConfig = (nextBundler: BundlerKind, nextAot: boolean, nextIsBun: boolean) => {
-	if (focus !== 'build') return;
-	bundler = nextBundler;
-	aot = nextAot;
-	isBun = nextIsBun;
+	if (row < WRITTEN.length - 1) row += 1;
 };
 
 /** `detectPackageManager` obeys exact 4-tier precedence and returns matching non-empty install commands. */
 export const packageManagerPrecedenceExact = () => {
-	if (focus !== 'pm') return true;
 	const spec = detectPackageManager({
 		override: rawOverride(overrideChoice),
 		packageManagerField: rawField(fieldChoice),
@@ -121,18 +130,36 @@ export const packageManagerPrecedenceExact = () => {
 	});
 	const expected = expectedPm();
 	if (spec.pm !== expected) return false;
-	if (spec.frozenInstallArgs.length === 0 || spec.installArgs.length === 0) return false;
-	if (expected === 'npm') return spec.frozenInstallArgs[0] === 'ci';
-	if (expected === 'yarn')
-		return spec.frozenInstallArgs[0] === 'install' && spec.frozenInstallArgs[1] === '--immutable';
 	return (
-		spec.frozenInstallArgs[0] === 'install' && spec.frozenInstallArgs[1] === '--frozen-lockfile'
+		spec.frozenInstallArgs.join(' ') === FROZEN[expected] &&
+		spec.installArgs.join(' ') === 'install'
+	);
+};
+
+/** A manager is known by its name however it is written, and a name that is none leaves the lockfile to decide. */
+export const aManagerIsKnownByItsName = () => {
+	const [raw, manager] = WRITTEN[row] ?? [];
+	return (
+		raw !== undefined &&
+		detectPackageManager({ override: raw, packageManagerField: 'pnpm', lockfiles: [] }).pm ===
+			(manager ?? 'pnpm') &&
+		detectPackageManager({ packageManagerField: raw, lockfiles: ['yarn.lock'] }).pm ===
+			(manager ?? 'yarn')
+	);
+};
+
+/** Only the four managers' own lockfiles are looked for, and another file decides nothing. */
+export const onlyKnownLockfilesDecide = () => {
+	const [files, manager] = FOLDERS[row % FOLDERS.length] ?? [];
+	return (
+		LOCKFILE_NAMES.join() === 'bun.lock,pnpm-lock.yaml,package-lock.json,yarn.lock' &&
+		files !== undefined &&
+		detectPackageManager({ lockfiles: files }).pm === manager
 	);
 };
 
 /** Lockfile detection is deterministic regardless of directory listing order. */
 export const packageManagerOrderIndependent = () => {
-	if (focus !== 'pm') return true;
 	const forward = currentLockfiles();
 	const reversed = [...forward].reverse();
 	const a = detectPackageManager({
@@ -150,15 +177,4 @@ export const packageManagerOrderIndependent = () => {
 		a.frozenInstallArgs.join('\0') === b.frozenInstallArgs.join('\0') &&
 		a.installArgs.join('\0') === b.installArgs.join('\0')
 	);
-};
-
-/** `resolveBuildToolchain` permits `vite` anywhere, gates `--bundler=bun` and `--aot` strictly to Bun, and explains refusals. */
-export const buildToolchainSoundness = () => {
-	if (focus !== 'build') return true;
-	const decision = resolveBuildToolchain({ bundler, aot, isBun });
-	const requiresBun = bundler === 'bun' || aot;
-	if (requiresBun && !isBun) {
-		return !decision.ok && decision.message.length > 0;
-	}
-	return decision.ok && decision.bundler === bundler && decision.emitAot === aot;
 };

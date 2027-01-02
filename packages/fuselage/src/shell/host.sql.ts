@@ -19,9 +19,3 @@ export const agentConfigSql = (): Sql => ({
 	text: "SELECT value FROM sys_config WHERE key = 'agent'",
 	params: []
 });
-
-/** The member an integration instance belongs to, none for the workspace's own. */
-export const instanceOwnerSql = (instance: string): Sql => ({
-	text: 'SELECT owner::text AS owner FROM sys_integration WHERE id = $1',
-	params: [instance]
-});

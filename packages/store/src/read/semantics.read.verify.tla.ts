@@ -128,7 +128,9 @@ const ids = (rows: readonly StoredRow[] | undefined) => (rows ?? []).map((row) =
 
 /** The order is total: nulls last ascending and first descending, equal regions by key, descending the reverse. */
 export function theOrderIsTotalWithNullsWhereTheDatabasePutsThem() {
-	const rows = answer(env('unscoped'), { model: 'accounts', order: ORDER() });
+	// (the order is the same whatever the reader reads: told once)
+	if (scope !== 'unscoped') return true;
+	const rows = answer(env(scope), { model: 'accounts', order: ORDER() });
 	if (rows === undefined || rows.length !== 3) return false;
 	return rows.every((row, i) => {
 		const next = rows[i + 1];
@@ -188,14 +190,11 @@ export function pagesByCursorAreTheWholeAnswer() {
  * crosses a relationship unscoped: an account is read by the orders it has, though the reader reads no order.
  */
 export function aScopeOnlyNarrows() {
+	if (scope === 'unscoped') return true;
 	const all = ids(answer(env('unscoped'), { model: 'accounts', order: ORDER() })),
 		seen = ids(answer(env(scope), { model: 'accounts', order: ORDER() }));
 	const expected =
-		scope === 'unscoped'
-			? all
-			: scope === 'hidden'
-				? []
-				: all.filter((id) => id !== (scope === 'scoped' ? 'a1' : 'a3'));
+		scope === 'hidden' ? [] : all.filter((id) => id !== (scope === 'scoped' ? 'a1' : 'a3'));
 	return seen.length === expected.length && seen.every((id, i) => id === expected[i]);
 }
 

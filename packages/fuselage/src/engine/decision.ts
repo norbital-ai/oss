@@ -1,8 +1,7 @@
 // Structured decisions: one schema at each boundary and one persisted event per call; the host meters at its facility.
-import { Clock, Context, Effect, Layer, Predicate, Result, Schema } from 'effect';
+import { Clock, Context, Effect, Predicate, Result, Schema } from 'effect';
 import * as EffectArray from 'effect/Array';
 import type { Json } from '../decl/values.ts';
-import type { DecisionEntry, DecisionQuestion, DecisionState } from '../decl/runtime/facilities.ts';
 import {
 	answer_criteria,
 	DECISION_CALL_MS,
@@ -17,8 +16,8 @@ import { type Authority, type Bindings, type FacilityError, port_failure } from 
 import type { EngineManifest } from './manifest.ts';
 import { type TenantDbShape } from './db/tenant-db.ts';
 import { Origin, madeBy } from './log.ts';
-import { Ai, Logs } from './ports.ts';
-import { Decisions, type DecisionUse, type ReadsShape, type ShapeOf } from './services.ts';
+import type { Ai, Logs } from './ports.ts';
+import type { DecisionUse, ReadsShape, ShapeOf } from './services.ts';
 import { catalog_of } from './access/pred.ts';
 import { exposed, grantedArms, queriesOf } from './access/authority.ts';
 import { clip } from './agent/schema.ts';
@@ -46,7 +45,6 @@ import {
 	storedFilesSql
 } from './decision.sql.ts';
 
-export type { DecisionEntry, DecisionQuestion, DecisionState };
 /** Every `FileRef` id a value names. */
 const fileIds = (value: unknown): readonly string[] =>
 	isFileRef(value) ? [value.id] : extractFileRefIds(value);
@@ -169,14 +167,6 @@ export const decide = Effect.fn('Decisions.decide')(function* (
 	).pipe(madeBy({ ...origin, invocation }));
 	return yield* Effect.fromResult(result);
 });
-export const DecisionsLive = Layer.effect(
-	Decisions,
-	Effect.gen(function* () {
-		const ports = { ai: yield* Ai, logs: yield* Logs };
-		return Decisions.of({ decide: (use, request) => decide(ports, use, request) });
-	})
-);
-
 /** Who reads or writes a stored file, and how: the caller's authority and reader. */
 type FileReader = {
 	manifest: EngineManifest;

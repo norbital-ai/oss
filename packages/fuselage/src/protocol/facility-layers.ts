@@ -1,4 +1,4 @@
-// The facilities' Promise ABI adapters as engine services: every host (HOST_API, the test engine) composes the same.
+// The facilities' Promise ABI adapters as engine services.
 import { Layer } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { audit_from_abi } from '../engine/audit.ts';

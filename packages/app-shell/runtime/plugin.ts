@@ -25,6 +25,7 @@ type NorbitalShellPlugin = {
 	): Promise<PluginListenerHandle>;
 	startNotices(options: { url: string }): Promise<void>;
 	stopNotices(): Promise<void>;
+	setAppearance(options: { dark: boolean }): Promise<void>;
 };
 
 export const NorbitalShell = registerPlugin<NorbitalShellPlugin>('NorbitalShell');

@@ -307,22 +307,38 @@ const CASES: readonly (readonly [
 	[
 		'a record waiting for two teams',
 		'act',
-		refused('locked', 'Under approval: Finance or Legal may change it.', {
+		refused(
+			'locked',
+			'Under approval: nobody may change it until it is decided. Finance or Legal may request changes.',
+			{ data: { request_id: KEY }, values: { approvers: 'Finance\nLegal' } }
+		),
+		'ActRefused',
+		[
+			'This record is waiting for approval and cannot be changed until that is decided. Finance or Legal can request changes.',
+			'此记录正在等待审批，审批完成前无法修改。Finance或Legal可以要求修改。'
+		]
+	],
+	[
+		'a record sent back to who asked',
+		'act',
+		refused('locked', 'Under approval: changes were requested, and only Ada may make them.', {
 			data: { request_id: KEY },
-			values: { who: 'Finance\nLegal' }
+			values: { who: 'Ada' }
 		}),
 		'ActRefused',
 		[
-			'This record is waiting for approval. Only Finance or Legal may change it until that is decided.',
-			'此记录正在等待审批。审批完成前，只有Finance或Legal可以修改。'
+			'Changes were requested on this record. Only Ada can make them.',
+			'此记录已被要求修改，只有Ada可以修改。'
 		]
 	],
 	[
 		'a record waiting for approval',
 		'act',
-		refused('locked', 'Under approval: its approvers or requester may change it.', {
-			data: { request_id: KEY }
-		}),
+		refused(
+			'locked',
+			'Under approval: nobody may change it until it is decided. Its approvers may request changes.',
+			{ data: { request_id: KEY } }
+		),
 		'ActRefused',
 		[
 			'This record is waiting for approval and cannot be changed until that is decided.',

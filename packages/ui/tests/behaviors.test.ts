@@ -2,7 +2,6 @@ import './dom.ts';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { expect, it } from 'vitest';
 import BehaviorsHarness from './behaviors-harness.svelte';
-import { move_item } from '../src/behaviors/index.js';
 
 function must<T>(value: T | null | undefined, label: string): T {
 	if (value === null || value === undefined) throw new Error(`Expected ${label}`);
@@ -85,10 +84,4 @@ it('composes disclosure, selection (click/Shift/Cmd), roving focus, typeahead, r
 
 	await unmount(view);
 	target.remove();
-});
-
-it('move_item reorders cleanly without mutating the source array', () => {
-	const src = ['a', 'b', 'c', 'd'];
-	expect(move_item(src, 0, 2)).toEqual(['b', 'c', 'a', 'd']);
-	expect(src).toEqual(['a', 'b', 'c', 'd']);
 });

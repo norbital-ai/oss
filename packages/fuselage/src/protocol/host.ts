@@ -8,24 +8,16 @@ import { FuselageError } from './errors.ts';
 import { AgentCallTable, AgentTurns, fuselage_routes } from './http.ts';
 import { files_routes } from './files.ts';
 import { ImagePreviewsLive } from './image-previews.ts';
-import { hook_routes, integration_routes } from './integrations.ts';
 
 export type Handler<R = never> = (
 	request: HttpServerRequest.HttpServerRequest
 ) => Effect.Effect<Option.Option<HttpServerResponse.HttpServerResponse>, never, R>;
 type RouteRequirements =
 	| Effect.Services<ReturnType<typeof fuselage_routes>>
-	| Effect.Services<ReturnType<typeof files_routes>>
-	| Effect.Services<ReturnType<typeof integration_routes>>
-	| Effect.Services<ReturnType<typeof hook_routes>>;
-export const ORDER = ['hooks', 'shell', 'integrations', 'files', 'fuselage'] as const;
-export class FuselageHost extends Context.Service<
-	FuselageHost,
-	{
-		readonly handle: Handler;
-		readonly settled: Effect.Effect<void>;
-	}
->()('fuselage/FuselageHost') {}
+	| Effect.Services<ReturnType<typeof files_routes>>;
+export class FuselageHost extends Context.Service<FuselageHost, { readonly handle: Handler }>()(
+	'fuselage/FuselageHost'
+) {}
 
 /** Norbius belongs to the live workspace: in a preview environment (`ShellConfig.live`) every agent callable refuses. */
 const AgentCalls = Layer.effect(
@@ -43,7 +35,6 @@ export const FuselageHostLive = Layer.effect(
 	FuselageHost,
 	Effect.gen(function* () {
 		const shell = yield* ShellHandler;
-		const turns = yield* AgentTurns;
 		const requests = yield* FiberSet.make();
 		const context = yield* Effect.context<RouteRequirements>();
 		const open = yield* Ref.make(true);
@@ -60,9 +51,7 @@ export const FuselageHostLive = Layer.effect(
 			)
 		);
 		const handlers: readonly Handler<RouteRequirements>[] = [
-			hook_routes,
 			shell.handle,
-			integration_routes,
 			files_routes,
 			fuselage_routes
 		];
@@ -86,8 +75,7 @@ export const FuselageHostLive = Layer.effect(
 							return Option.none();
 						})
 					).pipe(Effect.flatMap(Fiber.join));
-				}),
-			settled: turns.settled
+				})
 		};
 	})
 ).pipe(

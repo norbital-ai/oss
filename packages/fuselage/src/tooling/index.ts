@@ -1,4 +1,4 @@
-// `@norbital-ai/fuselage/tooling`: the internals fuselage-cli (the compiler, the `fuselage` command and the test kit) builds on beside
+// `@norbital-ai/fuselage/tooling`: the internals fuselage-cli (the compiler and the `fuselage` command) builds on beside
 // Fuselage's public entries. First-party tooling only: no workspace or host imports it, and nothing here is a stable API.
 import * as uiZh from '@norbital-ai/ui/i18n-zh';
 import { use_framework_zh } from '../shell/i18n.ts';
@@ -11,11 +11,11 @@ export {
 	ROLES,
 	ROLE_NAMES,
 	file_re,
-	match_dir,
-	role_at
+	match_dir
 } from '../decl/layout.ts';
 export { layer_models } from '../decl/model.ts';
 export { split_model } from '../decl/model-data.ts';
+export type { Ops } from '../decl/where.ts';
 export {
 	DRIVERS,
 	allows_personal,
@@ -59,16 +59,11 @@ export {
 } from '../engine/write/pack.ts';
 export { pack_asset_loader } from '../engine/artifact/read.ts';
 export { call, serve_release } from '../node/host.ts';
-export { node_ports } from '../node/ports.ts';
 export { FieldsSchema } from '../protocol/public-page.ts';
 export { from_store } from '../protocol/errors.ts';
-export { response_error } from '../protocol/http.ts';
 export { page_chunk_key, route, type ShellManifest } from '../shell/nav.ts';
 export { preboot_script } from '../page/preboot.ts';
 export { framework_keys, is_native_locale } from '../shell/i18n.ts';
 // tooling reads every framework message (the compiler's message checks), Chinese included
 use_framework_zh(shellZh, uiZh);
 export { SYSTEM } from '../system/index.ts';
-export { KitInvalid, RunsFailed, TestEngine, test_engine } from './test-engine.ts';
-
-export { theme_css } from '../decl/theme.ts';

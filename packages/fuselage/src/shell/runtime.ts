@@ -118,6 +118,8 @@ export function shell_api(
 		readonly billing_paused?: () => void;
 		/** Refresh the owning snapshot client after a successful native mutation. */
 		readonly after_mutation?: () => Effect.Effect<void, { readonly message: string }>;
+		/** The language the page shows, sent with each message to Norbius. */
+		readonly locale?: () => string;
 	} = {}
 ): ShellApi {
 	let contract: string | undefined;
@@ -391,7 +393,6 @@ export function shell_api(
 		settings_op: (op: string, input: Json) =>
 			call(Schema.Json, 'POST', `${SHELL}/settings`, { op, input }),
 		alerts: () => call(WorkspaceAlertsState, 'GET', `${SHELL}/alerts`),
-		save_alerts: (next) => call(WorkspaceAlerts, 'POST', `${SHELL}/alerts`, next),
 		notification_channels: (member) =>
 			answered(
 				'sys_notification.preferences',
@@ -485,6 +486,7 @@ export function shell_api(
 			set_retention: (change) => setting(Retention, 'set_retention', change),
 			set_access: (change) => setting(AccessSettings, 'set_access', change),
 			set_theme: (change) => setting(Schema.NullOr(WorkspaceThemeData), 'set_theme', change),
+			set_alerts: (change) => setting(WorkspaceAlerts, 'set_alerts', change),
 			setSignup: (change) => setting(Schema.Struct({ open: Schema.Boolean }), 'setSignup', change),
 			set_automation_enabled: (input) =>
 				setting(SetAutomationEnabledResult, 'set_automation_enabled', input),
@@ -549,7 +551,8 @@ export function shell_api(
 					...(now === true ? { now } : {}),
 					...(attachments.length === 0 ? {} : { attachments: [...attachments] }),
 					...(mode === undefined ? {} : { mode }),
-					...(schedule === undefined ? {} : { schedule })
+					...(schedule === undefined ? {} : { schedule }),
+					...(options.locale === undefined ? {} : { locale: options.locale() })
 				}),
 			/** One panel attachment to `/__fuselage/files/sys_conversation.inputs`: its `FileRef`, or the refusal. */
 			upload: (file: File) =>
@@ -827,7 +830,12 @@ export function shell_fuselage(
 			catalog: boot.catalog,
 			read_catalog: boot.read_catalog,
 			operation_outputs: boot.operation_outputs,
-			describe: boot.visitor === null && boot.ai_unconfigured !== true,
+			describe:
+				boot.visitor === null &&
+				kiosk === null &&
+				boot.actor?.kind === 'member' &&
+				!boot.actor.external &&
+				boot.ai_unconfigured !== true,
 			...(options.messages === undefined ? {} : { messages: options.messages }),
 			...(f === undefined ? {} : { fetch: f }),
 			...(open_stream === undefined ? {} : { open_stream }),

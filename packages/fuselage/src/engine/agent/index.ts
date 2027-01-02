@@ -8,7 +8,7 @@
 // claimed turn stands on a queued platform run, `agent.turn`: once its generation has closed, the next one starts it
 // again at once, and `lease_turn` refuses what an older attempt still writes.
 import { sha256_hex } from '@norbital-ai/store';
-import { Clock, Context, Effect, FiberSet, Layer, Option, PubSub } from 'effect';
+import { Clock, Effect, FiberSet, Layer, Option, PubSub } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import type { Json } from '../../decl/values.ts';
 import { Audit } from '../audit.ts';
@@ -43,33 +43,32 @@ import {
 	Callables,
 	Facilities,
 	HostIdentity,
-	Links,
 	Live,
 	Manifest,
 	Reads,
 	RunEnds,
 	RunHandlers,
+	Turns,
 	Wake
 } from '../services.ts';
 import { attachmentsFor, file_attachments } from './attachments.ts';
 import { makeCommit } from './commit.ts';
-import { AgentDrains, type AgentConfig } from './config.ts';
+import type { AgentConfig } from './config.ts';
 import { makeConfirm } from './confirm.ts';
 import { makeConversationCommands } from './conversation-commands.ts';
 import { makeGuidePlanner } from './guide.ts';
 import { makeAgentLifecycle } from './lifecycle.ts';
 import { makeAgentStore } from './messages.ts';
 import { modelCatalog } from './models.ts';
-import { MessageQueue, messageQueue, SCHEDULED_RUN } from './queue.ts';
+import { messageQueue, SCHEDULED_RUN } from './queue.ts';
 import { makeRunningTurns, type RunningTurns } from './running-turns.ts';
 import { makeSystemTasks } from './system-tasks.ts';
 import type { Validators } from './tools.ts';
 import { makeAuthorityResolver, makeWorkspaceSkills } from './turn-context.ts';
 import { makeTurnRunner } from './turn.ts';
-import { TURN_RUN, TurnHandlers } from './turns.ts';
+import { TURN_RUN, viaOf } from './turns.ts';
 
-export { AgentDrains, type AgentEngine, type AgentHostConfig } from './config.ts';
-export { AGENT_LIMITS } from './limits.ts';
+export type { AgentEngine, AgentHostConfig } from './config.ts';
 export type { As } from './schema.ts';
 
 export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
@@ -77,10 +76,11 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 		{ db, manifest } = engine,
 		drivers = yield* Drivers,
 		logs = yield* Logs,
+		dispatch = yield* Turns,
 		transport = Option.getOrUndefined(yield* Effect.serviceOption(Transport));
 	const manifestHash = sha256_hex(JSON.stringify(manifest)),
 		authorities = new Authorities(manifest, manifestHash, { cache: 'compiled' }),
-		resolve = makeAuthorityResolver(config, authorities, db, engine.live.publish),
+		resolve = makeAuthorityResolver(authorities, db, engine.live.publish),
 		workspaceSkills = makeWorkspaceSkills(manifest, config.skill_files);
 	/** Sub-agent runs and the parent turns their reports start: detached from any one turn, ended with the service. */
 	const detached = yield* FiberSet.make<unknown, never>();
@@ -95,13 +95,13 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 	const validators: Validators = new WeakMap();
 
 	const now = config.bindings.pipe(Effect.map((bindings) => bindings.now)),
-		commit = makeCommit({ db, publish: engine.live.publish, announce: engine.announce });
+		commit = makeCommit({ db, publish: engine.live.publish, announce: engine.wake.at });
 	const begin = (id: string): Effect.Effect<void> =>
 		FiberSet.run(detached, turns.kick(id)).pipe(Effect.asVoid);
 	const store = makeAgentStore({
 		db,
 		commit,
-		announce: engine.announce,
+		announce: engine.wake.at,
 		now,
 		kick: begin,
 		manifest: engine.manifest,
@@ -111,10 +111,12 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 	const turns: RunningTurns = yield* makeRunningTurns({
 		queue,
 		run: (id, turn, options) => runTurn(id, turn, options),
+		attend: (id) =>
+			Effect.flatMap(store.conversation(id), (conv) => dispatch.drain(id, viaOf(conv))),
 		release: store.release,
-		ended: (id, reply) =>
+		ended: (id, reply, left) =>
 			Effect.andThen(
-				lifecycle.reportUp(id, reply).pipe(Effect.ignoreCause({ log: 'Warn' })),
+				lifecycle.reportUp(id, reply, left).pipe(Effect.ignoreCause({ log: 'Warn' })),
 				lifecycle.notifyDone(id, reply).pipe(Effect.ignoreCause({ log: 'Warn' }))
 			),
 		count: (running) => config.turns?.(running)
@@ -131,12 +133,12 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 		drain
 	});
 
-	// a turn running in any generation reads the stop at its next step; stopping it here tells its parent, once
+	// a turn running in any generation reads the stop at its next step; stopping it here tells its parent, once. One that
+	// had settled its conversation tells of its own end, and is left to
 	const stop = Effect.fn('Agents.stop')(function* (id: string) {
-		const wasRunning = yield* store.stop(id);
+		if (!(yield* store.stop(id))) return;
 		yield* turns.interrupt(id);
-		if (wasRunning)
-			yield* lifecycle.reportUp(id, null, true).pipe(Effect.ignoreCause({ log: 'Warn' }));
+		yield* lifecycle.reportUp(id, null, 'stopped').pipe(Effect.ignoreCause({ log: 'Warn' }));
 	});
 
 	const runtime = {
@@ -161,6 +163,7 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 
 	db.owe(lifecycle.resumeSettled);
 	db.owe(store.jobsDied);
+	db.owe(lifecycle.runJobsDied);
 	if (engine.runEnds !== undefined) {
 		const ends = yield* PubSub.subscribe(engine.runEnds);
 		const heard = PubSub.take(ends).pipe(
@@ -171,12 +174,12 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 	return {
 		queue,
 		post: queue.post,
+		schedule: queue.schedule,
 		revise: queue.revise,
 		restart: queue.restart,
 		dequeue: queue.remove,
 		reorder: queue.reorder,
 		start: store.start,
-		conversation: store.conversation,
 		transcript: store.transcript,
 		set_notify: store.set_notify,
 		...makeConversationCommands({ db, commit, ai, store, queue, turns, begin }),
@@ -184,7 +187,6 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 		drain,
 		kick,
 		stop,
-		settled: turns.settled,
 		park: stepping.park,
 		gaveUp: lifecycle.gaveUp,
 		turnRun: lifecycle.turnRun,
@@ -196,7 +198,8 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 	};
 });
 
-export const AgentsLive = Layer.effectContext(
+export const AgentsLive = Layer.effect(
+	Agents,
 	Effect.gen(function* () {
 		const manifest = yield* Manifest,
 			db = yield* TenantDb,
@@ -208,26 +211,22 @@ export const AgentsLive = Layer.effectContext(
 			wake = yield* Wake,
 			secrets = yield* Secrets,
 			notices = yield* WorkspaceNotices,
-			links = Option.getOrUndefined(yield* Effect.serviceOption(Links));
+			drivers = yield* Drivers;
 		const bulletin = host.nativeFeedback
 			? workspaceBulletin(db, (yield* SecureRandom.SecureRandom).uuidV7(), notices)
 			: undefined;
-		const linkTyping =
-			links === undefined
-				? undefined
-				: (integration: string, thread: string, on: boolean) =>
-						links.typing(integration, thread, on).pipe(Effect.ignoreCause({ log: 'Warn' }));
 		const api = yield* agents({
 			...host,
 			...(bulletin === undefined ? {} : { host_tools: bulletin.withFeedback(host.host_tools) }),
-			typing: host.typing ?? linkTyping,
+			typing: (integration, thread, on) =>
+				drivers.typing(integration, thread, on).pipe(Effect.ignoreCause({ log: 'Warn' })),
 			engine: {
-				identity: Option.getOrUndefined(yield* Effect.serviceOption(HostIdentity)),
+				identity: yield* HostIdentity,
 				manifest,
 				db,
 				live: yield* Live,
 				ai,
-				announce: wake.at,
+				wake,
 				calls: yield* Callables,
 				automations: yield* Automations,
 				read: (yield* Reads).run,
@@ -240,7 +239,7 @@ export const AgentsLive = Layer.effectContext(
 				web: yield* WebRead,
 				geo: yield* Geo,
 				browser: yield* Browser,
-				drivers: yield* Drivers,
+				drivers,
 				runEnds: yield* RunEnds,
 				stopRun: (yield* RunHandlers).stop,
 				guest: yield* GuestIsolates,
@@ -254,28 +253,22 @@ export const AgentsLive = Layer.effectContext(
 			bindings: Clock.currentTimeMillis.pipe(
 				Effect.map((now) => bindingsAt(now, manifest.workspace.tz))
 			),
-			announce: wake.at,
-			attachments: host.attachments ?? file_attachments(db, files, images),
-			media: { files, images }
+			attachments: file_attachments(db, files, images)
 		});
-		const turnHandlers = yield* TurnHandlers,
+		const turns = yield* Turns,
 			runHandlers = yield* RunHandlers;
-		yield* turnHandlers.register('Agent', api.drain);
-		yield* turnHandlers.tasks(api.task);
-		const handlers = {
-			[TURN_RUN]: (input: Json) =>
-				api.turnRun(input, (conversation, envoy) =>
-					turnHandlers.drain(conversation, envoy ? 'Envoy' : 'Agent')
-				),
-			[SCHEDULED_RUN]: api.queue.due
-		};
-		yield* runHandlers.register(handlers, {
-			[TURN_RUN]: { attempts: 3, backoff: '10s' },
-			[SCHEDULED_RUN]: { attempts: 3, backoff: '10s' }
-		});
-		return Context.make(Agents, { ...api, handlers }).pipe(
-			Context.add(AgentDrains, { drain: api.drain }),
-			Context.add(MessageQueue, api.queue)
+		yield* turns.register('Agent', api.drain);
+		yield* turns.on_task(api.task);
+		yield* runHandlers.register(
+			{
+				[TURN_RUN]: (input: Json) => api.turnRun(input, turns.drain),
+				[SCHEDULED_RUN]: api.queue.due
+			},
+			{
+				[TURN_RUN]: { attempts: 3, backoff: '10s' },
+				[SCHEDULED_RUN]: { attempts: 3, backoff: '10s' }
+			}
 		);
+		return api;
 	})
 );

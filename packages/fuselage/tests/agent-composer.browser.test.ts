@@ -990,6 +990,58 @@ it('says a question once when the heading of several repeats the first', async (
 	);
 });
 
+it('says how long the work took in the page’s language, not the browser’s', async () => {
+	const at = Date.parse('2027-01-01T22:44:59.000Z'),
+		rows: AgentRow[] = [
+			{
+				id: 'asked',
+				seq: 1,
+				role: 'user',
+				text: 'Who owes us?',
+				state: 'consumed',
+				tag: null,
+				at: new Date(at).toISOString()
+			},
+			{
+				id: 'looked',
+				seq: 2,
+				role: 'tool',
+				text: null,
+				state: null,
+				tag: null,
+				at: new Date(at).toISOString(),
+				tool: { name: 'data.read', behavior: {}, failed: false, args: '{}', ms: 1000 }
+			},
+			{
+				id: 'told',
+				seq: 3,
+				role: 'assistant',
+				text: 'Nobody.',
+				state: null,
+				tag: 'reply',
+				at: new Date(at + 1000).toISOString()
+			}
+		];
+	const took = async (zh: boolean) => {
+		let said = '';
+		await withPanel(
+			{ rows },
+			async (_, { target }) => {
+				const summary = () =>
+					target.querySelector('[data-role="steps"] summary')?.textContent?.trim() ?? '';
+				await expect.poll(summary).not.toBe('');
+				said = summary();
+			},
+			{},
+			{ zh }
+		);
+		return said;
+	};
+	// the two pages open in one browser, whose own language is neither's to follow
+	expect(await took(false)).toContain('Worked for 1s');
+	expect(await took(true)).toContain('耗时 1秒');
+});
+
 it('shows the current action and mounts the bounded technical list only on request', async () => {
 	const steps = Array.from({ length: 18 }, (_, index) => ({
 		id: `step-${index + 1}`,

@@ -4,7 +4,7 @@ import { describe, expect, it } from '@effect/vitest';
 import { Effect, Schema } from 'effect';
 import { NAMES_INDEX, type Authority } from '@norbital-ai/host-api';
 import { folderSources, installed, lang_tool } from '@norbital-ai/host-api/node';
-import { docs } from '../src/docs/index.ts';
+import { docs } from './support/docs.ts';
 import { OSS_MODULES, scriptChecker } from './support/script-checker.ts';
 
 const checker = scriptChecker();

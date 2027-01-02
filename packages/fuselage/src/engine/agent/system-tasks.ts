@@ -11,7 +11,7 @@ import type { Queue } from './queue.ts';
 import { TASK, type As } from './schema.ts';
 import { agentSettings, overTaskLimit } from './settings.ts';
 import { startedSql, steeredSql, workerSql } from './system-tasks.sql.ts';
-import { keyedSerial } from './throttle.ts';
+import { keyedSerial } from '../keyed-serial.ts';
 
 const IdRow = Schema.Struct({ id: Schema.String });
 

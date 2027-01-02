@@ -1,11 +1,12 @@
 // What an agent looks back at: this person's messages, their notes, and the messages of a connection.
+import { isJsonList, isJsonObject } from '@norbital-ai/store';
 import { Effect, Schema } from 'effect';
 import type { Json } from '../../../decl/values.ts';
 import { FuselageError } from '../../../protocol/errors.ts';
 import { confirmed_send } from '../../conversations/status.ts';
 import { lower_read } from '../../query/engine.ts';
 import { filesOf } from '../context.ts';
-import { given, isList, isObj } from '../json.ts';
+import { given } from '../json.ts';
 import { forget, memoryOwner, remember, searchMemory } from '../memory.ts';
 import { historyTool, memoryTool, readMessagesTool } from './definitions.ts';
 import { err, type Handling, type InputOf, ok, readQueries } from './helpers.ts';
@@ -20,12 +21,14 @@ export function bindHistory(x: ToolContext, add: AddTool): void {
 }
 
 type MemoryCall = InputOf<typeof memoryTool>;
-type MemoryChange = Extract<MemoryCall, { readonly save: unknown } | { readonly forget: unknown }>;
+type MemoryChange =
+	| { readonly save: NonNullable<MemoryCall['save']> }
+	| { readonly forget: NonNullable<MemoryCall['forget']> };
 
 const lookUp = Effect.fnUntraced(function* (
 	x: ToolContext,
 	owner: string,
-	asked: Exclude<MemoryCall, MemoryChange>
+	asked: Pick<MemoryCall, 'search' | 'created' | 'updated'>
 ) {
 	const { notes, ...rest } = yield* searchMemory(x.engine, owner, asked, x.bindings.tz);
 	return ok({
@@ -62,10 +65,12 @@ const changeNotes = Effect.fnUntraced(function* (x: ToolContext, asked: MemoryCh
 export function bindMemory(x: ToolContext, add: AddTool): void {
 	const owner = x.inApp && !x.child ? memoryOwner(x.authority) : null;
 	if (owner === null) return;
-	add(memoryTool, function* (asked) {
-		return 'save' in asked || 'forget' in asked
-			? yield* changeNotes(x, asked)
-			: yield* lookUp(x, owner, asked);
+	add(memoryTool, function* ({ save, forget, ...lookup }) {
+		if (save !== undefined && forget !== undefined)
+			return err('Give save or forget, each in a call of its own.');
+		if (save !== undefined) return yield* changeNotes(x, { save });
+		if (forget !== undefined) return yield* changeNotes(x, { forget });
+		return yield* lookUp(x, owner, lookup);
 	});
 }
 
@@ -99,7 +104,7 @@ type Message = typeof Listed.Type;
 
 /** What a message of another conversation says beside its own words: where it was said, its subject and its delivery. */
 const elsewhere = ({ conversation, integration, direction, email, delivery, error }: Message) => {
-	const subject = isObj(email) ? email['subject'] : undefined;
+	const subject = isJsonObject(email) ? email['subject'] : undefined;
 	return {
 		place: {
 			conversation: conversation ?? null,
@@ -108,7 +113,7 @@ const elsewhere = ({ conversation, integration, direction, email, delivery, erro
 		},
 		subject: typeof subject === 'string' ? { subject } : {},
 		outcome: given({
-			delivery: isList(delivery) && delivery.length > 0 ? delivery : undefined,
+			delivery: isJsonList(delivery) && delivery.length > 0 ? delivery : undefined,
 			error: error ?? undefined
 		})
 	};
@@ -147,7 +152,9 @@ const filesByMessage = Effect.fnUntraced(function* (
 		conversations.size === 0
 			? []
 			: yield* x.engine.db.rows(ConversationInputs, conversationInputsSql([...conversations]));
-	const inputs = rows.flatMap((row) => (isList(row.inputs) ? row.inputs.filter(isObj) : []));
+	const inputs = rows.flatMap((row) =>
+		isJsonList(row.inputs) ? row.inputs.filter(isJsonObject) : []
+	);
 	return Map.groupBy(inputs, ({ message }) => message);
 });
 

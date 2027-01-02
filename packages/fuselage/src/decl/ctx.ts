@@ -785,7 +785,7 @@ type WriteOutputs<W> = {
  * carry the observed revision, checked before commit (`ActConflict` when it moved). Dependent children nest in the parent's
  * write layers.
  *
- * Pages, automations (as their policies), model effects (as the writer), Norbius's scripts and the test kit write alike;
+ * Pages, automations (as their policies), model effects (as the writer) and Norbius's scripts write alike;
  * write callbacks, verdicts and syncs return theirs instead. A page's write may also answer `Running`.
  * @example
  * yield* ctx.update.orders([{ target: order, set: { notes } }], { key: `notes:${order.id}` });

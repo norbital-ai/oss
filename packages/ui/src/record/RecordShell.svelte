@@ -221,13 +221,14 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	import { humanize } from '../text/messages.js';
 	import { actOutcome, notify } from '../actions/outcome.js';
 	import ApprovalControls from '../approval/ApprovalControls.svelte';
+	import RequestChanges from '../approval/RequestChanges.svelte';
 	import {
 		HeldChanges,
 		provide_held_changes,
 		use_held_changes,
 		type Held
 	} from '../approval/changed.svelte.js';
-	import { approvalOf, approvalStatus, lockText, moveText } from '../approval/row.js';
+	import { approvalOf, approvalStatus, frozen, lockText, moveText } from '../approval/row.js';
 	import { matchesLock } from './lock.js';
 	import EmptyState from '../primitives/empty-state/EmptyState.svelte';
 	import Glyph from '../primitives/icon/Glyph.svelte';
@@ -588,6 +589,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			historical !== null &&
 			historical.incompatible.length === 0 &&
 			id !== undefined &&
+			!frozen(live) &&
 			fuselage.restore !== undefined
 	);
 	let previewOf = $state<number | null>(null);
@@ -895,6 +897,10 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 					: undefined
 			)
 		);
+	const recorded = new HeldChanges(
+		() => ctx,
+		() => (closedApproval?.records ?? []).filter((r) => (r.changes ?? []).length > 0)
+	);
 	// a field draws its change as it mounts, so what is left once the view stands is what it does not show; a request over
 	// several of these records may hold another's lines, which are not this view's to tell
 	const untold = new Debounced(() => {
@@ -1873,7 +1879,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 					{...props}
 					{...requested.open === undefined ? {} : { onclick: requested.open }}
 					type="button"
-					class="focus-visible:ring-ring/40 inline-flex shrink-0 rounded-badge outline-none focus-visible:ring-2 pointer-coarse:min-h-9 pointer-coarse:items-center"
+					class="hit-expand focus-visible:ring-ring/40 inline-flex shrink-0 rounded-badge outline-none focus-visible:ring-2"
 					aria-label={hint === stands ? stands : `${stands}. ${hint}`}
 					data-view="approval-badge"
 				>
@@ -1918,7 +1924,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 					{...props}
 					type="button"
 					onclick={openApprovalHistory}
-					class="focus-visible:ring-ring/40 inline-flex min-w-0 max-w-60 shrink-0 cursor-pointer rounded-badge outline-none focus-visible:ring-2 pointer-coarse:min-h-9 pointer-coarse:items-center"
+					class="hit-expand focus-visible:ring-ring/40 inline-flex min-w-0 max-w-60 shrink-0 cursor-pointer rounded-badge outline-none focus-visible:ring-2"
 					data-view="approval-outcome"
 					data-status={closedApproval.status}
 					data-action={approvalDecision?.move}
@@ -1953,8 +1959,13 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 
 {#snippet head()}
 	{#if headerSnippet !== undefined}
-		<div class="flex min-w-0 flex-nowrap items-center gap-2 overflow-hidden" data-record-head>
-			<div class="mr-auto flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+		<div
+			class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 @sm:flex-nowrap"
+			data-record-head
+		>
+			<div
+				class="mr-auto flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 @sm:flex-nowrap"
+			>
 				{@render headerSnippet()}
 				{@render requestBadge()}
 				{@render outcomeBadge()}
@@ -1970,8 +1981,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				>
 					{singular(fuselage, of)}
 				</span>{/if}
-			<div class="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap">
-				<div class="mr-auto flex min-w-0 flex-col gap-0.5">
+			<div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 @sm:flex-nowrap">
+				<div class="mr-auto flex min-w-0 flex-1 flex-col gap-0.5">
 					<div class="flex min-w-0 items-center gap-2">
 						{#if naming}<div
 								class="bg-muted h-5 w-40 animate-pulse rounded motion-reduce:animate-none"
@@ -1986,11 +1997,33 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 							>
 								{titled}
 							</h2>{/if}
-						{#if badge || icon}<Badge variant="outline" class="max-w-1/2" title={hint}>
-								{#if icon}<Icon {icon} class="size-3 shrink-0" />{/if}<span class="truncate">
-									{badge ?? ''}
-								</span>
-							</Badge>{/if}
+						{#if badge || icon}
+							{#if hint}
+								<Tooltip text={hint}>
+									{#snippet trigger({ props })}
+										<button
+											{...props}
+											type="button"
+											class="hit-expand focus-visible:ring-ring/40 inline-flex max-w-1/2 shrink-0 rounded-badge outline-none focus-visible:ring-2"
+										>
+											<Badge variant="outline" class="max-w-full">
+												{#if icon}<Icon {icon} class="size-3 shrink-0" />{/if}<span
+													class="truncate"
+												>
+													{badge ?? ''}
+												</span>
+											</Badge>
+										</button>
+									{/snippet}
+								</Tooltip>
+							{:else}
+								<Badge variant="outline" class="max-w-1/2">
+									{#if icon}<Icon {icon} class="size-3 shrink-0" />{/if}<span class="truncate">
+										{badge ?? ''}
+									</span>
+								</Badge>
+							{/if}
+						{/if}
 						{@render requestBadge()}
 						{@render outcomeBadge()}
 						{@render localDraftBadge()}
@@ -2171,7 +2204,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		{@const pendingSave = formText('saving')}
 		{@const saving = draft.pending ? pendingSave : idleSave}
 		<div
-			class="inline-flex shrink-0 items-center gap-2"
+			class="inline-flex max-w-full flex-wrap items-center justify-end gap-2"
 			role="group"
 			aria-label={msg(fuselage, 'record.editing')}
 		>
@@ -2232,7 +2265,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 					formText('create'))}
 		{@const pendingCreate = formText('saving')}
 		<div
-			class="inline-flex shrink-0 items-center gap-2"
+			class="inline-flex max-w-full flex-wrap items-center justify-end gap-2"
 			role="group"
 			aria-label={formText('create')}
 		>
@@ -2362,7 +2395,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 								{...props}
 								size="icon"
 								variant="ghost"
-								class="text-foreground/75 hover:text-foreground"
+								class="size-9 md:size-8 text-foreground/75 hover:text-foreground active:scale-[0.98] active:bg-muted"
 								hint={msg(fuselage, 'record.actions')}
 								aria-label={msg(fuselage, 'record.actions')}
 								aria-busy={recordActionBusy}
@@ -2469,12 +2502,12 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 {#snippet pastPill(state: Extract<HistoryScrub, { kind: 'loading' | 'snapshot' }>)}
 	<!-- a past revision is read-only; back to current is the live, editable record -->
 	<div
-		class="border-brand/25 bg-brand/10 text-brand-text flex w-fit max-w-full items-center gap-2 rounded-full border py-0.5 pr-1 pl-2.5 text-xs"
+		class="border-brand/25 bg-brand/10 text-brand-text flex w-fit max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-control border py-1 pr-1.5 pl-2.5 text-xs @sm:flex-nowrap @sm:rounded-full @sm:py-0.5 @sm:pr-1"
 		role="status"
 		data-record-past={state.revision}
 	>
 		<Glyph name="history" class="size-3.5 shrink-0" />
-		<span class="truncate">
+		<span class="min-w-0 truncate">
 			{#if state.kind === 'loading'}
 				{msg(fuselage, 'record.historyLoading')}
 			{:else}
@@ -2494,7 +2527,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			</Badge>{/if}
 		<button
 			type="button"
-			class="hover:bg-brand/15 focus-visible:ring-ring/40 shrink-0 rounded-full px-2 py-0.5 font-medium focus-visible:ring-2 focus-visible:outline-none"
+			class="hit-expand hover:bg-brand/15 active:bg-brand/25 focus-visible:ring-ring/40 shrink-0 rounded-full px-2 py-0.5 font-medium focus-visible:ring-2 focus-visible:outline-none"
 			data-record-back
 			onclick={() => pick(null)}
 		>
@@ -2502,7 +2535,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		</button>
 		{#if canRestore}<button
 				type="button"
-				class="bg-brand/15 hover:bg-brand/25 focus-visible:ring-ring/40 shrink-0 rounded-full px-2 py-0.5 font-medium focus-visible:ring-2 focus-visible:outline-none"
+				class="hit-expand bg-brand/15 hover:bg-brand/25 active:bg-brand/30 focus-visible:ring-ring/40 shrink-0 rounded-full px-2 py-0.5 font-medium focus-visible:ring-2 focus-visible:outline-none"
 				data-record-restore
 				onclick={() => {
 					previewOf = state.revision;
@@ -2588,7 +2621,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				</p>{/if}
 			<ul class="flex flex-col gap-2 text-sm" data-restore-changes>
 				{#each p.changes as c (c.field)}<li
-						class="grid grid-cols-[8rem_1fr] items-baseline gap-2"
+						class="grid grid-cols-1 items-baseline gap-x-2 gap-y-0.5 @sm:grid-cols-[8rem_1fr]"
 						data-restore-field={c.field}
 					>
 						<span class="text-muted-foreground truncate">{label(fuselage, of, c.field)}</span>
@@ -2622,7 +2655,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				</p>
 				<ul class="flex flex-col gap-1 text-xs" data-restore-skipped>
 					{#each p.skipped as c (c.field)}<li
-							class="grid grid-cols-[8rem_1fr] gap-2"
+							class="grid grid-cols-1 gap-x-2 gap-y-0.5 @sm:grid-cols-[8rem_1fr]"
 							data-restore-skip={c.field}
 							data-reason={c.reason}
 						>
@@ -2705,6 +2738,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		{@render historicalRecord(approvalSnapshot.current)}
 	{:else if closedApproval !== null && shownPast === null}
 		<EmptyState icon="lock" read="not_found" title={msg(fuselage, 'record.not_found')} />
+		<!-- the record is gone or not the viewer's to read: what its request changed, as the request keeps it -->
+		{#if recorded.rows.length > 0}<RequestChanges {ctx} held={recorded} model={of} />{/if}
 	{:else if mode !== 'create' && live === null && requests.loading}
 		{@render skeleton()}
 	{:else if shownPast === null && controller?.capabilities === null && fuselage.permitted_query !== undefined}
@@ -2795,7 +2830,10 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			{:else}{@render content()}{/if}
 		</fieldset>
 		{#if !proposing && closedApproval === null}<footer
-				class="sheet-bleed flex min-h-11 shrink-0 flex-nowrap items-center justify-end gap-2 border-t pt-1 md:min-h-12 md:pt-3"
+				class={[
+					'sheet-bleed flex min-h-11 shrink-0 flex-wrap items-center justify-end gap-x-2 gap-y-2 border-t pt-1 md:min-h-12 md:pt-3',
+					openRequest === null && '@sm:flex-nowrap'
+				]}
 				data-record-foot
 			>
 				<fieldset disabled={viewMode.kind === 'checkpoint'} class="contents">

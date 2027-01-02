@@ -49,12 +49,15 @@ every input (text, number, money, date, time, period, tags, file), a textarea's 
 select or combobox (`Combobox`, `Picker`, a place picker), filter chips and the
 toolbar search, and `Button` (`default` and `icon`; `lg` only for a lone call to action outside forms
 and toolbars, such as a kiosk). There are no other sizes: a caller sets a width, never a control's
-height, padding or font. On coarse pointers the shared minimum target is 36px.
+height, padding or font. On coarse pointers the shared minimum target is 36px, and the class `hit-expand` gives a
+smaller control a 44px target without changing its size.
 On phones the titled toolbar keeps New beside the title and puts tools below. A labelled
-`SegmentedControl` with at least three choices becomes a picker with the same values and counts.
+`SegmentedControl` with at least three choices becomes a picker with the same values and counts, and at any width so
+does one that does not fit its place.
 On a phone, boards page horizontally one full lane at a time, even with desktop `columns`.
 Jump directly with the lane heading or custom header tabs. Each lane keeps its own vertical scroll.
-Horizontal inline `Scroll` reels snap to each item on phones unless `snap={false}` is set for continuous content. Under touch
+Horizontal inline `Scroll` reels snap to each item on phones; set `snap="proximity"` to snap softly and `snap={false}` for
+continuous content. Under touch
 the card menu offers allowed moves and selection. Selecting a card reveals direct checkboxes.
 
 **Keep standalone fields together.** Generated forms and records collect unassigned fields and
@@ -72,7 +75,7 @@ large field alone keeps its section and does not repeat the section's title as i
 **One border per visual container.** A card never sits inside a card: `StructuredData` draws a card for each first-level
 block and flat ruled rows inside it. A disclosure opens and closes without moving anything above it; content that loads
 or grows on its own takes its height at once, and only a viewer's toggle animates height. A
-field is one control high: its reset or clear button is an adornment at the control's end, shown on
+field is one control high: its reset or clear button has a place of its own at the control's end, shown on
 hover or focus; a list cell's expand mark shows on its cell's hover or focus.
 
 **Datatypes in JSON Schema.** `StructuredData` (forms, tables and popover cells alike) picks a
@@ -87,7 +90,7 @@ another shape.
 that side of its trigger takes the other edge, and no popover grows taller than the room on its
 side (it scrolls), so it never covers its own trigger.
 
-**The cell owns the editor.** A child grid fits its rows, with a single inset shared by the value and its column label. The cell draws focus and indicates locked values. Use Enter or F2 to edit, Escape to cancel and arrows to move between selected cells. A mounted text field keeps native horizontal caret movement. Enter advances vertically and Shift+Enter moves up. Tab wraps across staged rows and leaves at the boundary. Links, menus, pickers and multiline editors keep their own controls.
+**The cell owns the editor.** A child grid fits its rows, with a single inset shared by the value and its column label. The cell draws focus and indicates locked values. Use Enter or F2 to edit, or a tap on the selected cell, Escape to cancel and arrows to move between selected cells. A mounted text field keeps native horizontal caret movement. Enter advances vertically and Shift+Enter moves up. Tab wraps across staged rows and leaves at the boundary. Links, menus, pickers and multiline editors keep their own controls.
 
 **Table columns stay stable and remembered.** `Table` delegates column widths, ordering, pinning,
 visibility and page size to `create_table_columns` (`@norbital-ai/ui/behaviors`). Initial natural

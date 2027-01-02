@@ -545,7 +545,7 @@ Representation Sheet (`Overview` rendered `SKILL.md` + linked plugin MCP servers
 			title: t('Custom skills'),
 			description:
 				scope === 'workspace'
-					? t('Skills authored in this workspace’s source under src/agent/skills/.')
+					? t('Skills authored in this workspace’s source at src/agent/skill/<name>/+skill.md.')
 					: t('Skills you authored or Norbius learned for your personal workflows.'),
 			...(scope === 'personal'
 				? { new: () => (createPersonalOpen = true) }
@@ -554,7 +554,9 @@ Representation Sheet (`Overview` rendered `SKILL.md` + linked plugin MCP servers
 							{
 								icon: 'lucide:code-2',
 								name: t('Create in Foundry'),
-								description: t('Author a workspace skill under src/agent/skills/ in Foundry.'),
+								description: t(
+									'Author a workspace skill at src/agent/skill/<name>/+skill.md in Foundry.'
+								),
 								run: () => on_navigate?.('/workspace/foundry')
 							}
 						]
@@ -581,7 +583,7 @@ Representation Sheet (`Overview` rendered `SKILL.md` + linked plugin MCP servers
 				icon="file"
 				title={t('No custom skills yet')}
 				hint={scope === 'workspace'
-					? t('Create a workspace skill under src/agent/skills/ in Foundry.')
+					? t('Create a workspace skill at src/agent/skill/<name>/+skill.md in Foundry.')
 					: t('Create a personal skill, or ask Norbius to remember a repeatable workflow.')}
 			>
 				{#if scope === 'personal'}

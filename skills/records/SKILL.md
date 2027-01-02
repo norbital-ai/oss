@@ -16,10 +16,10 @@ description: Protocol for record changes that are many, linked, held for approva
 
 Use only what is listed for the current actor, inside `run_js`.
 
-- Personal: `ctx.query.sys_user({ name: 'personal', … })` filtered to `ctx.actor.id`, then `ctx.update.sys_user` with that row's `id` and `revision` to change `name`, `time_zone` (IANA; null follows the workspace's) or `preferences`. Merge the current preferences when changing a key. Appearance is `light`, `dark` or `system`; locale is one of the workspace's languages (on the catalogue's personal line); sounds is a boolean.
+- Personal: `ctx.query.sys_user({ name: 'personal', … })` filtered to `ctx.actor.id`, then `ctx.update.sys_user([{ target: { id, revision }, set }])` to change `name`, `time_zone` (IANA; null follows the workspace's) or `preferences`. Merge the current preferences when changing a key. Appearance is `light`, `dark` or `system`; locale is one of the workspace's languages (on the catalogue's personal line); sounds is a boolean.
 - Personal notices: `await ctx.settings.notifications({ channel, on })` switches one channel: `email`, `sms`, or the id of a connection used for notifications. An administrator may add `member`. One with no `address` cannot go on. Email and mobile number change only on their account page, which verifies them.
-- Workspace display name: administrators read `sys_workspace`, then `ctx.update.sys_workspace` with `id`, `revision`, `set: { name }`.
-- Members (admin): read `sys_user`, then confirmed `ctx.update.sys_user` with `{ target: { id, revision }, set: { name?, email?, kind?, active?, admin?, team?, phone?, telegram?, slack?, discord? } }`. Updating `email` auto-sends verification (works when email is null); `email: null` cancels pending.
-- Workspace settings: `ctx.settings`; a `set_*` takes only what it changes. Interactive setup uses the listed connect form; check account state in the result. Resuming proves nothing.
+- Workspace display name: administrators read `sys_workspace`, then `ctx.update.sys_workspace` in the same form with `set: { name }`.
+- Members (admin): read `sys_user`, then confirmed `ctx.update.sys_user` in the same form with `set: { name?, email?, kind?, active?, admin?, team?, phone?, telegram?, slack?, discord? }`. Updating `email` auto-sends verification (works when email is null); `email: null` cancels pending.
+- Workspace settings: `ctx.settings`; a `set_*` takes only what it changes. Connections and other interactive setup: the capabilities skill.
 
-The personal grant lends no other member's row. Spending limits, secrets, API keys and billing stay in Settings, set by the administrator. `sys_config` and credentials are never editable. Impersonation uses the member's authority and keeps the administrator in the audit. Theme tokens belong to the authoring skill.
+The personal grant lends no other member's row. Spending limits, secrets, API keys and billing stay in Settings, set by the administrator. `sys_config` and credentials are never editable. Impersonation uses the member's authority and keeps the administrator in the audit.

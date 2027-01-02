@@ -453,6 +453,7 @@
 
 	{@const canUninstall = on_delete !== undefined && !readonly}
 	{@const held = id !== null && source !== null}
+	{@const hasSettings = id !== null && (on_manage !== undefined || details !== undefined)}
 	<!-- Disconnect ends what works: with `details` it waits at their foot, not beside the settings button -->
 	{@const acts =
 		(!readonly || snapshot.cta.action === 'manage' || snapshot.cta.action === 'continue') &&
@@ -466,8 +467,8 @@
 		data-connector={driver}
 		data-connector-phase={snapshot.phase}
 	>
-		<!-- one row at every width: what the card is, then what to do with it; the badge drops under the name before they part -->
-		<div class="flex min-w-0 items-start gap-3 p-4">
+		<!-- wide: one row; narrow (<@sm): actions drop into a subtle full-width footer so titles stay readable at 320px -->
+		<div class="flex min-w-0 flex-col gap-3 p-4 @sm:flex-row @sm:items-start">
 			<div class="flex min-w-0 flex-1 items-start gap-3">
 				<span
 					class="grid size-9 shrink-0 place-items-center rounded-control border border-border bg-background"
@@ -547,41 +548,46 @@
 				</Stack>
 			</div>
 
-			<div class="flex shrink-0 items-center gap-2">
-				{#if id !== null && (on_manage !== undefined || details !== undefined)}
-					<Button
-						variant="ghost"
-						size="icon"
-						hint={t('Settings')}
-						aria-label={t('Settings')}
-						aria-expanded={on_manage === undefined ? open : undefined}
-						class={open ? 'bg-surface-active' : undefined}
-						data-manage
-						onclick={toggleDetails}
-					>
-						<Icon name="lucide:settings-2" class="size-4" />
-					</Button>
-				{/if}
-				{#if acts}
-					<Button
-						variant={snapshot.cta.variant}
-						disabled={snapshot.cta.disabled ||
-							(snapshot.cta.action === 'install' && create === undefined)}
-						data-connector-action={snapshot.cta.action}
-						data-connect={snapshot.cta.action === 'connect' ||
-						snapshot.cta.action === 'reconnect' ||
-						snapshot.cta.action === 'retry' ||
-						snapshot.cta.action === 'install'
-							? ''
-							: undefined}
-						data-disconnect={snapshot.cta.action === 'disconnect' ? '' : undefined}
-						data-cancel-setup={snapshot.cta.action === 'cancel' ? '' : undefined}
-						onclick={() => runAction(snapshot.cta.action, displayName, effectiveProviders, source)}
-					>
-						{t(snapshot.cta.label)}
-					</Button>
-				{/if}
-			</div>
+			{#if hasSettings || acts}
+				<div
+					class="flex shrink-0 items-center gap-2 @max-sm:w-full @max-sm:justify-end @max-sm:border-t @max-sm:border-border/60 @max-sm:pt-3"
+				>
+					{#if hasSettings}
+						<Button
+							variant="ghost"
+							size="icon"
+							hint={t('Settings')}
+							aria-label={t('Settings')}
+							aria-expanded={on_manage === undefined ? open : undefined}
+							class={open ? 'bg-surface-active' : undefined}
+							data-manage
+							onclick={toggleDetails}
+						>
+							<Icon name="lucide:settings-2" class="size-4" />
+						</Button>
+					{/if}
+					{#if acts}
+						<Button
+							variant={snapshot.cta.variant}
+							disabled={snapshot.cta.disabled ||
+								(snapshot.cta.action === 'install' && create === undefined)}
+							data-connector-action={snapshot.cta.action}
+							data-connect={snapshot.cta.action === 'connect' ||
+							snapshot.cta.action === 'reconnect' ||
+							snapshot.cta.action === 'retry' ||
+							snapshot.cta.action === 'install'
+								? ''
+								: undefined}
+							data-disconnect={snapshot.cta.action === 'disconnect' ? '' : undefined}
+							data-cancel-setup={snapshot.cta.action === 'cancel' ? '' : undefined}
+							onclick={() =>
+								runAction(snapshot.cta.action, displayName, effectiveProviders, source)}
+						>
+							{t(snapshot.cta.label)}
+						</Button>
+					{/if}
+				</div>
+			{/if}
 		</div>
 
 		{#if held && pairing}

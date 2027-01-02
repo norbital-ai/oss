@@ -2,7 +2,7 @@
 import { decline, move } from '../conversations/store.ts';
 import { Chain } from '../write/sql.ts';
 import type { MessageCommit } from './commit.sql.ts';
-import { FIXED } from './replies.ts';
+import { CLOSED, FIXED } from './replies.ts';
 
 /** Closes the rows a step left open, of one turn (`of`) or of any. */
 export const unfinishedCommit = (conversation: string, of?: string): MessageCommit => {
@@ -24,8 +24,7 @@ export const unfinishedCommit = (conversation: string, of?: string): MessageComm
 /** Declines the cards a conversation still holds, or those of one `turn` that stopped. */
 export const declinePendingCommit = (id: string, turn?: string): MessageCommit => {
 	const chain = new Chain();
-	const reason =
-		turn === undefined ? 'A new turn started before approval.' : 'Stopped before approval.';
+	const reason = turn === undefined ? CLOSED.unanswered : CLOSED.stopped;
 	return { chain, source: decline(chain, id, reason, turn) };
 };
 

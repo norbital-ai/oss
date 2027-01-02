@@ -196,7 +196,34 @@ export function verifyHooksAndGuards(
 	if (needsRestore !== (hasCreate || hasLockedRestored)) {
 		guardBroken = true;
 	}
+	// one locked model among those restored is enough; an act that restores nothing needs no allowance
+	const restoring = (hasRestored: boolean) =>
+		needsRestoreTriggerContext({
+			hasRestored,
+			hasCreateWrite: hasCreate,
+			restoredModels: ['orders', 'lines'],
+			isModelLockedOrStateful: (model) => hasLockedRestored && model === 'lines'
+		});
+	if (restoring(true) !== (hasCreate || hasLockedRestored) || restoring(false)) {
+		guardBroken = true;
+	}
 }
+
+/** What follows a commit of each mode; `hit`: only where the act met an approval; `stands`: only a decision that stands. */
+const FOLLOWS: {
+	readonly [M in CommitModeKind]: {
+		readonly lock: boolean;
+		readonly effects: boolean | 'stands';
+		readonly outbox: boolean | 'hit';
+	};
+} = {
+	ordinary: { lock: true, effects: true, outbox: true },
+	sync: { lock: false, effects: true, outbox: true },
+	approval: { lock: true, effects: true, outbox: 'hit' },
+	resubmit: { lock: true, effects: true, outbox: true },
+	approvalDecision: { lock: true, effects: 'stands', outbox: false },
+	rollback: { lock: false, effects: false, outbox: false }
+};
 
 export function splitAndCascadeOrderingSound() {
 	return (
@@ -213,4 +240,19 @@ export function affectedClosureAndGuardsSound() {
 
 export function postCommitHooksIsolatedByMode() {
 	return !hookSafetyViolated && modeKind.length > 0;
+}
+
+/** Each mode is followed by exactly its own hooks: an ordinary write meets the approval lock and reaches the outbox. */
+export function eachModeIsFollowedByItsOwnHooks() {
+	const { lock, effects, outbox } = FOLLOWS[modeKind];
+	return ([true, false, undefined] as const).every((stands) =>
+		[true, false].every((hit) => {
+			const hooks = planPostCommitHooks({ kind: modeKind, stands }, hit);
+			return (
+				hooks.runApprovalLock === lock &&
+				hooks.queueEffects === (effects === 'stands' ? stands === true : effects) &&
+				hooks.queueSyncOutbox === (outbox === 'hit' ? hit : outbox)
+			);
+		})
+	);
 }

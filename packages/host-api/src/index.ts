@@ -26,25 +26,19 @@ export {
 	type SupportedHostApiVersion
 } from './version.ts';
 export { FIRST_PARTY_BUNFIG, FIRST_PARTY_PACKAGES } from './first-party.ts';
-export { HostApiFailure, HostDefect, HostFailure } from './failure.ts';
+export { HostApiFailure, HostFailure } from './failure.ts';
 export { ArtifactHeader, FounderAnswer, MintedSession, ReleaseFacts } from './answers.ts';
-export {
-	MigrationImpact,
-	MigrationStepImpact,
-	impact_lines,
-	impact_text,
-	step_name
-} from './migration-impact.ts';
-export { code_mail } from './code-mail.ts';
+export { MigrationImpact, impact_lines, impact_text, step_name } from './migration-impact.ts';
+export { code_mail, escapeHtml } from './code-mail.ts';
 export { is_off, off, type Off } from './off.ts';
 export { uuidv7, uuidv7_within } from './uuid.ts';
-export { client_page, MIME, type ClientPage } from './client.ts';
+export { zoned_cron } from './cron.ts';
+export { client_page, MIME } from './client.ts';
 export type { ArtifactPort, ArtifactStat, Release, Signal } from './ports.ts';
-export { conformance, type Check } from './conformance.ts';
 export * from './errors.ts';
 export { Port, provide_http, type HttpOptions, type Run } from './port.ts';
 export * from './db.ts';
-export { copiedBatch, copiedSql, db_error, param, parse, storedInstant } from './wire.ts';
+export { copiedSql, db_error, param, parse, storedInstant } from './wire.ts';
 export * from './logs.ts';
 export * from './audit.ts';
 export * from './authority.ts';
@@ -64,18 +58,10 @@ export * from './studio.ts';
 export * from './test-results.ts';
 export * from './host.ts';
 export * from './storage.ts';
-export {
-	DeadlineTimer,
-	scope_deadlines,
-	type DeadlineCompletion,
-	type DeadlineEntry
-} from './deadline-timer.ts';
+export { DeadlineTimer, scope_deadlines } from './deadline-timer.ts';
 export { model_schema } from './json-schema.ts';
+export { json_of_text } from './json-text.ts';
+export { model_input } from './tool-input.ts';
 export * from './system-1.ts';
-export {
-	document_converter,
-	document_ingester,
-	file_transformer,
-	type DocumentConverter
-} from './convert.ts';
+export { document_converter, document_ingester, file_transformer } from './convert.ts';
 export { tree_digest, tree_hash } from './digest.ts';

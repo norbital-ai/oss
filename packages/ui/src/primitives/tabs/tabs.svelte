@@ -64,7 +64,12 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 	import { cn, ui_text } from '../utils.js';
 	import { inset_reader } from '../../layout/inset.svelte.js';
 	import { INSET_X_CLASS } from '../../layout/layout.shared.js';
-	import { create_overflow, create_roving_focus, watch } from '../../behaviors/index.js';
+	import {
+		bind_active_indicator,
+		create_overflow,
+		create_roving_focus,
+		watch
+	} from '../../behaviors/index.js';
 	import OverflowTrigger from './overflow-trigger.svelte';
 	import TabPanel from './tab-panel.svelte';
 
@@ -175,7 +180,8 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 		<div
 			class={cn(
 				'flex w-full min-w-0 items-center gap-2',
-				leading && 'flex-wrap items-end',
+				(leading || trailing) && 'flex-wrap',
+				leading && 'items-end',
 				vertical && '@2xl:flex-col @2xl:items-stretch',
 				!hasInset() && [INSET_X_CLASS, vertical && '@2xl:pe-0']
 			)}
@@ -185,17 +191,38 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 				role="tablist"
 				aria-orientation={vertical ? 'vertical' : 'horizontal'}
 				{@attach strip.list}
+				{@attach bind_active_indicator({
+					active: () => active,
+					selector: ':scope > [data-state="active"]',
+					disabled: () => variant === 'chips' || strip.active_in_hidden
+				})}
 				{@attach landmarks?.anchor(landmark)}
 				{...roving.root_attrs()}
 				data-tabs-variant={variant}
 				class={cn(
 					'relative flex min-w-0 flex-nowrap items-center',
 					leading ? 'ml-auto min-w-0 flex-1' : 'flex-1',
+					trailing && 'min-w-[min(100%,10rem)] @2xl:min-w-0',
 					TAB_LIST[variant],
 					'overflow-x-clip',
 					vertical && [RAIL, RAIL_LIST[variant]]
 				)}
 			>
+				{#if variant !== 'chips'}
+					<span
+						aria-hidden="true"
+						data-active-indicator
+						class={cn(
+							'pointer-events-none absolute top-0 left-0 z-0 opacity-0',
+							variant === 'default' &&
+								'rounded-inset bg-surface-active inset-ring-1 inset-ring-border-active shadow-active',
+							variant === 'underline' &&
+								(vertical
+									? "after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:bg-foreground after:content-[''] @2xl:rounded-s-control @2xl:bg-surface-hover @2xl:after:inset-x-auto @2xl:after:inset-y-1 @2xl:after:end-0 @2xl:after:bottom-auto @2xl:after:h-auto @2xl:after:w-0.5"
+									: "after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:bg-foreground after:content-['']")
+						)}
+					></span>
+				{/if}
 				{#each strip.visible as tab (tab.name)}
 					{@const isActive = tab.name === active}
 					{@const rov = roving.item_attrs(tab.name)}
@@ -223,13 +250,16 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 							label={overflowLabel}
 							class={triggerClass}
 						/>
-						<Popover.Content align="end" class="flex w-56 flex-col gap-0.5 p-1">
+						<Popover.Content
+							align="end"
+							class="flex w-56 max-w-[calc(100vw-1rem)] flex-col gap-0.5 p-1"
+						>
 							{#each strip.hidden as tab (tab.name)}
 								<button
 									type="button"
 									disabled={tab.disabled}
 									aria-current={tab.name === active ? 'page' : undefined}
-									class="flex h-7 items-center gap-1.5 rounded-sm px-2 text-left text-xs font-medium hover:bg-muted disabled:opacity-50 aria-[current=page]:bg-muted"
+									class="flex h-7 items-center gap-1.5 rounded-sm px-2 text-left text-xs font-medium pointer-coarse:h-auto pointer-coarse:min-h-9 hover:bg-muted active:bg-accent/70 disabled:opacity-50 aria-[current=page]:bg-muted"
 									onclick={() => {
 										select(tab.name);
 										strip.more_open = false;
@@ -248,11 +278,15 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 					{#each tabs as tab (tab.name)}<span class={triggerClass}>{@render label(tab)}</span
 						>{/each}
 					<span class={triggerClass}
-						><Icon name="lucide:ellipsis" class={TAB_ICON} /><span>{overflowLabel}</span></span
+						><Icon name="lucide:ellipsis" class={TAB_ICON} /><span class="max-w-[10rem] truncate"
+							>{overflowLabel}</span
+						></span
 					>
 				</div>
 			</div>
-			{@render trailing?.()}
+			{#if trailing}<div class="flex max-w-full min-w-0 shrink items-center gap-2">
+					{@render trailing()}
+				</div>{/if}
 		</div>
 		<!-- one box for every body: active panel enters with a crisp 100ms directional micro-slide -->
 		<div

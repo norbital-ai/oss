@@ -1,5 +1,5 @@
 // The path every chat platform shares: a change log's cursor moves only once what it covers is stored.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import {
@@ -145,10 +145,58 @@ describe('a platform', () => {
 		for (const platform of chatProviders())
 			expect(platform.setup).toMatchObject({ steps: [{}, { text: { en: expect.any(String) } }] });
 	});
-	it('depends on no Chat SDK package', () => {
-		const manifest = readFileSync(new URL('../../package.json', import.meta.url), 'utf8');
-		expect(manifest).not.toMatch(/chat-sdk|chat-adapter/);
-	});
+});
+
+/** A platform that counts the connections it has open. */
+const counting = () => {
+	let open = 0;
+	const counted: ChatPlatform = {
+		id: 'counted',
+		name: { en: 'Counted', zh: 'Counted' },
+		description: { en: 'Counts connections', zh: 'Counts connections' },
+		via: { en: 'Official API', zh: '官方 API' },
+		consistency: 'webhook',
+		guide: 'https://example.test',
+		fields: [],
+		connect: async () => {
+			open += 1;
+			return {
+				account: 'bot',
+				deliver: async () => nothing(),
+				send: async (_thread, _text, key) => ({ id: key }),
+				close: async () => {
+					open -= 1;
+				}
+			};
+		}
+	};
+	return { counted, open: () => open };
+};
+
+describe('the connections a channel has open', () => {
+	it.live('pairing again and again leaves one connection open, and closing leaves none', () =>
+		Effect.gen(function* () {
+			const { counted, open } = counting();
+			const h = yield* host(chatProvider(counted), fetch);
+			for (let n = 0; n < 200; n += 1) yield* required(h.link.pair)({});
+			expect(open()).toBe(1);
+			yield* required(h.link.unpair)();
+			expect(open()).toBe(0);
+			yield* required(h.link.pair)({});
+			yield* required(h.link.close);
+			expect(open()).toBe(0);
+		})
+	);
+	it.live('a pairing whose credential cannot be kept closes what it opened', () =>
+		Effect.gen(function* () {
+			const { counted, open } = counting();
+			const h = yield* host(chatProvider(counted), fetch, undefined, {
+				write: () => Promise.reject(new Error('the store refused'))
+			});
+			yield* Effect.flip(required(h.link.pair)({}));
+			expect(open()).toBe(0);
+		})
+	);
 });
 
 describe('what an adapter may keep per thread', () => {

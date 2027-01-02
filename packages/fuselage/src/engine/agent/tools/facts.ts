@@ -1,12 +1,12 @@
 // What a request's first script would otherwise only find out (`briefing`): of a model, how it joins, what its writes take
 // and what its rows hold, as this caller reads them (how many, the values of their states and options, the days they span
 // and one row); the workspace's settings as they stand; a skill's text.
+import { isJsonList, isJsonObject } from '@norbital-ai/store';
 import { Effect } from 'effect';
 import type { Json } from '../../../decl/values.ts';
 import { exposed } from '../../access/authority.ts';
 import type { Authority, Bindings } from '../../contracts.ts';
 import { layered, type EngineManifest } from '../../manifest.ts';
-import { isList, isObj } from '../json.ts';
 import { clip } from '../schema.ts';
 import {
 	joinedLinks,
@@ -22,6 +22,7 @@ import { labelledBy, labelOf } from './labels.ts';
 import { clientRead } from './read.ts';
 import { shapesOf, type Declarations } from './shapes.ts';
 import type { ReadToolContext, ToolContext } from './types.ts';
+import { standings, waitingOn } from './under-approval.ts';
 
 /** The kinds of catalogue key a briefing tells. */
 export const MODEL = 'model:',
@@ -111,19 +112,21 @@ const askedOf = (m: EngineManifest, a: Authority, model: string, query: string):
 };
 
 const pageOf = (answer: Json | undefined, model: string): { readonly [key: string]: Json } => {
-	const page = isObj(answer) ? answer[model] : undefined;
-	return isObj(page) ? page : {};
+	const page = isJsonObject(answer) ? answer[model] : undefined;
+	return isJsonObject(page) ? page : {};
 };
 const rowsOf = (answer: Json | undefined, model: string): readonly Json[] => {
 	const { rows } = pageOf(answer, model);
-	return isList(rows) ? rows : [];
+	return isJsonList(rows) ? rows : [];
 };
 
 /** `kind: invoice 14205, receipt 6001`, the commonest first. */
 const valuesLine = (field: string, rows: readonly Json[]): string => {
 	const counted = rows
 		.flatMap((row) =>
-			isObj(row) && isObj(row['key']) ? [[row['key'][field], Number(row['count'])] as const] : []
+			isJsonObject(row) && isJsonObject(row['key'])
+				? [[row['key'][field], Number(row['count'])] as const]
+				: []
 		)
 		.toSorted((a, b) => b[1] - a[1]);
 	const told = counted
@@ -140,7 +143,7 @@ const spanLine = (
 ): readonly string[] => {
 	const at = (end: 'min' | 'max') => {
 		const ends = totals[end];
-		return isObj(ends) ? ends[field] : undefined;
+		return isJsonObject(ends) ? ends[field] : undefined;
 	};
 	const [from, to] = [at('min'), at('max')];
 	if (typeof from !== 'string' || typeof to !== 'string') return [];
@@ -152,12 +155,14 @@ const spanLine = (
 };
 /** A row without what it leaves empty. */
 const filled = (row: Json | undefined): string =>
-	isObj(row)
+	isJsonObject(row)
 		? clip(
 				Object.fromEntries(
 					Object.entries(row).filter(
 						([, value]) =>
-							value !== null && value !== '' && !(isObj(value) && Object.keys(value).length === 0)
+							value !== null &&
+							value !== '' &&
+							!(isJsonObject(value) && Object.keys(value).length === 0)
 					)
 				),
 				ROW_CHARS
@@ -173,7 +178,7 @@ const told = (x: ReadToolContext, request: { readonly [model: string]: Json }) =
 
 /** Each model's facts, a line each; a model with no rows says only that. */
 const rowFacts = Effect.fn('AgentTool.rowFacts')(function* (
-	x: ReadToolContext,
+	x: ToolContext,
 	models: readonly string[]
 ) {
 	const { engine, authority } = x,
@@ -208,18 +213,28 @@ const rowFacts = Effect.fn('AgentTool.rowFacts')(function* (
 		],
 		{ concurrency: 'unbounded' }
 	);
+	const held = yield* standings(
+		x,
+		asked.flatMap(({ model }) => waitingOn(rowsOf(one, model)[0]) ?? [])
+	).pipe(
+		Effect.tapCause(Effect.logWarning),
+		Effect.orElseSucceed(() => new Map<string, string>())
+	);
 	return new Map(
 		asked.map(({ model, options, days, periods, row }): readonly [string, readonly string[]] => {
 			const total = pageOf(totals, model),
 				count = Number(total['count'] ?? 0);
 			if (count === 0) return [model, ['empty, 0 rows: no need to read it']];
+			const [shown] = rowsOf(one, model),
+				waits = held.get(waitingOn(shown) ?? '');
 			return [
 				model,
 				[
 					`${count} ${count === 1 ? 'row' : 'rows'}`,
 					...options.map((field, at) => valuesLine(field, rowsOf(counts[at], model))),
 					...days.flatMap((field) => spanLine(field, total, x.bindings, periods.includes(field))),
-					`${row.called}: ${filled(rowsOf(one, model)[0])}`
+					`${row.called}: ${filled(shown)}`,
+					...(waits === undefined ? [] : [waits])
 				]
 			];
 		})
@@ -246,7 +261,7 @@ const linkRows = Effect.fn('AgentTool.linkRows')(function* (
 		)
 	);
 	const lines = asked.flatMap((one) => {
-		const rows = rowsOf(result, one.model).filter(isObj),
+		const rows = rowsOf(result, one.model).filter(isJsonObject),
 			total = Number(pageOf(result, one.model)['total'] ?? 0);
 		if (total === 0) return [];
 		return total > rows.length

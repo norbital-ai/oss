@@ -89,7 +89,9 @@ export const ApprovalViewSchema = Schema.Struct({
 	/**
 	 * The rows the request holds and what it did to each. An update says which fields it changed, from the request's
 	 * checkpoint (what rejection restores) to the row as it stands, and a row already taken out with it what each field
-	 * held; both of the fields the viewer reads.
+	 * held; both of the fields the viewer reads. Whoever takes part sees every row, anyone else those they may read.
+	 * Once it has closed, its requester and whoever decided a step still see every row, each with the changes they acted
+	 * on in place of the row as it stands.
 	 */
 	records: Schema.Array(
 		Schema.Struct({

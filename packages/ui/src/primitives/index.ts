@@ -13,8 +13,14 @@ export { confirm_action, type ConfirmOptions } from './dialog/confirm.js';
 export * as Popover from './popover/index.js';
 export { default as Drawer, type DrawerProps } from './sheet/drawer.svelte';
 export { default as Sheet, type SheetProps } from './sheet/sheet.svelte';
+export { default as AutoHeight, type AutoHeightProps } from './auto-height/auto-height.svelte';
 export { default as Badge, type BadgeVariant } from './badge/badge.svelte';
 export { Button, type ButtonProps } from './button/index.js';
+export {
+	default as Carousel,
+	type CarouselGap,
+	type CarouselProps
+} from './carousel/carousel.svelte';
 export { default as Checkbox } from './checkbox/checkbox.svelte';
 export {
 	default as Combobox,

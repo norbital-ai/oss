@@ -200,7 +200,13 @@ export const toPublicBoot = (
 		visitor: boot.visitor,
 		kiosk: options.kiosk,
 		contract: boot.contract,
-		describe: options.describe ?? (boot.visitor === null && boot.ai_unconfigured !== true),
+		describe:
+			options.describe ??
+			(boot.visitor === null &&
+				options.kiosk === null &&
+				boot.actor?.kind === 'member' &&
+				!boot.actor.external &&
+				boot.ai_unconfigured !== true),
 		messages: options.messages ?? {},
 		catalog: boot.catalog,
 		read_catalog: boot.read_catalog,

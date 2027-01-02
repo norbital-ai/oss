@@ -6,18 +6,21 @@ import type { Sql } from '@norbital-ai/host-api';
 import type { TenantDbShape } from '../db/tenant-db.ts';
 import type { Authority, RowData } from '../contracts.ts';
 
-import { canApprove, canSupersede, isExactRequester, rolesOf } from './route.ts';
+import { answerable, canApprove, canSupersede, isExactRequester, rolesOf } from './route.ts';
 import { StoredSnapshot } from './snapshot.ts';
 import { decisionsFor } from './machine.kernel.ts';
 import { inboxPageSql } from './inbox.sql.ts';
 
 /**
  * A request in the caller's inbox: what it holds (its act's verb and how many rows of its model) and its label snapshot,
- * its status at `step` of its named `steps`, who asked, and the decisions the caller may take now (machine.ts). Open
+ * its status at `step` of its named `steps`, who asked, and the decisions the caller may take now (machine.kernel.ts). Open
  * requests the caller may decide or made, and the decided requests the caller made or decided. Saving the record in
  * ChangesRequested resubmits it.
  */
-export type InboxRequest = Omit<typeof Open.Type, 'user' | 'route' | 'decided'> & {
+export type InboxRequest = Omit<
+	typeof Open.Type,
+	'user' | 'requester_active' | 'route' | 'decided'
+> & {
 	steps: typeof Open.Type.route.steps;
 	mine: boolean;
 	canDecide: boolean;
@@ -39,6 +42,7 @@ const Open = Schema.Struct({
 	rows: Schema.Int,
 	requester: Schema.String,
 	user: Schema.NullOr(Schema.String),
+	requester_active: Schema.Boolean,
 	step: Schema.Number,
 	route: StoredSnapshot,
 	at: Schema.String,
@@ -62,8 +66,9 @@ export function inboxRequests(rows: readonly RowData[], auth: Authority): InboxR
 				decoded.failure
 			);
 		const row = decoded.success;
-		const moves = decisionsFor(row.status, rolesOf(row, auth));
-		const mine = isExactRequester(row, auth);
+		const moves = decisionsFor(row.status, rolesOf(row, auth), answerable(row));
+		const mine = isExactRequester(row, auth),
+			approves = moves.some(({ decision }) => decision === 'approve');
 		if (moves.length === 0 && !mine && !row.decided) continue;
 		requests.push({
 			id: row.id,
@@ -81,8 +86,8 @@ export function inboxRequests(rows: readonly RowData[], auth: Authority): InboxR
 			requester: row.requester,
 			by: row.by,
 			mine,
-			canDecide: row.status === 'Pending' && canApprove(row, auth),
-			canSupersede: row.status === 'Pending' && canSupersede(row, auth),
+			canDecide: approves && canApprove(row, auth),
+			canSupersede: approves && canSupersede(row, auth),
 			moves
 		});
 		if (requests.length === PAGE) break;

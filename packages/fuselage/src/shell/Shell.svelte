@@ -14,6 +14,10 @@
 		})
 	);
 	const decodePersonalPreferences = Schema.decodeUnknownOption(PersonalPreferences);
+	const decodeNavState = Schema.decodeUnknownOption(Schema.Struct({ __navIdx: Schema.Number }));
+	const decodeStateRecord = Schema.decodeUnknownOption(
+		Schema.Record(Schema.String, Schema.Unknown)
+	);
 	const PersonalReadAnswer = Schema.Struct({
 		sys_user: Schema.Struct({
 			rows: Schema.Array(
@@ -57,6 +61,7 @@
 	import type { NotificationLinkCode } from '../protocol/schema.ts';
 	import { flushSync, onMount, setContext, tick, type Component } from 'svelte';
 	import {
+		bind_viewport,
 		create_shortcuts,
 		dissolve,
 		PersistedState,
@@ -69,6 +74,7 @@
 		AppHeader,
 		Bound,
 		Center,
+		Cluster,
 		Cover,
 		INSET_X_CLASS,
 		Inline,
@@ -111,9 +117,11 @@
 		navigation_paths,
 		page_chunk_key,
 		preview_route,
+		record_sheet_key,
 		records_of,
 		route,
 		with_records,
+		type Route,
 		type ShellBoot
 	} from './nav.ts';
 	import {
@@ -123,6 +131,7 @@
 		ui_text_with_overrides,
 		workspace_text
 	} from './i18n.ts';
+	import { selectedLanguage } from './locale.kernel.ts';
 	import type { SyncStatus } from '../page/fuselage.ts';
 	import {
 		active_app,
@@ -135,7 +144,7 @@
 	import {
 		applyTheme,
 		applyWorkspaceTheme,
-		storedTheme,
+		readStoredThemeSync,
 		storeTheme,
 		subscribeWorkspaceThemeStorage,
 		type Theme
@@ -198,7 +207,8 @@
 			billingPaused = true;
 		},
 		after_mutation: () =>
-			page_live_mode() === 'snapshot' && fuselage !== null ? fuselage.refresh() : Effect.void
+			page_live_mode() === 'snapshot' && fuselage !== null ? fuselage.refresh() : Effect.void,
+		locale: () => locale
 	});
 	const agent = agent_panel();
 	// Studio's Take control: the person hands the preview back by steering this conversation, as themselves
@@ -244,31 +254,39 @@
 	const ui_text = ui_text_with_overrides(locale, workspace_messages);
 	set_ui_text(ui_text);
 	// the appearance: the document applied the stored choice before paint; a change of choice or of the system's follows
-	let theme = $state<Theme>('system');
-	fork(
-		storedTheme.pipe(
-			Effect.tap((stored) =>
-				Effect.sync(() => {
-					theme = stored;
-				})
-			)
-		)
-	);
+	let theme = $state<Theme>(readStoredThemeSync());
+	let pendingAppearance: Theme | null = null;
+	let appearanceSaveSeq = 0;
 	const systemDark = new MediaQuery('prefers-color-scheme: dark');
 	watch([() => theme, () => systemDark.current], ([x, dark]) => applyTheme(x, dark));
 	const dark = $derived(theme === 'dark' || (theme === 'system' && systemDark.current));
 	const chooseTheme = (x: Theme) => {
-		if (boot?.actor?.kind !== 'member' || fuselage === null) {
-			fork(storeTheme(x));
-			theme = x;
-			return;
-		}
-		fork(savePreferences({ appearance: x }), (error) => toast.error(t(error.message)));
+		theme = x;
+		fork(storeTheme(x));
+		if (boot?.actor?.kind !== 'member' || fuselage === null) return;
+		const seq = ++appearanceSaveSeq;
+		pendingAppearance = x;
+		fork(
+			savePreferences({ appearance: x }).pipe(
+				Effect.catchTag('ActRefused', (error) =>
+					Effect.logWarning('Appearance preference stayed local because update was refused', error)
+				),
+				Effect.ensuring(
+					Effect.sync(() => {
+						if (appearanceSaveSeq === seq) pendingAppearance = null;
+					})
+				)
+			),
+			(error) => toast.error(t(error.message))
+		);
 	};
-	const changeLocale = (value: string) => storeLocale(value).pipe(Effect.andThen(redraw));
+	const changeLocale = (value: string) =>
+		storeLocale(value).pipe(Effect.andThen(value === locale ? Effect.void : redraw));
 	// a language saving to the member's record shows once it is saved: its painted row must not redraw the page first
 	let savingLocale = false;
+	/** A language picked, the one already shown too: a member's is saved on their record, where it is not saved yet. */
 	const chooseLocale = (value: string) => {
+		if (value === locale && personal?.preferences?.locale === value) return;
 		if (boot?.actor?.kind !== 'member' || fuselage === null) return fork(changeLocale(value));
 		const picked = decodePersonalPreferences({ locale: value });
 		if (Option.isNone(picked)) return;
@@ -286,9 +304,30 @@
 		);
 	};
 
+	// Bind visualViewport metrics once at the shell root so `--keyboard-inset`, `--keyboard-height`
+	// and `data-keyboard-open` stay live across every workspace route and portaled overlay.
+	onMount(() => {
+		const stop = bind_viewport((state) => {
+			if (state.keyboard_height > 0) document.documentElement.dataset.keyboardOpen = 'true';
+			else delete document.documentElement.dataset.keyboardOpen;
+		})(document.documentElement);
+		return () => {
+			stop?.();
+			delete document.documentElement.dataset.keyboardOpen;
+		};
+	});
+
 	/** The page's URL as the workspace names it: without the base path the host serves it under. */
 	const here = () => logical(location.href) ?? new URL(location.href);
 	let url = $state(here());
+	const readNavIndex = (state: unknown): number | null => {
+		const decoded = decodeNavState(state);
+		return Option.isSome(decoded) && Number.isFinite(decoded.value.__navIdx)
+			? decoded.value.__navIdx
+			: null;
+	};
+	let navIndex = $state(readNavIndex(history.state) ?? 0);
+	let navTransitionGen = 0;
 	type BootFailure = { readonly code: string; readonly message: string; readonly status: number };
 	type BootLifecycle =
 		| { readonly status: 'booting'; readonly guest: ShellBoot['workspace'] | null }
@@ -360,15 +399,26 @@
 		if (bootState.status !== 'ready') return bootState.guest;
 		const baseWorkspace = bootState.boot.workspace;
 		const nextName = personalRead?.current?.sys_workspace.rows[0]?.name ?? baseWorkspace.name;
-		if (logoOverride === null) return { ...baseWorkspace, name: nextName };
-		const { logo: _omitted, ...withoutLogo } = baseWorkspace;
+		const { logo: _omittedLogo, theme: _omittedTheme, ...baseRest } = baseWorkspace;
+		const nextLogo = logoOverride === null ? baseWorkspace.logo : logoOverride.value;
+		const nextTheme = themeOverride === null ? baseWorkspace.theme : themeOverride.value;
 		return {
-			...withoutLogo,
+			...baseRest,
 			name: nextName,
-			...(logoOverride.value === null ? {} : { logo: logoOverride.value })
+			...(nextLogo == null ? {} : { logo: nextLogo }),
+			...(nextTheme == null ? {} : { theme: nextTheme })
 		};
 	});
 	const languages = $derived(workspace?.languages ?? config.manifest.workspace.languages);
+	const workspace_languages = $derived(
+		languages !== undefined && languages.length > 0
+			? languages
+			: [workspace?.locale ?? config.manifest.workspace.locale]
+	);
+	/** What Norbius answers this person in on a call: by the rule their messages follow on the engine. */
+	const selected_language = $derived(
+		selectedLanguage([personal?.preferences?.locale, locale], workspace_languages)
+	);
 	const viewerBoot = $derived(
 		boot === null
 			? null
@@ -380,26 +430,45 @@
 		const client = fuselage,
 			query = personalRead;
 		if (client === null || query === null) return;
+		const writeOnce = (row: {
+			readonly id: string;
+			readonly revision: number;
+			readonly preferences?: typeof PersonalPreferences.Type;
+		}) =>
+			client.native_act({
+				'sys_user.update': [
+					{
+						target: { id: row.id, revision: row.revision },
+						set: { preferences: { ...row.preferences, ...change } }
+					}
+				]
+			});
 		const row = query.current?.sys_user.rows[0] ?? (yield* query).sys_user.rows[0];
 		if (row === undefined)
 			return yield* new ReadFailed({
 				code: 'not_found',
 				message: 'Your personal settings could not be loaded.'
 			});
-		yield* client.native_act({
-			'sys_user.update': [
-				{
-					target: { id: row.id, revision: row.revision },
-					set: { preferences: { ...row.preferences, ...change } }
-				}
-			]
-		});
+		yield* writeOnce(row).pipe(
+			Effect.catchTag('ActConflict', () =>
+				client.refresh().pipe(
+					Effect.andThen(query),
+					Effect.flatMap((fresh) => {
+						const latest = fresh.sys_user.rows[0];
+						return latest === undefined ? Effect.void : writeOnce(latest);
+					})
+				)
+			)
+		);
 	});
 	watch(
 		() => personal?.preferences,
 		(preferences) => {
 			if (preferences === undefined) return;
-			if (preferences.appearance !== undefined) {
+			if (
+				preferences.appearance !== undefined &&
+				(pendingAppearance === null || pendingAppearance === preferences.appearance)
+			) {
 				theme = preferences.appearance;
 				fork(storeTheme(theme));
 			}
@@ -808,6 +877,7 @@
 				: current.kind === 'invite' || current.kind === 'verify_email' || current.kind === 'install'
 					? bootState.status !== 'booting'
 					: boot !== null &&
+						(records.length === 0 || recordSheetComponent !== null || recordSheetError !== null) &&
 						((current.kind !== 'page' && current.kind !== 'kiosk') ||
 							firstPageReady ||
 							pageKey === null ||
@@ -823,6 +893,175 @@
 		}
 	);
 
+	const normalizePath = (pathname: string): string =>
+		pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
+	const pathSegments = (pathname: string): string[] =>
+		normalizePath(pathname)
+			.split('/')
+			.filter((segment) => segment.length > 0);
+	const isPrefixSegments = (prefix: readonly string[], full: readonly string[]): boolean =>
+		prefix.length < full.length && prefix.every((segment, index) => full[index] === segment);
+
+	function parentRoutePath(r: Route): string | null {
+		if (r.kind === 'workspace') {
+			const w = r.route;
+			switch (w.kind) {
+				case 'organization':
+					if (w.sub?.kind === 'teams' && w.sub.id !== undefined)
+						return '/workspace/organization/teams';
+					if (w.sub?.kind === 'policies' && w.sub.name !== undefined)
+						return '/workspace/organization/policies';
+					return null;
+				case 'secrets':
+					return w.name !== undefined ? '/workspace/secrets' : null;
+				case 'connection': {
+					const s = w.sub;
+					if (s.kind === 'integrations')
+						return s.item !== undefined ? '/workspace/connection/integrations' : null;
+					if (s.kind === 'channels')
+						return s.item !== undefined ? '/workspace/connection/channels' : null;
+					if (s.kind === 'mcp') {
+						if (s.item?.panel?.kind === 'tools' && s.item.panel.tool !== undefined)
+							return `/workspace/connection/mcp/${encodeURIComponent(s.item.id)}/tools`;
+						return s.item !== undefined ? '/workspace/connection/mcp' : null;
+					}
+					if (s.kind === 'envoys') {
+						if (s.item?.panel?.kind === 'sessions' && s.item.panel.session !== undefined)
+							return `/workspace/connection/envoys/${encodeURIComponent(s.item.id)}/sessions`;
+						return s.item !== undefined ? '/workspace/connection/envoys' : null;
+					}
+					if (s.kind === 'skills')
+						return s.at?.item !== undefined ? `/workspace/connection/skills/${s.at.tier}` : null;
+					if (s.kind === 'api_keys')
+						return s.id !== undefined ? '/workspace/connection/api-keys' : null;
+					return null;
+				}
+				case 'command_center': {
+					const s = w.sub;
+					if (s.kind === 'audit')
+						return s.id !== undefined ? '/workspace/command-center/audit' : null;
+					if (s.kind === 'queue') {
+						if (s.tab?.kind === 'runs' && s.tab.run !== undefined)
+							return '/workspace/command-center/queue/runs';
+						if (s.tab?.kind === 'automations' && s.tab.name !== undefined)
+							return '/workspace/command-center/queue/automations';
+						return null;
+					}
+					if (s.kind === 'people')
+						return s.tab?.id !== undefined
+							? `/workspace/command-center/people/${s.tab.kind}`
+							: null;
+					return null;
+				}
+				case 'bulletin':
+					return w.path !== '' ? '/workspace/bulletin' : null;
+				case 'host_surface': {
+					if (w.path === '') return null;
+					const hs = (refreshed?.host_surfaces ?? boot?.host_surfaces)?.find(
+						(entry) => entry.key === w.surface
+					);
+					return hs === undefined ? null : `/${hs.segment}`;
+				}
+				case 'foundry':
+					return null;
+			}
+		}
+		if (r.kind === 'personal') {
+			const p = r.route;
+			switch (p.kind) {
+				case 'connection': {
+					const s = p.sub;
+					if (s.kind === 'channels')
+						return s.item !== undefined ? '/personal/connection/channels' : null;
+					if (s.kind === 'mcp') {
+						if (s.item?.panel?.kind === 'tools' && s.item.panel.tool !== undefined)
+							return `/personal/connection/mcp/${encodeURIComponent(s.item.id)}/tools`;
+						return s.item !== undefined ? '/personal/connection/mcp' : null;
+					}
+					if (s.kind === 'skills')
+						return s.at?.item !== undefined ? `/personal/connection/skills/${s.at.tier}` : null;
+					return null;
+				}
+				case 'settings':
+					return p.sub?.kind === 'memory' && p.sub.id !== undefined
+						? '/personal/settings/memory'
+						: null;
+				case 'approvals':
+					return p.sub?.kind === 'request' ? '/personal/approvals/ongoing' : null;
+			}
+		}
+		return null;
+	}
+
+	const backTarget = $derived(parentRoutePath(current));
+	const canGoBack = $derived(backTarget !== null);
+
+	function classifyNavDirection(
+		fromUrl: URL,
+		toUrl: URL,
+		destination: Route,
+		popDelta: number | null
+	): 'back' | 'forward' | 'lateral' {
+		if (popDelta !== null) {
+			if (popDelta < 0) return 'back';
+			if (popDelta > 0) return 'forward';
+		}
+		const fromRoute = current;
+		const fromPath = normalizePath(fromUrl.pathname);
+		const toPath = normalizePath(toUrl.pathname);
+		const fromParent = parentRoutePath(fromRoute);
+		if (fromParent !== null && normalizePath(fromParent) === toPath) return 'back';
+		const toParent = parentRoutePath(destination);
+		if (toParent !== null && normalizePath(toParent) === fromPath) return 'forward';
+		if (
+			fromRoute.kind === 'page' &&
+			destination.kind === 'page' &&
+			fromRoute.app === destination.app
+		)
+			return 'lateral';
+		const fromSegs = pathSegments(fromPath);
+		const toSegs = pathSegments(toPath);
+		if (fromSegs.length > 0 && toSegs.length > 0) {
+			if (isPrefixSegments(toSegs, fromSegs)) return 'back';
+			if (isPrefixSegments(fromSegs, toSegs)) return 'forward';
+		}
+		return 'lateral';
+	}
+
+	function commitUrl(
+		next: URL,
+		destination: Route,
+		options: { readonly popDelta: number | null; readonly animate: boolean }
+	): void {
+		const pathChanged = normalizePath(next.pathname) !== normalizePath(url.pathname);
+		if (
+			!options.animate ||
+			!pathChanged ||
+			typeof document.startViewTransition !== 'function' ||
+			matchMedia('(prefers-reduced-motion: reduce)').matches
+		) {
+			url = next;
+			return;
+		}
+		const direction = classifyNavDirection(url, next, destination, options.popDelta);
+		const gen = ++navTransitionGen;
+		document.documentElement.dataset.navDirection = direction;
+		const clear = () => {
+			if (navTransitionGen === gen) delete document.documentElement.dataset.navDirection;
+		};
+		try {
+			const transition = document.startViewTransition(async () => {
+				url = next;
+				await tick();
+			});
+			void transition.ready.catch(() => {});
+			void transition.finished.then(clear, clear);
+		} catch {
+			clear();
+			url = next;
+		}
+	}
+
 	/** `href` is a workspace URL (`/personal/approvals`); the history entry carries the base path. */
 	function navigate(href: string, replace = false): void {
 		const next = new URL(href, url);
@@ -834,12 +1073,34 @@
 			location.assign(`${based(next.pathname)}${next.search}${next.hash}`);
 			return;
 		}
+		const nextIdx = replace ? navIndex : navIndex + 1;
+		const prevState = Option.getOrElse(decodeStateRecord(history.state), () => ({}));
 		history[replace ? 'replaceState' : 'pushState'](
-			null,
+			{ ...prevState, __navIdx: nextIdx },
 			'',
 			`${based(next.pathname)}${next.search}${next.hash}`
 		);
-		url = next;
+		navIndex = nextIdx;
+		commitUrl(next, destination, { popDelta: null, animate: !replace });
+	}
+
+	function handlePopstate(): void {
+		const next = here();
+		const targetIdx = readNavIndex(history.state) ?? 0;
+		const delta = targetIdx - navIndex;
+		navIndex = targetIdx;
+		const destination = route(config.manifest, next, boot?.host_surfaces);
+		commitUrl(next, destination, { popDelta: delta === 0 ? null : delta, animate: true });
+	}
+
+	function goBack(): void {
+		const parent = backTarget;
+		if (parent === null) return;
+		if (navIndex > 0) {
+			history.back();
+			return;
+		}
+		navigate(parent);
 	}
 	/** The command center's open automation run is `/workspace/command-center/queue/runs/<id>`. */
 	function openRun(id: string | null): void {
@@ -1197,10 +1458,43 @@
 			next === null ? null : page_chunk_key(route(config.manifest, next, boot?.host_surfaces));
 		if (key !== null) loadPage(key);
 	}
-	// Start fetching the initial route chunk in parallel with `/__fuselage/shell` boot (pageKey still gates rendering).
+	// Start fetching the initial route chunk (plus RecordSheet and active representation when booting
+	// straight onto a `?record=…` URL) in parallel with `/__fuselage/shell` boot so refreshes paint in one step.
 	// svelte-ignore state_referenced_locally
 	const initialChunk = page_chunk_key(route(config.manifest, url));
 	if (initialChunk !== null) loadPage(initialChunk);
+	// svelte-ignore state_referenced_locally
+	const initialRecords = records_of(url);
+	let initialRecordBoot = $state(initialRecords.length > 0);
+	let recordSheetComponent = $state<typeof import('./RecordSheet.svelte').default | null>(null);
+	let recordSheetError = $state<unknown>(null);
+	let recordSheetPromise: Promise<typeof import('./RecordSheet.svelte')> | null = null;
+	const loadRecordSheet = () => {
+		if (recordSheetPromise === null) {
+			recordSheetPromise = import('./RecordSheet.svelte');
+			void recordSheetPromise.then(
+				(mod) => {
+					recordSheetComponent = mod.default;
+				},
+				(error: unknown) => {
+					recordSheetError = error;
+				}
+			);
+		}
+		return recordSheetPromise;
+	};
+	if (initialRecords.length > 0) {
+		void loadRecordSheet();
+		const topInitial = initialRecords.at(-1);
+		if (topInitial !== undefined) void config.representations?.[topInitial.model]?.();
+	}
+	watch(
+		() => records.length,
+		(count) => {
+			if (count === 0 && initialRecordBoot) initialRecordBoot = false;
+			else if (count > 0) void loadRecordSheet();
+		}
+	);
 	const Page = $derived(pageKey === null ? undefined : loaded.get(pageKey));
 
 	const sign_out = Effect.fn('Shell.sign_out')(function* () {
@@ -1465,13 +1759,18 @@
 			: null
 	);
 	/** What the shell's body shows, by app or system screen: top-level switches cut immediately (`direction = 0`). */
+	const resolvedRoute = $derived(
+		landing === null ? current : route(config.manifest, new URL(landing, url), boot?.host_surfaces)
+	);
 	const place = $derived.by(() => {
-		const at = landing === null ? current : route(config.manifest, new URL(landing, url));
+		const at = resolvedRoute;
 		if (at.kind === 'page') return `app/${at.app}`;
 		if (at.kind === 'workspace') return `workspace/${at.route.kind}`;
 		if (at.kind === 'personal') return `personal/${at.route.kind}`;
 		return at.kind;
 	});
+	/** Root component key for the persistent record sheet's saved width and full-screen state. */
+	const sheetMemory = $derived(record_sheet_key(resolvedRoute));
 	/** Directional micro-slide when switching sibling pages inside one app; `0` across apps or on first render. */
 	let lastPagePos: { place: string; key: string | null; index: number } | undefined;
 	let pageDirection = $state<-1 | 0 | 1>(0);
@@ -1530,9 +1829,6 @@
 	};
 	// closing a sheet closes every sheet stacked on it
 	const closeRecord = (depth: number) => navigate(with_records(url, depth).href);
-	// Load RecordSheet once and keep the same resolved promise so tunneling between records never re-enters `{#await}`
-	let recordSheetPromise: Promise<typeof import('./RecordSheet.svelte')> | null = null;
-	const loadRecordSheet = () => (recordSheetPromise ??= import('./RecordSheet.svelte'));
 </script>
 
 <svelte:head>
@@ -1559,7 +1855,7 @@
 	</Inline>
 {/if}
 
-<svelte:window onpopstate={() => (url = here())} />
+<svelte:window onpopstate={handlePopstate} />
 
 {#snippet openingFeature()}
 	<div
@@ -1885,13 +2181,37 @@
 
 <!-- the open app or system screen, then the records open over it -->
 {#snippet stage()}
-	<Swap view={place}>{@render content()}</Swap>
+	<div
+		class="flex h-full min-h-0 min-w-0 flex-[1_1_0%] flex-col bg-background"
+		style="view-transition-name: shell-page"
+	>
+		<Swap view={place}>{@render content()}</Swap>
+	</div>
 	{#if fuselage !== null && settled && records.length > 0}
-		{#await loadRecordSheet() then { default: RecordSheet }}
-			{#key fuselage}<RecordSheet ctx={pageContext()} {records} on_close={closeRecord} />{/key}
-		{:catch error}
-			{@render failedFeature(error)}
-		{/await}
+		{#if recordSheetComponent !== null}
+			{@const RecordSheet = recordSheetComponent}
+			{#key fuselage}<RecordSheet
+					ctx={pageContext()}
+					{records}
+					memory={sheetMemory}
+					instant={initialRecordBoot}
+					on_close={closeRecord}
+				/>{/key}
+		{:else if recordSheetError !== null}
+			{@render failedFeature(recordSheetError)}
+		{:else}
+			{#await loadRecordSheet() then { default: RecordSheet }}
+				{#key fuselage}<RecordSheet
+						ctx={pageContext()}
+						{records}
+						memory={sheetMemory}
+						instant={initialRecordBoot}
+						on_close={closeRecord}
+					/>{/key}
+			{:catch error}
+				{@render failedFeature(error)}
+			{/await}
+		{/if}
 	{/if}
 {/snippet}
 
@@ -2029,7 +2349,7 @@
 		</div>
 	{:else if boot.visitor !== null}
 		<!-- a visitor page: only its own app, no switcher, inbox, agent, settings or runs -->
-		<Cover as="main" class="min-h-dvh pb-[env(safe-area-inset-bottom)]">
+		<Cover as="main" class="min-h-dvh pb-[var(--safe-bottom,env(safe-area-inset-bottom,0px))]">
 			{@render stage()}
 			{#if boot.visitor.site_key !== undefined && challenge !== null}
 				{@const siteKey = boot.visitor.site_key}
@@ -2046,7 +2366,7 @@
 	{:else if portal}
 		<Toaster />
 		<div
-			class="relative h-dvh min-h-0 overflow-clip pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+			class="relative h-dvh min-h-0 overflow-clip pt-[env(safe-area-inset-top,0px)] pb-[var(--safe-bottom,env(safe-area-inset-bottom,0px))]"
 		>
 			{@render stage()}
 		</div>
@@ -2172,7 +2492,7 @@
 						title={t('Toggle sidebar')}
 						onclick={() => (expanded.current = !expanded.current)}
 						class={cn(
-							'absolute inset-y-0 -right-2 z-20 w-4 after:absolute after:inset-y-0 after:left-[calc(50%-1px)] after:w-[2px] hover:after:bg-sidebar-border',
+							'absolute inset-y-0 -right-2 z-20 w-4 [--hit-target:0px] after:absolute after:inset-y-0 after:left-[calc(50%-1px)] after:w-[2px] hover:after:bg-sidebar-border',
 							expanded.current ? 'cursor-w-resize' : 'cursor-e-resize'
 						)}
 					></button>
@@ -2183,6 +2503,7 @@
 					<!-- Pinned solid top navigation bar anchored at top:0 so iOS 26+ standalone PWA keeps status bar and icons sharp. -->
 					<div
 						class="fixed inset-x-0 top-0 z-30 bg-background"
+						style="view-transition-name: shell-header"
 						{@attach tourAnchor(current.kind === 'page' ? 'page:' + url.pathname : undefined, 'h1')}
 					>
 						<AppHeader
@@ -2195,15 +2516,28 @@
 							actions_label={t('Page scope')}
 						>
 							{#snippet leading()}
-								<Button
-									variant="ghost"
-									size="icon"
-									class="size-11"
-									aria-label={t('Open navigation')}
-									onclick={() => (navOpen = true)}
-								>
-									<Icon name="lucide:menu" class="size-4" />
-								</Button>
+								{#if canGoBack}
+									<Button
+										variant="ghost"
+										size="icon"
+										class="size-11"
+										aria-label={t('Back')}
+										data-shell-back
+										onclick={goBack}
+									>
+										<Icon name="lucide:chevron-left" class="size-5" />
+									</Button>
+								{:else}
+									<Button
+										variant="ghost"
+										size="icon"
+										class="size-11"
+										aria-label={t('Open navigation')}
+										onclick={() => (navOpen = true)}
+									>
+										<Icon name="lucide:menu" class="size-4" />
+									</Button>
+								{/if}
 							{/snippet}
 							{#snippet trailing()}
 								{@render tourLauncher(true)}
@@ -2232,7 +2566,10 @@
 							{/snippet}
 						</AppHeader>
 					</div>
-					<div aria-hidden="true" class="h-[calc(3rem+env(safe-area-inset-top))] shrink-0"></div>
+					<div
+						aria-hidden="true"
+						class="h-[calc(3rem+env(safe-area-inset-top,0px))] shrink-0"
+					></div>
 				{/if}
 				{#if billingPaused}
 					<div
@@ -2292,18 +2629,30 @@
 							: null}
 					/>
 				{/if}
-				<Stack gap="none" size="fill" class="pb-[env(safe-area-inset-bottom)] md:pb-0">
+				<Stack gap="none" size="fill">
 					{#if sync === 'closed'}
-						<Inline role="alert" justify="between" class="bg-warning/15 px-4 py-2 text-xs">
-							<span>
+						<Cluster
+							role="alert"
+							justify="between"
+							gap="sm"
+							class="bg-warning/15 px-4 py-2 text-xs"
+						>
+							<span class="min-w-0 flex-1">
 								{t('This workspace was updated. Reload to continue with the new version.')}
 							</span>
-							<Button variant="outline" onclick={() => location.reload()}>{t('Reload')}</Button>
-						</Inline>
+							<Button variant="outline" class="shrink-0" onclick={() => location.reload()}
+								>{t('Reload')}</Button
+							>
+						</Cluster>
 					{/if}
 					{#if boot.preview !== null}
-						<Inline role="status" justify="between" class="bg-warning/15 px-4 py-2 text-xs">
-							<span>
+						<Cluster
+							role="status"
+							justify="between"
+							gap="sm"
+							class="bg-warning/15 px-4 py-2 text-xs"
+						>
+							<span class="min-w-0 flex-1">
 								{'policy' in boot.preview
 									? t(
 											'Previewing as the {policy} policy. Admin authority is disabled; only this policy’s views and grants apply.'
@@ -2321,14 +2670,14 @@
 													'Previewing as another member. Their grants apply; you are recorded as the previewer.'
 												)}
 							</span>
-							<Button variant="outline" onclick={() => fork(endPreview())}>
+							<Button variant="outline" class="shrink-0" onclick={() => fork(endPreview())}>
 								{t(
 									'user' in boot.preview && boot.preview.impersonate
 										? 'Return to my account'
 										: 'End preview'
 								)}
 							</Button>
-						</Inline>
+						</Cluster>
 					{/if}
 					{@render stage()}
 				</Stack>
@@ -2384,6 +2733,8 @@
 				{api}
 				{t}
 				about={agentRequest?.about}
+				language={selected_language}
+				languages={workspace_languages}
 				sheet_open={agentRequest !== null}
 				storage_key={agentMemory}
 				on_ready={(voice) => (liveVoice = voice)}
@@ -2424,6 +2775,8 @@
 							on_conversation={agentConversation}
 							on_walkthrough={tourAvailable ? openTour : null}
 							storage_key={agentMemory}
+							language={selected_language}
+							languages={workspace_languages}
 							{...liveVoice === null ? {} : { voice: liveVoice }}
 						/>
 					{:catch error}

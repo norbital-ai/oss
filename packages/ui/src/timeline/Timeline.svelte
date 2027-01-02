@@ -43,7 +43,7 @@ always-visible content below.
 		info: 'border-tone-info-border text-tone-info-text',
 		success: 'border-tone-success-border text-tone-success-text',
 		warning: 'border-tone-warning-border text-tone-warning-text',
-		danger: 'border-tone-danger-border text-tone-danger-text'
+		danger: 'border-tone-destructive-border text-tone-destructive-text'
 	};
 
 	const nodeClass = (e: TimelineEntry): string => {

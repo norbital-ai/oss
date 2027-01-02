@@ -184,7 +184,12 @@ export function cross_site(
 	const site = readHeader(request.headers, 'sec-fetch-site');
 	if (site === 'cross-site' || site === 'same-site') return true;
 	const origin = readHeader(request.headers, 'origin');
-	return origin !== null && origin !== new URL(publicUrl).origin;
+	if (origin !== null) return origin !== new URL(publicUrl).origin;
+	if (site === 'same-origin') return false;
+	const cookie = readHeader(request.headers, 'cookie');
+	if (cookie === null || cookie.trim() === '') return false;
+	const auth = readHeader(request.headers, 'authorization');
+	return auth === null || !/^Bearer\s+\S+/i.test(auth.trim());
 }
 /** The public app a visitor page's requests run under; it only ever narrows the caller to that app's visitor. */
 export const VISITOR_APP = 'Fuselage-App';
@@ -240,7 +245,7 @@ export type ShellBoot = {
 		| { team: string; name: string; by: string }
 		| { policy: string; by: string }
 		| null;
-	/** The host's banner for this member (`ShellHost.notice`: a billing notice). */
+	/** The host's banner for this member (`ShellPorts.notice`: a billing notice). */
 	notice?: ShellNotice;
 	/** The release's client hash: the document's first boot names the graph it runs (`adopt_release`). */
 	client?: string;
@@ -299,7 +304,6 @@ export const can_open_kiosk = (
 	if (audience_of(app) === 'public') return true;
 	if (authority.actor.kind !== 'member') return false;
 	if (authority.admin) return true;
-	if (audience_of(app) === 'external' && authority.actor.external) return true;
 	const direct = new Set(authority.policies);
 	if (app.launchers !== undefined && app.launchers.some((p) => direct.has(p))) return true;
 	return holdsApp(authority, name);
@@ -660,6 +664,27 @@ export const page_chunk_key = (r: Route): string | null =>
 		: r.kind === 'kiosk'
 			? `kiosk/${r.kiosk}/${r.page}`
 			: null;
+
+/**
+ * Canonical root component key for the shell's persistent record sheet, derived purely from the
+ * active route (never from a tunneled record's model/collection). Keeps width and full-screen
+ * expansion state consistent while tunneling deeper through linked records and restores the exact
+ * persisted width/full-screen state immediately when opening a `?record=…` URL directly.
+ */
+export const record_sheet_key = (r: Route): string => {
+	switch (r.kind) {
+		case 'page':
+			return `page:${r.app}/${r.page}`;
+		case 'kiosk':
+			return `kiosk:${r.kiosk}/${r.page}`;
+		case 'workspace':
+			return `workspace:${r.route.kind}`;
+		case 'personal':
+			return `personal:${r.route.kind}`;
+		default:
+			return `route:${r.kind}`;
+	}
+};
 
 /**
  * A preview environment opens only application modules (and personal preferences); workspace administration

@@ -1,8 +1,28 @@
-// Pure zero-dependency conversion-service budget kernel: archive decompression ratio / zip-bomb guard,
-// nesting & byte caps, ingest page/byte accounting, signed replay window, and job admission rules.
-// Directly imported by `readers/archive.ts`, `ingest.ts`, `server.ts`, and `budget.verify.tla.ts`.
+// Pure zero-dependency conversion-service budget kernel: what one job may hold in memory and the picture, answer and file
+// sizes that follow from it, archive decompression ratio / zip-bomb guard, nesting & byte caps, ingest page/byte
+// accounting, signed replay window, and job admission rules. README.md, "Limits", lists them for a caller.
 
 const MiB = 1024 * 1024;
+
+/** The container the limits are set for: its memory, what its server keeps of that, and the jobs it runs at once. */
+export const REPLICA = { bytes: 2048 * MiB, server: 256 * MiB, jobs: 2 } as const;
+/** What one job may hold, 896 MiB: both that run at once then fit beside the server. */
+export const JOB_BYTES = (REPLICA.bytes - REPLICA.server) / REPLICA.jobs;
+/**
+ * The pixels of a picture or a video frame ffmpeg opens, and of a page or a turned picture Poppler draws: 64 Mi, so a
+ * photo of 64 megapixels passes. ffmpeg holds up to 13 bytes for each of an 8-bit picture, turned or written as PNG.
+ */
+export const PICTURE_PIXELS = JOB_BYTES / 14;
+/** A file a reader holds whole (text, HTML, JSON, CSV, a picture), 64 MiB: text and JSON records take 10 times their size. */
+export const WHOLE_BYTES = JOB_BYTES / 14;
+/** All the pictures of one answer together, 128 MiB: a Word file's take 6 times that. Those past it are left out, and the answer says so. */
+export const PICTURES_BYTES = JOB_BYTES / 7;
+/** An Office file opened with a password, 128 MiB: decrypting takes 6.5 times that. A larger one is read unchecked for a lock. */
+export const LOCKED_BYTES = JOB_BYTES / 7;
+/** The pages of a PDF read at a time, so that a file of any length fits: a thousand dense ones take half a job's memory. */
+export const PDF_PAGES = 1000;
+/** The space the volume keeps free: below it nothing new is taken, and no engine writes a file larger than it. */
+export const RESERVE_BYTES = 1024 * MiB;
 
 /**
  * The files one archive may list, one entry's inflated size, a tar's whole inflated size, the inflation a zip entry may
@@ -21,6 +41,8 @@ export const ENTRY_TEXT_BYTES = 16 * MiB;
 export const PREVIEW_BYTES = 8 * MiB;
 /** How far a signed request's own time may be from this server's. */
 export const SIGNED_WINDOW_MS = 60_000;
+/** How long its nonce is kept: signed by a clock running ahead, it stays fresh for two windows and the moment they end. */
+export const SIGNED_NONCE_MS = 2 * SIGNED_WINDOW_MS + 1;
 
 export type ZipEntryDescriptor = Readonly<{
 	readonly flags: number;
@@ -102,6 +124,12 @@ export const chargeByteBudget = (
 	if (nextSeen > maxBytes) return { ok: false };
 	return { ok: true, nextSeen };
 };
+
+/** The resolution a box of `width` by `height` points is drawn at: `dpi`, or the most that stays within `PICTURE_PIXELS`. */
+export const drawnDpi = (width: number, height: number, dpi: number): number =>
+	width * height * (dpi / 72) ** 2 > PICTURE_PIXELS
+		? 72 * Math.sqrt(PICTURE_PIXELS / (width * height))
+		: dpi;
 
 /** Enforces archive entry count ceiling and nested archive recursion depth limit. */
 export const checkArchiveNesting = (

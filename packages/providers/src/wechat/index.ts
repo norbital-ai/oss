@@ -5,6 +5,7 @@ import type { Json } from 'effect/Schema';
 import type { ProviderDef } from '../abi.ts';
 import {
 	chatProvider,
+	laterParts,
 	nothing,
 	PlatformError,
 	Unverified,
@@ -279,26 +280,28 @@ const platform: ChatPlatform<'webhook'> = {
 						)
 				);
 				await custom('send', { touser: thread, msgtype: 'text', text: { content: text } });
-				for (const content of links)
-					await custom('send', { touser: thread, msgtype: 'text', text: { content } });
-				for (const file of files.filter((item) => IMAGE.has(item.mime))) {
-					const form = new FormData();
-					form.set('media', blobOf(file), file.name);
-					const u = new URL('/cgi-bin/media/upload', API);
-					u.searchParams.set('access_token', await accessToken());
-					u.searchParams.set('type', 'image');
-					const answer = await apiCall(host, u, { method: 'POST', body: form });
-					if (!answer.media_id)
-						throw new PlatformError(
-							`WeChat media/upload: ${answer.errmsg ?? ''} (${answer.errcode ?? ''})`,
-							400
-						);
-					await custom('send', {
-						touser: thread,
-						msgtype: 'image',
-						image: { media_id: answer.media_id }
-					});
-				}
+				await laterParts(async () => {
+					for (const content of links)
+						await custom('send', { touser: thread, msgtype: 'text', text: { content } });
+					for (const file of files.filter((item) => IMAGE.has(item.mime))) {
+						const form = new FormData();
+						form.set('media', blobOf(file), file.name);
+						const u = new URL('/cgi-bin/media/upload', API);
+						u.searchParams.set('access_token', await accessToken());
+						u.searchParams.set('type', 'image');
+						const answer = await apiCall(host, u, { method: 'POST', body: form });
+						if (!answer.media_id)
+							throw new PlatformError(
+								`WeChat media/upload: ${answer.errmsg ?? ''} (${answer.errcode ?? ''})`,
+								400
+							);
+						await custom('send', {
+							touser: thread,
+							msgtype: 'image',
+							image: { media_id: answer.media_id }
+						});
+					}
+				});
 				// the API answers no id, and a retry of this message must name the same one
 				return { id: `wx-${key}` };
 			},

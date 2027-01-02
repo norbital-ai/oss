@@ -73,8 +73,9 @@ export class Fenced extends Schema.TaggedError<Fenced>()('Fenced', {
 }) {}
 /**
  * A provider's refusal of a send, thrown from `LinksPort.send`: `permanent` (SMTP 5xx, an API 4xx) fails the message
- * at once; otherwise fuselage retries it with backoff and records `deferred` (SMTP 4xx). Recognised by `name`, so a copy of
- * this class in another bundle still counts.
+ * at once; otherwise fuselage retries it with backoff and records `deferred` (SMTP 4xx, an API 429, a connection that is
+ * down). Either way the provider holds nothing of the message. Recognised by `name`, so a copy of this class in another
+ * bundle still counts.
  */
 export class SendRefused extends Error {
 	override readonly name = 'SendRefused';

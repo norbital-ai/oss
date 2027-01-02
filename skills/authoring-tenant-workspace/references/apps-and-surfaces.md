@@ -2,26 +2,32 @@
 
 Exact shapes: `Parameters<typeof import('@norbital-ai/fuselage').workspace>[0]`, `app`, `group`.
 
-## Workspace, secrets & theme
+## Workspace, secrets and theme
 
-- `+workspace.ts`: `tz`, `locale`, `languages`, `currency`, `apps` order, `ai`, `agent`, `csp`, `convert`, `signup`, `connections` (built-in workspace integrations offered under `/workspace/connection/channels`), `personal_connections` (built-in personal channels `{ type, policies }` granted to member policies), policy `limits` (inspected read-only at `/workspace/organization/policies`). Accounts, envoys, visual theme, chat models and budgets are runtime.
-- `+secrets.ts`: `UPPER_SNAKE` names + `label`/`description` (no defaults/values). Read in server Effects via `Config.Redacted(name)` (`Config.option` for optional); unwrap with `Redacted.value` only where plaintext is required. Integration secrets live on per-instance `credential`. Keep secrets out of pages, logs, chat and source.
-- **Workspace theme (runtime):** configured at runtime in **Settings → Organization → Appearance** (`/workspace/organization/appearance`) or via `ctx.settings.set_theme(...)` (stored in `sys_config` under `'theme'`, available untethered with zero page-load overhead). Supports high-level knobs (`palette: 'warm' | 'neutral' | 'crisp'`, `accent: 'orange' | 'blue' | 'emerald' | 'violet' | 'rose' | 'amber' | 'teal' | 'indigo' | 'slate' | '#rrggbb'`, `radius: 'sharp' | 'default' | 'soft'`) and optional per-mode `light`/`dark` semantic overrides (CSS var names without `--`). Never add per-page theme CSS/scripts or manual `dark:` color classes. Templates needing a non-default starting theme seed a single `sys_config` row (`key: "theme"`) in `seed/public/sys_config.json`.
+- `+workspace.ts` holds `tz`, `locale`, `languages`, `currency`, the order of `apps`, `landing`, `navigation_visibility`, `memberships`, `ai`, `agent`, `csp`, `convert`, `signup`, `connections`, `personal_connections` and `limits`. Accounts, envoys, theme, models and budgets are runtime.
+- `+secrets.ts` names secrets in `UPPER_SNAKE` with a label and description, never a value. Read one in server code with `Config.Redacted(name)` and unwrap it with `Redacted.value` only where plain text is required. Read an optional one through `Config.option`. An integration's secrets live on each instance's `credential`. Keep secrets out of pages, logs, chat and source.
+- The theme is a runtime setting: Settings → Organization → Appearance, or `ctx.settings.set_theme`. Never add theme CSS or scripts to a page. A template that starts with another theme seeds one `sys_config` row with the key `theme`.
 
-## Apps, groups & pages
+## Apps and pages
 
-- `src/app/<app>/+app.ts` + one `+<page>.page.svelte` per `pages` entry (key order = nav order; `description` required). Folders hold `+app.ts` or `+group.ts`, never both. Every member app declares `policies: 'admin' | NonEmpty<MemberPolicyName>` (and optional narrower per-page `pages.<p>.policies`); each page types `ctx` with `AppPageContext<'<app>', '<page>'>` and narrows multi-policy unions via `ctx.match`, `ctx.for`, `ctx.with`, or `ctx.panels`. Across pages, nav is `+app.ts` `pages`, never tabs.
-- `banner` is a workspace asset (~1600×800, subject centred; distinct from `docs/screenshots/application.webp`). Keep `assets/` small; load heavy WASM/ONNX weights from a pinned public CDN and LLMs via integrations.
+- An app is `src/app/<app>/+app.ts` with one `+<page>.page.svelte` for each entry of `pages`, in navigation order. A folder holds `+app.ts` or `+group.ts`, never both. Navigation across pages is `pages`, never tabs.
+- Every surface names the policies that reach it, and each page types `ctx` for them: `norbital-platform` → `references/approvals-and-policies.md`.
+- `banner` is a workspace asset of about 1600×800 with its subject centred. Keep `assets/` small, give nothing in it a name that starts with a dot, which is never served, and load heavy models and WASM from a public CDN at a pinned version.
 
-## Audiences, SSR, kiosks & anonymous users
+## Public and external sites
 
-- `audience`: `'members'` (default, with `policies: 'admin' | NonEmpty<MemberPolicyName>`), `'external'` (with `policies: NonEmpty<ExternalPolicyName>`), `'all'`, or `{ public: NonEmpty<VisitorPolicyName>, external?: NonEmpty<ExternalPolicyName>, challenge? }`.
-- Public apps run as anonymous `sys_user` (`kind: 'anonymous'`, 30-day cookie, `actor.id`) holding only `audience.public` `'visitor'` policies (`create` on submissions, narrow named queries for published/own rows; manual starts come only from `mode: 'call'` automations whose `starters` name the visitor policy — run as the system identity and answering its declared output, never a whole `row`; build refuses wider grants; IP limits `act 120/h` (calls included), `register 20/h`). Scope own rows with a `sys_user` ref defaulting to `{ var: 'actor.id' }` (signing in transfers owner refs unless locked).
-- External members join via invitation or `signup` (`via`, `policies` of `'external'` audience — keep empty `grants: {}` for portal-only users — `party`, `match` field writable only by staff, `challenge: true` on public/kiosk pages). Scope rows by `actor.party` or `actor.phone`; external portals grant narrow queries/writes, never delete.
-- `portal: true` renders standalone under the account menu. `embed` allowlists framing origins (default none; partitioned cookies; iframe `allow` never grants data authority).
-- **SSR:** public, external and shared apps SSR + hydrate per requested page (`ctx.query` resolves server-side under caller authority; read filters from `ctx.location.pathname`/`search`; keep device work/writes on mount or handlers; no server/env imports in browser graphs; `ctx.file_url(file, { preview: 64 | 512 | 1024 })` keeps auth).
-- **Kiosks:** `+app.ts` with `shell: 'kiosk'` renders at `/kiosk/<name>/<page>`. Signed-in kiosks always enforce their declared `'kiosk'` `policies` (even for admins), with optional `launchers: NonEmpty<MemberPolicyName>` naming staff policies allowed to launch the kiosk; public kiosks enforce `audience.public`. Narrow queries/writes, never delete.
+- A public app runs as an anonymous `sys_user` holding its `'visitor'` policies alone. Grant `create` on submissions and narrow queries of published or own rows, and nothing wider. A visitor starts only a `mode: 'call'` automation that names the policy in `starters`, and gets its declared output, never a whole `row`.
+- Scope a visitor's own rows by a `sys_user` ref that defaults to `{ var: 'actor.id' }`. Signing in moves them to the member.
+- An external member gets `'external'` policies through the self sign-up that `signup` declares: `via`, `policies`, `party` with a `match` field only staff can write, and `challenge: true` on a public page. An invitation alone gives an external person none of them. Where sign-up only opens a portal, its policy has `grants: {}`. Scope their rows by `actor.party` or `actor.phone`. Grant narrow queries and writes, never delete.
+- An app that needs `location`, `location:background`, `notifications` or `camera` lists it in `requires`, and the platform asks before its pages open. Never build that screen.
+- `portal: true` on a page shows that page on its own under the account menu. `embed` lists the origins that may frame it. Framing never grants data.
+- Public, external and shared apps render on the server first. Read filters from `ctx.location`, keep device work and writes on mount or in handlers, and import no server module. `ctx.file_url` keeps a file's authority.
+
+## Kiosks
+
+- `shell: 'kiosk'` renders at `/kiosk/<name>/<page>` and applies its own `'kiosk'` policies, to administrators too. `launchers` names the member policies that may open it. A kiosk for anyone declares `audience: { public }` in place of `policies`, and holds those `'visitor'` policies, for a signed-in member too. Grant narrow queries and writes, never delete.
+- A page of a kiosk declares no `policies`: every page opens to the policies the kiosk itself names, and the check refuses one that says otherwise. A page for fewer people belongs in another app.
 
 ## Record views
 
-- `+representation.svelte` takes `{ ctx: ModelPageContext<'<m>'>, view: ModelRecordView<'<m>'> }` inside `RecordShell` (default renders fields; `view.record` is typed to `SharedRow<'<m>', P>` and narrows monotonically via `view.for(narrowedCtx)`). Pages open records via `ctx.open(model, id, carry?)` or `RecordShell` (`mode="create"` for create), never by importing role modules. Subtitles are field names rendered by kind.
+- `+representation.svelte` takes `{ ctx, view }` inside `RecordShell`; without one the shell renders the fields. Open a record with `ctx.open(model, id)`, and create with `RecordShell` `mode="create"`. Never import a role module.

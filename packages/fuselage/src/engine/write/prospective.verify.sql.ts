@@ -2,7 +2,7 @@
 // schema.
 import { catalog_of } from '../access/pred.ts';
 import type { EngineManifest } from '../manifest.ts';
-import { namedReadSql, overlaidSql } from './prospective.sql.ts';
+import { overlaidSql } from './prospective.sql.ts';
 
 const ORDER = '0192e5b0-0000-7000-8000-000000000001';
 const LINE = '0192e5b0-0000-7000-8000-000000000002';
@@ -39,10 +39,6 @@ export const cases = (m: EngineManifest) => {
 			)
 		},
 		{
-			name: 'a shared read over one overlaid model',
-			statement: overlaidSql(cat, namedReadSql('page', READ), [ORDERS])
-		},
-		{
 			name: 'a read with its own recursive piece over one overlaid model',
 			statement: overlaidSql(
 				cat,
@@ -60,13 +56,6 @@ export const cases = (m: EngineManifest) => {
 				{ text: 'SELECT t.title FROM "orders" t WHERE t.id = $1::uuid', params: [ORDER] },
 				[]
 			)
-		},
-		{
-			name: 'a shared read',
-			statement: namedReadSql('page', {
-				text: 'SELECT t.title FROM "orders" t WHERE t.id = $1::uuid',
-				params: [ORDER]
-			})
 		}
 	];
 };

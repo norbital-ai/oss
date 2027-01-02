@@ -1,5 +1,6 @@
 // An inline script before it runs: its input blocks lifted out and, where the host has a type checker, its types checked
 // against the SDK's own. A refused script never runs: it answers the compiler's diagnostics as they are.
+import { isJsonList, isJsonObject } from '@norbital-ai/store';
 import {
 	Port,
 	type PortFailure,
@@ -14,7 +15,7 @@ import {
 	type ParsedInputBlocks,
 	parseInputBlocks
 } from './code-mode-input-blocks.ts';
-import { given, isList, isObj } from './json.ts';
+import { given } from './json.ts';
 
 /** What an inline script is type-checked against. */
 export type ScriptTypes = {
@@ -58,9 +59,9 @@ const refusal = (found: readonly ScriptDiagnostic[], blocks: Blocks): Json => {
 
 /** The type of one of `values`, as TypeScript would infer it from them: a list's items are one type, its objects' keys together. */
 const typeOfValues = (values: readonly Json[]): string => {
-	const lists = values.filter(isList),
-		objects = values.filter(isObj),
-		plain = values.filter((value) => !isList(value) && !isObj(value));
+	const lists = values.filter(isJsonList),
+		objects = values.filter(isJsonObject),
+		plain = values.filter((value) => !isJsonList(value) && !isJsonObject(value));
 	const types: string[] = plain.map((value) => (value === null ? 'null' : typeof value));
 	if (lists.length > 0) types.push(`readonly (${typeOfValues(lists.flat())})[]`);
 	if (objects.length > 0) {

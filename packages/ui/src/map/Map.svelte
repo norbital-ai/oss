@@ -138,7 +138,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 	import { onDestroy } from 'svelte';
 	import type { Map as MapLibre } from 'maplibre-gl';
 	import { actOutcome, notify } from '../actions/outcome.js';
-	import { approvalOf } from '../approval/row.js';
+	import { frozen } from '../approval/row.js';
 	import { attach, fork } from '../effect/index.js';
 	import type { ActionGrant } from '../kinds/context.js';
 	import { format_value as show, isPoint, type Point } from '../kinds/kind.js';
@@ -160,7 +160,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 	import Value from '../cell/Value.svelte';
 	import { Button } from '../primitives/button/index.js';
 	import Combobox from '../primitives/combobox/combobox.svelte';
-	import { initials, ui_text } from '../primitives/utils.js';
+	import { coarsePointer, initials, noHover, ui_text } from '../primitives/utils.js';
 	import { toast } from '../toast/toast.svelte.js';
 	import Icon from '../primitives/icon/iconify.svelte';
 	import { directions_url, MAX_ROUTE_STOPS } from './directions.js';
@@ -196,6 +196,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		pins = []
 	}: MapProps<C, Ctx> = $props();
 	const fuselage = $derived(fuselage_of(ctx));
+	const touchSurface = $derived(coarsePointer.current || noHover.current);
 	const host = $derived(ctx.ui.kinds);
 	const catalog = $derived(host.catalog ?? {});
 	const view = viewState(() => ctx, {
@@ -336,11 +337,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 				}
 			}
 		}
-		const held = approvalOf(place.source);
-		if (held !== null && (held.pending_delete === true || held.status === 'Pending')) {
-			return false;
-		}
-		return true;
+		return !frozen(place.source);
 	}
 
 	const lasso = create_lasso({
@@ -704,7 +701,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 				<div
 					class="absolute top-3 left-3 z-20 flex max-w-[calc(100%-5rem)] flex-col items-start gap-2"
 				>
-					<div class="flex gap-1">
+					<div class="flex flex-wrap gap-1">
 						{#if plan}
 							<Button
 								variant="outline"
@@ -824,7 +821,9 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 				}}
 				class={[
 					'absolute inset-0',
-					lassoActive ? 'pointer-events-auto z-[5] cursor-crosshair' : 'pointer-events-none'
+					lassoActive
+						? 'pointer-events-auto z-[5] cursor-crosshair touch-none'
+						: 'pointer-events-none'
 				]}
 				data-map-lasso-surface
 			></div>
@@ -977,16 +976,24 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 								{@attach lasso.item(p.id)}
 								{@attach pinDrag(p)}
 								onpointerenter={() => {
-									if (draggingPin === null && !lasso.active) select(p.id, 'map');
+									if (!touchSurface && draggingPin === null && !lasso.active) select(p.id, 'map');
 								}}
-								onpointerleave={() => clearSelection(p.id)}
+								onpointerleave={() => {
+									if (!touchSurface) clearSelection(p.id);
+								}}
 								onfocus={() => select(p.id, 'map')}
-								onblur={() => clearSelection(p.id)}
+								onblur={() => {
+									if (!touchSurface) clearSelection(p.id);
+								}}
 								onclick={(e) => {
 									if (suppressPinClick) return;
 									if (e.shiftKey || e.metaKey || e.ctrlKey || lassoMode) {
 										if (picked.has(p.id)) picked.delete(p.id);
 										else picked.add(p.id);
+										return;
+									}
+									if (touchSurface && selected !== p.id) {
+										select(p.id, 'map');
 										return;
 									}
 									clearSelection(p.id);
@@ -1014,11 +1021,15 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 					{/if}
 					{#if interactive && !planning && draggingPin === null && !lasso.active && card !== undefined}
 						{@const at = xy(card.lat, card.lng)}
+						{@const placeBelow = at.y < 140}
 						<div
-							class="bg-popover text-popover-foreground pointer-events-none absolute flex w-64 flex-col gap-2 rounded-lg border p-3 shadow-deep"
-							class:map-card-below={at.y < 200}
-							class:map-card-above={at.y >= 200}
-							style:left="clamp(8.5rem, {at.x}px, calc(100% - 8.5rem))"
+							class={[
+								'bg-popover text-popover-foreground absolute flex w-[min(16rem,calc(100%-1rem))] flex-col gap-2 rounded-lg border p-3 shadow-deep',
+								touchSurface ? 'pointer-events-auto z-20' : 'pointer-events-none'
+							]}
+							class:map-card-below={placeBelow}
+							class:map-card-above={!placeBelow}
+							style:left="clamp(min(8.5rem, 50%), {at.x}px, max(50%, calc(100% - 8.5rem)))"
 							style:top="{at.y}px"
 							data-map-card={card.id}
 						>
@@ -1046,6 +1057,24 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 										{@render value(card.row, description)}
 									</p>
 								{/if}
+							{/if}
+							{#if touchSurface}
+								<div class="flex justify-end border-t pt-2">
+									<Button
+										type="button"
+										variant="default"
+										class="h-8 px-3 text-xs"
+										data-map-card-open={card.id}
+										onclick={(e) => {
+											e.stopPropagation();
+											const targetId = card.id;
+											clearSelection(targetId);
+											open(targetId);
+										}}
+									>
+										{t('open')}
+									</Button>
+								</div>
 							{/if}
 						</div>
 					{/if}
@@ -1081,6 +1110,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 								{catalog}
 								config={toolbar}
 								selected={[...picked]}
+								waiting={points.filter((p) => picked.has(p.id) && frozen(p.source)).length}
 								on_settled={() => picked.clear()}
 							/>
 						{/snippet}
@@ -1295,7 +1325,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		height: 1.25rem;
 		padding: 0 0.25rem;
 		border-radius: 9999px;
-		color: #fff;
+		color: var(--brand-foreground);
 		border: 1.5px solid var(--background);
 		box-shadow: var(--shadow-deep);
 		font-size: 10px;

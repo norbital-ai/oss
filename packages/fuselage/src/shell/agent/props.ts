@@ -18,6 +18,10 @@ export type AgentProps = {
 	request: AgentRequest;
 	/** Shell-owned persistent live voice session so voice survives closing the side sheet. */
 	voice?: VoiceSession;
+	/** The language the person selected, if any: what a call the panel opens itself answers in. */
+	language?: string | undefined;
+	/** The languages declared in this workspace's internationalization (`workspace.languages`). */
+	languages?: readonly string[] | undefined;
 	/** The host binds no AI provider: say so plainly (a send still fails with the fixed reply and an `agent.failed` event). */
 	unconfigured?: boolean;
 	/** The viewer is an administrator: each triaged batch shows its `decision.made` events (the log refuses anyone else). */

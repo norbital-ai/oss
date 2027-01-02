@@ -1,14 +1,40 @@
+import { AUTO_HEIGHT_DURATION, SNAPPY_EASING } from '../behaviors/auto-height.svelte.js';
+
 /** Preserve continuity when a record section changes versions or receives new values. */
 export function contentMotion(node: HTMLElement) {
 	const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
-	const active = new Set<Animation>();
-	const play = (target: HTMLElement, frames: Keyframe[], duration = 220) => {
+	let active: Animation | null = null;
+	const cancelActive = () => {
+		if (active !== null) {
+			active.cancel();
+			active = null;
+		}
+	};
+	const play = (
+		target: HTMLElement,
+		fromHeight: number,
+		toHeight: number,
+		duration = AUTO_HEIGHT_DURATION
+	) => {
 		if (reduced.matches || typeof target.animate !== 'function' || !target.isConnected) return;
-		const animation = target.animate(frames, { duration, easing: 'cubic-bezier(.2,.8,.2,1)' });
-		active.add(animation);
+		const start = active !== null ? target.getBoundingClientRect().height : fromHeight;
+		cancelActive();
+		if (Math.abs(toHeight - start) <= 1) return;
+		const animation = target.animate(
+			[
+				{ height: `${start}px`, overflow: 'clip' },
+				{ height: `${toHeight}px`, overflow: 'clip' }
+			],
+			{ duration, easing: SNAPPY_EASING }
+		);
+		active = animation;
 		void animation.finished.then(
-			() => active.delete(animation),
-			() => active.delete(animation)
+			() => {
+				if (active === animation) active = null;
+			},
+			() => {
+				if (active === animation) active = null;
+			}
 		);
 	};
 	let observed = node.firstElementChild;
@@ -46,10 +72,7 @@ export function contentMotion(node: HTMLElement) {
 						node.querySelector('[data-disclosure-moving]') === null
 					) {
 						const edge = outer();
-						play(node, [
-							{ height: `${height + edge}px`, overflow: 'clip' },
-							{ height: `${next + edge}px`, overflow: 'clip' }
-						]);
+						play(node, height + edge, next + edge);
 					}
 					height = next;
 				});
@@ -64,7 +87,7 @@ export function contentMotion(node: HTMLElement) {
 	});
 	structure.observe(node, { childList: true });
 	const cancel = () => {
-		if (reduced.matches) for (const animation of active) animation.cancel();
+		if (reduced.matches) cancelActive();
 	};
 	reduced.addEventListener('change', cancel);
 	return {
@@ -74,7 +97,7 @@ export function contentMotion(node: HTMLElement) {
 			node.removeEventListener('toggle', ask, true);
 			resize?.disconnect();
 			reduced.removeEventListener('change', cancel);
-			for (const animation of active) animation.cancel();
+			cancelActive();
 		}
 	};
 }

@@ -1,33 +1,20 @@
-# Sensitivity proofs, coverage & manifest diagnostics
+# Verification diagnostics
 
-## Mandatory sensitivity proof
-
-A passing `+verify.tla.ts` spec proves nothing until you confirm it can fail:
-
-1. Introduce one small, reversible defect into the real imported `src/service/<domain>/+service.ts` (e.g., omit a balance check, allow an illegal state jump, drop a CAS revision guard).
-2. Run `fuselage verify --spec=<domain>` (or `workspace_verify({ spec })`).
-3. Confirm TLC reports `Invariant <name> is violated` with a shortest counterexample trace exposing the bug.
-4. Revert the defect and re-run full `fuselage check` + `fuselage verify` until 100% green.
-
-## Workspace coverage checklist
-
-Every non-trivial workspace covers all three layers:
-
-- **Layer 1 (`fuselage check`):** Zero TypeScript errors, clean migration replay on scratch database, zero `proof/sql` `EXPLAIN` failures, zero certificate failures (`proof/sql-answer`, `proof/sql-plan`, `proof/sql-write`, `proof/migration-rows`), zero `discover/service-without-verify` / `discover/verify-without-service` / `check/server-imports-lib` / `check/shared-logic-outside-service` / `check/service-impure-import` / `check/service-nondeterministic` errors.
-- **Layer 2 (`fuselage verify` manifest):** Zero `verify/state-unreachable`, zero `verify/trigger-cycle`, and every `verify/policy-state-trap` note explicitly audited.
-- **Layer 3 (`src/service/**/+verify.tla.ts`):** Every `+service.ts` has sibling verify spec(s) that directly import `./+service.ts` and invoke every exported value function (`verify/unverified-service-export`).
-
-## Fixing verification diagnostics
-
-- `discover/service-without-verify`: Add a sibling `+verify.tla.ts` or `+<aspect>.verify.tla.ts` beside `+service.ts`.
-- `discover/verify-without-service`: Add the sibling `+service.ts`, or move cross-service specs directly under `src/service/+<name>.verify.tla.ts`.
-- `verify/must-import-sibling-service`: Import `./+service.ts` directly (or `./<domain>/+service.ts` for root cross-service specs).
-- `verify/unverified-service-export`: Import and call every exported value function of `./+service.ts` across the sibling specs, or drop `export` on internal helpers.
-- `verify/constant-invariant`: Tie the zero-arg invariant to mutable top-level `let` state variables instead of checking constants.
-- `verify/state-unreachable`: Remove the dead state or add the missing incoming `to` edge.
-- `verify/trigger-cycle`: Narrow `verbs: [...]`, add a `changed` / `where` / `enters` guard, or split the write target.
-- `verify/policy-state-trap`: Add the edge to the owning policy's `update.moves`, or confirm an automation with explicit `policies` owns that move.
-- `verify/unbounded-param`: Replace `number` / `string` action parameters with finite literal unions (`0 | 1 | 2`, `'open' | 'closed'`).
-- `verify/impure-runtime-import` / `check/service-impure-import`: Keep `+service.ts` pure (only `import type`, `@norbital-ai/fuselage/pure`, `@norbital-ai/store/values-pure`).
-- `check/server-imports-lib`: Server declarations and services cannot import `src/lib/**`; move pure domain logic to `src/service/<domain>/+service.ts` (`+verify.tla.ts`) and thin shared `ctx` I/O to `src/service/<domain>/io.ts`.
-- `check/shared-logic-outside-service`: Move non-UI domain `.ts` modules from `src/lib/` (and orphaned pure non-`ctx` files under `src/service/`) into `src/service/<domain>/+service.ts` with a colocated `+verify.tla.ts`.
+- `discover/service-without-verify`: add a `+verify.tla.ts` or `+<aspect>.verify.tla.ts` beside the service.
+- `discover/verify-without-service`: add the sibling service, or move a spec that spans services to `src/service/+<name>.verify.tla.ts`.
+- `verify/must-import-sibling-service`: import `./+service.ts`, or `./<domain>/+service.ts` from a spec that spans services.
+- `verify/shadow-spec`: the spec restates the rule. Call the service's own function.
+- `verify/unverified-service-export`: call every exported function across the sibling specs, or drop `export` from an internal helper.
+- `verify/constant-invariant`: tie the invariant to a state variable.
+- `verify/unbounded-param`: replace `number` or `string` with a finite literal union.
+- `verify/impure-runtime-import`, `check/service-impure-import`, `check/service-nondeterministic`: move the import or the clock out of the service, as `references/service-architecture.md` says.
+- `check/server-imports-lib`, `check/shared-logic-outside-service`: move the rule to the service and shared server steps to `io.ts`.
+- `check/shell-complexity`: move the branching out of the callback, automation or `io.ts` into the service.
+- `verify/vacuous-spec`: the spec reached one state only. Add an action that changes state.
+- `verify/invariant-violated`: read the counterexample's steps, then fix the service, or the invariant if it states the rule wrongly.
+- `verify/spec-failed`: the spec threw, an action threw, a function was never called, or it passed 50,000 states or 5 s. Fix the error it names, type the parameter as a finite union of one kind, or narrow the model.
+- `verify/state-unreachable`: remove the dead state, or add the edge that leads to it.
+- `verify/policy-state-trap`: add the edge to the owning policy's `update.moves`, or confirm that an automation owns that move.
+- `verify/trigger-cycle`: narrow `verbs`, add `changed`, `where` or `enters`, or split the model written.
+- `proof/sql`, `proof/policy-sql`, `proof/sql-answer`, `proof/sql-plan`, `proof/sql-write`: the compiled statement fails, or answers something other than the declaration says on made-up rows. Fix the query, policy or write it names.
+- `proof/migration-rows`: a migration step removes rows or changes a column it does not name. Name the table in `-- step data:<table> (data)` and accept it, or correct the step.

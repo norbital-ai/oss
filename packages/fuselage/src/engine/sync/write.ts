@@ -270,11 +270,9 @@ export type DeliverySettlement = { readonly row: Outbox; readonly refusedItem?: 
 export function makeDeliver(e: SyncEngine) {
 	const { db, manifest: m } = e;
 	const databases = JSON.stringify(
-		e.links.unpaced
-			? []
-			: Object.entries(m.integrations)
-					.filter(([, definition]) => definition.driver === 'sqlserver')
-					.map(([name]) => name)
+		Object.entries(m.integrations)
+			.filter(([, definition]) => definition.driver === 'sqlserver')
+			.map(([name]) => name)
 	);
 	const schedule = Effect.fn('Syncs.scheduleWrite')(function* (at: string) {
 		yield* nativeCommit(db.write, e.live.publish, drainCommit(at).chain, CapturedResult);

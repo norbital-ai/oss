@@ -4,41 +4,19 @@ import { BigDecimal } from 'effect';
 import { decimal_text } from './lang/kind.ts';
 import type { Decimal as DecimalText } from './values-pure.ts';
 
-export type { Duration, Offset } from './lang/vars.ts';
+export type { Duration } from './lang/vars.ts';
 export {
-	DECIMAL_ZERO,
 	Instant,
 	PlainDate,
 	PlainTime,
-	absDecimal,
-	addDecimal,
-	atomicUpdate,
-	cmpDecimal,
-	divDecimal,
-	formatDecimalFixed,
-	getRow,
-	maxDecimal,
-	minDecimal,
-	mulDecimal,
-	negDecimal,
-	parseDecimal,
-	parseDecimalUnsafe,
-	putRow,
-	roundDecimal,
-	subDecimal,
 	type brand,
-	type CasOutcome,
 	type DatePeriod,
-	type FileRef,
 	type Id,
 	type InstantPeriod,
 	type Json,
 	type Point,
 	type RecordRef,
-	type RoundingMode,
-	type ScaledDecimal,
 	type Shape,
-	type TableRow,
 	type Vector
 } from './values-pure.ts';
 

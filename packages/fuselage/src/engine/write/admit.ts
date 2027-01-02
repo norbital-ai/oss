@@ -7,7 +7,9 @@ import {
 	type Catalog,
 	type JudgeEnv,
 	type Pred,
-	type SelectIR
+	type SelectIR,
+	isJsonList,
+	isJsonObject
 } from '@norbital-ai/store';
 import { MessageValues, message_text } from '../../decl/errors/refusal.ts';
 import type { Json } from '../../decl/values.ts';
@@ -46,11 +48,9 @@ import {
 	guest_port,
 	guestFailure,
 	holdRefs,
-	jsonArray,
 	k,
 	missing_record,
 	named,
-	record,
 	refused,
 	stateField,
 	treeSelect,
@@ -363,7 +363,7 @@ const evalWriteWhere = Effect.fnUntraced(function* (
 				const v = row[p.rel];
 				return typeof v === 'string'
 					? v
-					: record(v) && v['model'] === p.target && typeof v['id'] === 'string'
+					: isJsonObject(v) && v['model'] === p.target && typeof v['id'] === 'string'
 						? v['id']
 						: null;
 			});
@@ -435,8 +435,8 @@ export const judgeEach = Effect.fn('Fuselage.judgeEach')(function* (
 		const rows: RowData[] = [];
 		if (filtered)
 			for (const entry of input) {
-				const target = record(entry) ? entry[verb === 'create' ? 'after' : 'before'] : null;
-				if (!record(target))
+				const target = isJsonObject(entry) ? entry[verb === 'create' ? 'after' : 'before'] : null;
+				if (!isJsonObject(target))
 					return yield* FuselageError.make(
 						'internal',
 						'decode',
@@ -704,14 +704,14 @@ const payloadFor = (items: readonly Item[], pre: ReadonlyMap<string, RowData>) =
 							: sub;
 			if (actionOf(c, pre) === 'create') {
 				const existing = values[rel];
-				values[rel] = [...(jsonArray(existing) ? existing : []), entry];
+				values[rel] = [...(isJsonList(existing) ? existing : []), entry];
 				continue;
 			}
 			const group: { [key: string]: Json } = Predicate.isObject(values[rel])
 				? { ...values[rel] }
 				: {};
 			const existing = group[action];
-			group[action] = [...(jsonArray(existing) ? existing : []), entry];
+			group[action] = [...(isJsonList(existing) ? existing : []), entry];
 			values[rel] = group;
 		}
 		return values;
@@ -818,9 +818,9 @@ export const changeInputs = Effect.fn('Fuselage.changeInputs')(function* (
 				continue;
 			const previous = before?.[rel];
 			const children = new Map<string, Json>();
-			if (before !== null && !jsonArray(previous))
+			if (before !== null && !isJsonList(previous))
 				throw FuselageError.make('internal', 'decode', `The stored tree is missing ${childPath}.`);
-			for (const row of jsonArray(previous) ? previous : []) {
+			for (const row of isJsonList(previous) ? previous : []) {
 				if (!Predicate.isObject(row) || typeof row['id'] !== 'string')
 					throw FuselageError.make(
 						'internal',

@@ -11,6 +11,7 @@ import type {
 	DeleteArm,
 	EngineActor,
 	EraseArm,
+	Granting,
 	LimitRule,
 	WriteArm
 } from '../contracts.ts';
@@ -67,6 +68,8 @@ export type Holder = {
 	teamTree?: readonly string[];
 	/** Whether the workspace permits internal staff members to connect personal MCP servers (`AgentSettings.personal_mcp`). */
 	personalMcp?: boolean;
+	/** Present when compiled for a kiosk surface, regardless of policy audience. */
+	kiosk?: string;
 };
 
 const WRITES = ['create', 'update'] as const;
@@ -207,13 +210,13 @@ const writeArm = Effect.fnUntraced(function* (
 	m: EngineManifest,
 	c: string,
 	op: (typeof WRITES)[number],
-	policy: string,
+	granting: Granting,
 	g: GrantData[(typeof WRITES)[number]]
 ): Effect.fn.Return<WriteArm | undefined, FuselageError> {
 	if (g === undefined) return undefined;
 	const declared = layered(m).exposures[c]?.[op]?.columns ?? {};
 	return {
-		policy,
+		...granting,
 		columns: intersectWriteColumns(declared, g.columns),
 		...(g.where === undefined ? {} : { where: yield* toPred(m, c, g.where) }),
 		...(g.refuse === undefined ? {} : { refuse: g.refuse }),
@@ -274,7 +277,8 @@ function directory(actor: EngineActor): Arm | undefined {
 }
 
 // ── limits ──
-const DEFAULTS: readonly LimitRule[] = [
+/** What every member may ask for where the workspace sets no limit of its own. */
+export const MEMBER_RATE_DEFAULTS: readonly LimitRule[] = [
 	{ key: 'act', rate: '600/min', per: 'actor' },
 	{ key: 'read', rate: '3000/min', per: 'actor' },
 	{ key: 'upload', rate: '120/min', per: 'actor' },
@@ -282,7 +286,8 @@ const DEFAULTS: readonly LimitRule[] = [
 	{ key: 'agent', rate: '100/h', per: 'actor' }
 ];
 // a visitor's limits all count per IP, anonymous user or not; `register` is the per-IP ceiling on minting anonymous users
-const VISITOR_DEFAULTS: readonly LimitRule[] = [
+/** … and every visitor. */
+export const VISITOR_RATE_DEFAULTS: readonly LimitRule[] = [
 	{ key: 'act', rate: '120/h', per: 'ip' },
 	{ key: 'register', rate: '20/h', per: 'ip' },
 	{ key: 'upload', rate: '20/h', per: 'ip' },
@@ -320,8 +325,9 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 	});
 	const isKioskOnly =
 		!bypass &&
-		directPolicySpecs.length > 0 &&
-		directPolicySpecs.every(({ spec }) => spec.audience === 'kiosk');
+		(holder.kiosk !== undefined ||
+			(directPolicySpecs.length > 0 &&
+				directPolicySpecs.every(({ spec }) => spec.audience === 'kiosk')));
 	const isMemberStaff = holder.actor.kind === 'member' && !holder.actor.external && !isKioskOnly;
 	const cols: { [c: string]: Mutable } = {};
 	const col = (c: string) => (cols[c] ??= emptyModel());
@@ -352,7 +358,9 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 			a.moves = mergeStateMoveGrants(a.moves, 'all', stateFieldsOf(c));
 		}
 	} else {
-		for (const { name: p, spec } of policySpecs)
+		for (const { name: p, spec } of policySpecs) {
+			const inherits = resolvePolicyExtends([p], m.policies).slice(1),
+				granting = { policy: p, ...(inherits.length === 0 ? {} : { inherits }) };
 			for (const [c, g] of Object.entries(spec.grants)) {
 				const a = col(c);
 				for (const [query, read] of Object.entries(g.queries ?? {}))
@@ -360,20 +368,21 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 				// Supplementary identity grants are written by a guarded automation or a native administrator.
 				if (!canGrantModelWrites(c, protectedMembership, false, isIdentity(c))) continue;
 				for (const op of WRITES) {
-					const w = yield* writeArm(m, c, op, p, g[op]);
+					const w = yield* writeArm(m, c, op, granting, g[op]);
 					if (w) a[op].push(w);
 				}
 				if (g.delete !== undefined)
 					a.delete.push({
-						policy: p,
+						...granting,
 						...(g.delete.where === undefined ? {} : { where: yield* toPred(m, c, g.delete.where) }),
 						...(g.delete.refuse === undefined ? {} : { refuse: g.delete.refuse }),
 						check: g.delete.verdict === true
 					});
 				// an administrator erases unscoped; a platform run never erases
-				if (g.erase !== undefined) a.erase.push({ policy: p });
+				if (g.erase !== undefined) a.erase.push(granting);
 				a.moves = mergeStateMoveGrants(a.moves, g.update?.moves, stateFieldsOf(c));
 			}
+		}
 		const kernel = isKioskOnly ? undefined : directory(holder.actor);
 		if (kernel !== undefined)
 			addRead(
@@ -492,7 +501,7 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 		});
 		sysInt.delete.push({ policy: PERSONAL_CONNECTIONS, check: false });
 	}
-	const defaults = holder.actor.kind === 'visitor' ? VISITOR_DEFAULTS : DEFAULTS;
+	const defaults = holder.actor.kind === 'visitor' ? VISITOR_RATE_DEFAULTS : MEMBER_RATE_DEFAULTS;
 	const limits = mergePolicyLimits(declared, defaults);
 	const models = bypass
 		? cols

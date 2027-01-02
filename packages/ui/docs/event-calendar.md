@@ -52,5 +52,7 @@ Use `on_event_click` to open an event. The calendar reports an empty-slot select
 `start_hour`, `end_hour`, `hour_height`, `snap_minutes` and `col_width` configure the time
 grid. `on_view_change` and `on_date_change` report navigation. `event_content` renders an
 event with its current `view` and `mode` (`box`, `bar` or `pill`); `actions` adds calendar
-controls. Narrow containers present month days above an agenda and week days above a single
-day's grid. Touch input scrolls and taps; pointer input also creates, moves and resizes.
+controls. Narrow containers present month days above an agenda, week days above a single
+day's grid, and the timeline as a list per resource with a resource filter. Touch input scrolls and taps, and a
+chosen month day has an Add button; pointer input also creates, moves and resizes.
+Over a model, an event is created and edited in a dialog with date and resource pickers.

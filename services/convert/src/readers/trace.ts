@@ -3,6 +3,8 @@
 // and every matrix applied, y running down.
 import { spawn } from 'node:child_process';
 import { Effect } from 'effect';
+import { confinedCommand } from '../confined.ts';
+import { scratch } from './tools.ts';
 
 export type Word = {
 	text: string;
@@ -67,6 +69,8 @@ class Page {
 	italic = false;
 	rotated = false;
 	word: Word | undefined;
+	// joined once the word ends: added to a string one by one, they would take twice the memory of the rest
+	letters: string[] = [];
 	spaces = 0;
 	// the path: its matrix, whether it strokes, and the subpath's start, pen and box
 	stroke = false;
@@ -91,6 +95,8 @@ class Page {
 		const w = this.word;
 		this.word = undefined;
 		if (w === undefined) return;
+		w.text = this.letters.join('');
+		this.letters = [];
 		// a word laid over itself (filled then stroked, or struck twice to look bold) lands once
 		const key = `${w.text}|${Math.round(w.x0)}|${Math.round(w.y)}`;
 		if (this.drawn.has(key)) return;
@@ -134,7 +140,7 @@ class Page {
 		if (w !== undefined && !this.rotated && Math.abs(x - w.x1) > WORD_GAP * this.size) this.flush();
 		if (this.word === undefined)
 			this.word = {
-				text: ch,
+				text: '',
 				x0: x,
 				x1: this.rotated ? x : x + adv,
 				y,
@@ -144,10 +150,8 @@ class Page {
 				bold: this.bold,
 				italic: this.italic
 			};
-		else {
-			this.word.text += ch;
-			if (!this.rotated) this.word.x1 = x + adv;
-		}
+		else if (!this.rotated) this.word.x1 = x + adv;
+		this.letters.push(ch);
 		this.spaces = 0;
 	}
 	endText() {
@@ -253,34 +257,56 @@ export const tracePages = (
 	path: string,
 	first: number,
 	last: number,
-	each: (page: Traced) => void
+	each: (page: Traced) => void,
+	readPath = path
 ) =>
-	Effect.callback<void, Error>((resume, signal) => {
-		const child = spawn('mutool', ['trace', path, `${first}-${last}`], {
-			stdio: ['ignore', 'pipe', 'ignore'],
-			signal
-		});
-		let page: Page | undefined, rest: Buffer | undefined;
-		const begin = (p: Page) => {
-			page = p;
-		};
-		const end = () => {
-			if (page !== undefined) each(page);
-			page = undefined;
-		};
-		child.stdout.on('data', (chunk: Buffer) => {
-			const data = rest === undefined ? chunk : Buffer.concat([rest, chunk]);
-			let start = 0;
-			for (let at = data.indexOf(NEWLINE, start); at !== -1; at = data.indexOf(NEWLINE, start)) {
-				let from = start;
-				while (from < at && data[from] === SPACE) from++;
-				if (at > from) handle(data.toString('utf8', from, at), page, begin, end);
-				start = at + 1;
-			}
-			rest = start < data.length ? data.subarray(start) : undefined;
-		});
-		child.on('error', (error) => resume(Effect.fail(error)));
-		child.on('close', (code) =>
-			resume(code === 0 ? Effect.void : Effect.fail(new Error(`mutool trace ended with ${code}`)))
-		);
-	});
+	Effect.scoped(
+		Effect.gen(function* () {
+			const work = yield* scratch;
+			const { file, argv } = yield* Effect.try({
+				try: () =>
+					confinedCommand('mutool', ['trace', path, `${first}-${last}`], {
+						reads: [readPath],
+						work
+					}),
+				catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause)))
+			});
+			yield* Effect.callback<void, Error>((resume, signal) => {
+				const child = spawn(file, argv, {
+					cwd: work,
+					stdio: ['ignore', 'pipe', 'ignore'],
+					signal,
+					killSignal: 'SIGKILL'
+				});
+				let page: Page | undefined, rest: Buffer | undefined;
+				const begin = (p: Page) => {
+					page = p;
+				};
+				const end = () => {
+					if (page !== undefined) each(page);
+					page = undefined;
+				};
+				child.stdout.on('data', (chunk: Buffer) => {
+					const data = rest === undefined ? chunk : Buffer.concat([rest, chunk]);
+					let start = 0;
+					for (
+						let at = data.indexOf(NEWLINE, start);
+						at !== -1;
+						at = data.indexOf(NEWLINE, start)
+					) {
+						let from = start;
+						while (from < at && data[from] === SPACE) from++;
+						if (at > from) handle(data.toString('utf8', from, at), page, begin, end);
+						start = at + 1;
+					}
+					rest = start < data.length ? data.subarray(start) : undefined;
+				});
+				child.on('error', (error) => resume(Effect.fail(error)));
+				child.on('close', (code) =>
+					resume(
+						code === 0 ? Effect.void : Effect.fail(new Error(`mutool trace ended with ${code}`))
+					)
+				);
+			});
+		})
+	);

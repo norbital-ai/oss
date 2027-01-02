@@ -207,6 +207,8 @@
 				<input
 					class="min-w-0 flex-1 bg-transparent px-2 py-1 text-xs text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-50"
 					type="text"
+					inputmode="search"
+					enterkeyhint="search"
 					maxlength={500}
 					bind:value={text}
 					oninput={() => {

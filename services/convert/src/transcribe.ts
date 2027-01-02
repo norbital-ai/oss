@@ -2,12 +2,13 @@
 // from fuselage-server's speech facility. ffmpeg normalises the recording to mono 16 kHz 32 kbps mp3; it is heard in 300 s
 // chunks overlapping by 15 s, one JSON-schema request each, the speakers so far in the prompt so labels carry, and the
 // overlaps merged. A video container is heard from its audio track.
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Schedule, Schema } from 'effect';
+import { RESERVE_BYTES } from './budget.kernel.ts';
+import { confined, readRegularFile } from './confined.ts';
 import { HEARD, opens } from './opens.ts';
-import { runProcess } from './process.ts';
 
 export type Segment = { speaker: string; start: number; end: number; text: string };
 export type Speaker = { label: string; description: string };
@@ -275,16 +276,44 @@ export type TranscriberConfig = {
 	apiKey: string;
 	model: string;
 	ffmpeg?: string;
-	/** Normalised frame stream. The worker supplies ffmpeg unless a host provides its own decoder. */
-	normalise?: (bytes: Uint8Array) => Effect.Effect<Uint8Array, TranscribeFailed>;
+	/** The recording at a path as a normalised frame stream. The worker supplies ffmpeg unless a host provides its own decoder. */
+	normalise?: (recording: string) => Effect.Effect<Uint8Array, TranscribeFailed>;
 	chunkSeconds?: number;
 	overlapSeconds?: number;
 	fetch?: typeof fetch;
 };
+/** A recording, by its path: it stays on the disk, at any length. */
 export type Transcriber = (
-	bytes: Uint8Array,
+	recording: string,
 	options: TranscribeOptions
 ) => Effect.Effect<{ transcript: Transcript; usage: Usage }, TranscribeFailed>;
+
+/** Exact ffmpeg arguments used to normalise uploaded media to mono 16 kHz 32 kbps mp3. */
+export const normaliseArgs = (input: string, output: string): readonly string[] => [
+	'-hide_banner',
+	'-loglevel',
+	'error',
+	'-nostdin',
+	...opens(HEARD),
+	'-i',
+	input,
+	'-vn',
+	'-ac',
+	'1',
+	'-ar',
+	'16000',
+	'-c:a',
+	'libmp3lame',
+	'-b:a',
+	'32k',
+	'-write_xing',
+	'0',
+	'-id3v2_version',
+	'0',
+	'-f',
+	'mp3',
+	output
+];
 
 export function transcriber(c: TranscriberConfig): Transcriber {
 	const base = c.baseUrl.replace(/\/$/, '');
@@ -341,7 +370,7 @@ export function transcriber(c: TranscriberConfig): Transcriber {
 			Effect.flatMap(parseHeard),
 			Effect.retry({ schedule: Schedule.exponential('1 second'), times: 2, while: (e) => e.retry })
 		);
-	const normalise = (bytes: Uint8Array) =>
+	const normalise = (recording: string) =>
 		Effect.acquireUseRelease(
 			Effect.tryPromise({
 				try: () => mkdtemp(join(tmpdir(), 'convert-audio-')),
@@ -350,39 +379,13 @@ export function transcriber(c: TranscriberConfig): Transcriber {
 			(dir) =>
 				Effect.gen(function* () {
 					const binary = c.ffmpeg ?? 'ffmpeg';
-					yield* Effect.tryPromise({
-						try: () => writeFile(join(dir, 'in'), bytes),
-						catch: (e) => upstream(e instanceof Error ? e.message : String(e))
-					});
-					yield* runProcess(
-						binary,
-						[
-							'-hide_banner',
-							'-loglevel',
-							'error',
-							'-nostdin',
-							...opens(HEARD),
-							'-i',
-							join(dir, 'in'),
-							'-vn',
-							'-ac',
-							'1',
-							'-ar',
-							'16000',
-							'-c:a',
-							'libmp3lame',
-							'-b:a',
-							'32k',
-							'-write_xing',
-							'0',
-							'-id3v2_version',
-							'0',
-							'-f',
-							'mp3',
-							join(dir, 'audio.mp3')
-						],
-						{ captureStdout: true, maxStdoutBytes: 1024 * 1024 }
-					).pipe(
+					const output = join(dir, 'audio.mp3');
+					yield* confined(binary, normaliseArgs(recording, output), {
+						reads: [recording],
+						work: dir,
+						fileBytes: RESERVE_BYTES,
+						captureStdout: false
+					}).pipe(
 						Effect.mapError((failure) =>
 							upstream(
 								`${binary} could not read the audio: ${failure.stderr.trim() || failure.message}`
@@ -390,7 +393,7 @@ export function transcriber(c: TranscriberConfig): Transcriber {
 						)
 					);
 					return yield* Effect.tryPromise({
-						try: () => readFile(join(dir, 'audio.mp3')),
+						try: () => readRegularFile(output),
 						catch: (e) => upstream(e instanceof Error ? e.message : String(e))
 					});
 				}),
@@ -400,8 +403,8 @@ export function transcriber(c: TranscriberConfig): Transcriber {
 					Effect.ignore
 				)
 		);
-	return Effect.fn('Convert.transcribe')(function* (bytes: Uint8Array, options: TranscribeOptions) {
-		const audio = yield* (c.normalise ?? normalise)(bytes);
+	return Effect.fn('Convert.transcribe')(function* (recording: string, options: TranscribeOptions) {
+		const audio = yield* (c.normalise ?? normalise)(recording);
 		const duration = audio.byteLength / (FRAME_BYTES / FRAME_S);
 		let segments: Segment[] = [],
 			speakers: Speaker[] = [],

@@ -17,6 +17,9 @@ const SAID = `'sender', coalesce(m.author, m.sender_name, m.sender), 'text', coa
 
 const queued = (conversation: string) =>
 	`automation = '${THROTTLE_RUN}' AND state = 'queued' AND input->>'conversation' = ${conversation}::text`;
+/** The run that ends a hold, claimed: it is about to decide, or has. */
+const ending = (conversation: string) =>
+	`automation = '${THROTTLE_RUN}' AND state = 'running' AND (input->>'held')::boolean AND input->>'conversation' = ${conversation}::text`;
 
 /** The burst's durable record, unless it has one. */
 const backstop = (chain: Chain, conversation: string, now: string) => {
@@ -69,7 +72,10 @@ export const overChain = (conversation: string): Chain => {
 	return chain;
 };
 
-/** What a burst is decided from: its conversation's status, its pending messages, those before them, and its run. */
+/**
+ * What a burst is decided from: its conversation's status, its pending messages, those before them, and its run, which
+ * is no longer due (null) once the one that ends a hold was claimed.
+ */
 export const burstSql = (conversation: string): Sql =>
 	sql(
 		`SELECT c.status,
@@ -81,8 +87,9 @@ export const burstSql = (conversation: string): Sql =>
 					FROM (SELECT * FROM sys_message WHERE conversation = c.id AND coalesce(state, '') NOT IN ('pending', 'scheduled')
 						AND coalesce(role, 'user') IN ('user', 'assistant') AND coalesce(text, '') <> ''
 						ORDER BY seq DESC LIMIT ${WINDOW_ROWS}) m) AS earlier,
-				(SELECT jsonb_build_object('held', coalesce((input->>'held')::boolean, false), 'due', (extract(epoch FROM due_at) * 1000)::float8)
-					FROM sys_run WHERE ${queued('c.id')} ORDER BY due_at LIMIT 1) AS run
+				coalesce((SELECT jsonb_build_object('held', true, 'due', NULL) FROM sys_run WHERE ${ending('c.id')} LIMIT 1),
+					(SELECT jsonb_build_object('held', coalesce((input->>'held')::boolean, false), 'due', (extract(epoch FROM due_at) * 1000)::float8)
+					FROM sys_run WHERE ${queued('c.id')} ORDER BY due_at LIMIT 1)) AS run
 				FROM sys_conversation c WHERE c.id = $1`,
 		conversation
 	);

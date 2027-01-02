@@ -1,4 +1,5 @@
 // `describe_workspace` and `skill`: the workspace as a map, one name's card, and the skills this caller may read.
+import { isJsonObject } from '@norbital-ai/store';
 import { Effect, Option, Schema } from 'effect';
 import { SKILL_FILE, type TypingPort } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
@@ -16,7 +17,6 @@ import { integrationChoices } from '../../integrations/instances.ts';
 import { layered, type EngineManifest } from '../../manifest.ts';
 import { size } from '../context.ts';
 import { memberCall, settingCall } from '../code-mode-sdk.ts';
-import { isObj } from '../json.ts';
 import type { ModelListing } from '../models.ts';
 import { modelCard, said, toldShapes } from './catalogue.ts';
 import { internal } from './consent.ts';
@@ -105,7 +105,7 @@ function forms(
 						}
 					}) +
 					' ' +
-					description.split('\n', 1)[0]?.slice(0, 240)
+					said(m, description).split('\n', 1)[0]?.slice(0, 240)
 				);
 			})
 	];
@@ -233,13 +233,20 @@ const mapSections = ({ m, a, acts, roots }: MapView): readonly MapSection[] => [
 	}
 ];
 
+/** At most this many names are offered for one that names nothing. */
+const NEAR = 12;
 /** One asked name in full: its item of the map, then its card. */
 const namedItem = (view: MapView, sections: readonly MapSection[], name: string): string => {
 	const item = sections.find((one) => one.names.includes(name))?.render(view, name);
 	const parts = [item, modelCard(view.m, view.a, name, view.shapes)].filter(
 		(part) => part !== undefined
 	);
-	return parts.length === 0 ? `Nothing named ${name} that you can reach.` : parts.join('\n');
+	if (parts.length > 0) return parts.join('\n');
+	const near = sections
+		.flatMap(({ names }) => names)
+		.filter((one) => one.includes(name) || name.includes(one))
+		.slice(0, NEAR);
+	return `Nothing named ${name} that you can reach.${near.length === 0 ? ' describe_workspace with no names lists what there is.' : ` Near it: ${near.join(', ')}.`}`;
 };
 
 /** The items the overview had no room for: by name while `used` leaves room, then counted. */
@@ -384,11 +391,12 @@ export const settingsLines = (
 ) =>
 	Effect.map(
 		settingsNow(host, manifest),
-		({ agent, access, retention, theme, signup, disabled_automations }) => [
+		({ agent, access, retention, theme, alerts, signup, disabled_automations }) => [
 			`assistant now: ${JSON.stringify(agent)}; ${settingCall('set_agent')}`,
 			`access now, in days: ${JSON.stringify(access)}; ${settingCall('set_access')}`,
 			`retention cleanup now, workspace time: ${JSON.stringify(retention)}; ${settingCall('set_retention')}`,
 			`theme now: ${JSON.stringify(theme)}; ${settingCall('set_theme')}`,
+			`alerts now: ${JSON.stringify(alerts)}; ${settingCall('set_alerts')}`,
 			`disabled automations now: ${JSON.stringify(disabled_automations)}; ${settingCall('set_automation_enabled')}`,
 			...(signup === null
 				? []
@@ -468,8 +476,8 @@ const rowTotals = Effect.fnUntraced(function* (x: DescribeContext, roots: readon
 	);
 	return new Map(
 		roots.flatMap((root) => {
-			const page = isObj(pages) ? pages[root] : undefined,
-				total = isObj(page) ? page['total'] : undefined;
+			const page = isJsonObject(pages) ? pages[root] : undefined,
+				total = isJsonObject(page) ? page['total'] : undefined;
 			return typeof total === 'number' ? [[root, total] as const] : [];
 		})
 	);

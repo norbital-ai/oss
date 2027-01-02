@@ -4,7 +4,7 @@
 // back: `schedule` keeps it until a time (its own run) or until the running work has finished, one message per finish, after
 // the plan's verifier cleared, with no sub-agent running and no card awaiting the person. A stop cancels what waits for
 // the finish, never what waits for a time.
-import { Context, Effect, Option, PubSub, Schema } from 'effect';
+import { Effect, Option, PubSub, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import type { Authority } from '../contracts.ts';
@@ -28,12 +28,13 @@ import {
 import { restart } from './restart.ts';
 import { AgentRefusal, memberAs, Message, signature, type As, type MessageRow } from './schema.ts';
 
-/** A person's message as the row it posts, in `state`: their text (with their zone) and files. */
+/** A person's message as the row it posts, in `state`: their text (with their zone and their page's language) and files. */
 export const personMessage = (
 	o: {
 		readonly conversation: string;
 		readonly text: string;
 		readonly tz?: string | undefined;
+		readonly locale?: string | undefined;
 		readonly mode?: MessageRow['mode'] | undefined;
 		readonly as: As;
 		readonly author?: string | null | undefined;
@@ -43,7 +44,11 @@ export const personMessage = (
 ) => ({
 	conversation: o.conversation,
 	role: 'user' as const,
-	content: { text: o.text, ...(o.tz === undefined ? {} : { tz: o.tz }) },
+	content: {
+		text: o.text,
+		...(o.tz === undefined ? {} : { tz: o.tz }),
+		...(o.locale === undefined ? {} : { locale: o.locale })
+	},
 	text: o.text,
 	state,
 	mode: o.mode,
@@ -228,4 +233,3 @@ export const messageQueue = Effect.fn('MessageQueue.make')(function* (cfg: Queue
 	};
 });
 export type Queue = Effect.Success<ReturnType<typeof messageQueue>>;
-export class MessageQueue extends Context.Service<MessageQueue, Queue>()('fuselage/MessageQueue') {}

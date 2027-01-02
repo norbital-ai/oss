@@ -112,4 +112,5 @@ export const fromDisk = (reader: Reader) =>
 	reader === 'libreoffice' ||
 	reader === 'workbook' ||
 	reader === 'pdf' ||
+	reader === 'audio' ||
 	reader === 'archive';

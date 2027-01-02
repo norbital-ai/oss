@@ -15,10 +15,10 @@ import { decodeInput, type InputSpec } from '../callables/decode.ts';
 import { canonicalPhone } from '../identity/address.ts';
 import { storedWireValue } from '../db/stored.ts';
 import { storable } from '../db/wire.ts';
-import { SYSTEM_COLUMN_SET } from '@norbital-ai/store';
+import { SYSTEM_COLUMN_SET, isJsonList } from '@norbital-ai/store';
 import { FuselageError } from '../../protocol/errors.ts';
 
-/** An input allowlist (`SelectionBase`), or `'any'` for a callback payload: every stored field and relation action. */
+/** An input allowlist, or `'any'` for a callback payload: every stored field and relation action. */
 export type Sel =
 	| 'any'
 	| {
@@ -97,7 +97,6 @@ type Problem = { path: InputPath; message: string };
 type Obj = { readonly [k: string]: Json };
 /** A relation's value: its explicit actions, or (a create tree) the list of children, an id among them a link. */
 type Rel = Obj | readonly Json[];
-const isList = (v: Json | undefined): v is readonly Json[] => Array.isArray(v);
 const ACTIONS: readonly string[] = ['create', 'update', 'upsert', 'link', 'unlink', 'delete'];
 
 export class Flattener {
@@ -153,7 +152,7 @@ export class Flattener {
 			if (rel !== undefined) {
 				if (sel !== 'any' && sel.with?.[k] === undefined)
 					this.bad(at, `'${k}' is not accepted here`);
-				else if (Predicate.isObject(v) || isList(v)) {
+				else if (Predicate.isObject(v) || isJsonList(v)) {
 					rels.push([k, v]);
 					supplied.push(k);
 				} else this.bad(at, 'expected relation actions');
@@ -426,7 +425,7 @@ export class Flattener {
 			const allowed = sel === 'any' ? undefined : sel.with?.[name];
 			// An existing row links; a new child's values create, preserving their original input index.
 			const groups = new Map<string, (readonly [Json, InputPath])[] | null>();
-			if (isList(actions))
+			if (isJsonList(actions))
 				actions.forEach((v, i) => {
 					const action =
 						typeof v === 'string' || (Predicate.isObject(v) && typeof v['id'] === 'string')
@@ -440,7 +439,7 @@ export class Flattener {
 				for (const [action, list] of Object.entries(actions))
 					groups.set(
 						action,
-						isList(list) ? list.map((v, i) => [v, [...path, name, action, i]] as const) : null
+						isJsonList(list) ? list.map((v, i) => [v, [...path, name, action, i]] as const) : null
 					);
 			for (const [action, list] of groups) {
 				const at = [...path, name, action];

@@ -12,21 +12,18 @@ export const THEMES = APPEARANCES;
 export type Theme = (typeof THEMES)[number];
 const KEY = 'fuselage.theme';
 
-/** The stored choice; storage may be absent or refuse (a private window). */
-export const storedTheme: Effect.Effect<Theme> = Effect.try({
-	try: () => localStorage.getItem(KEY),
-	catch: (cause) => new ThemeStorageFailed({ cause })
-}).pipe(
-	Effect.flatMap((value) =>
-		value === null
-			? Effect.succeed('system' as const)
-			: Schema.decodeUnknownEffect(Schema.Literals(THEMES))(value)
-	),
-	Effect.tapError((error) =>
-		Effect.logWarning('Failed to read stored theme; using system default', error)
-	),
-	Effect.catch(() => Effect.succeed('system' as const))
-);
+/** Reads the stored theme preference synchronously so the shell initializes without flashing system mode. */
+export function readStoredThemeSync(): Theme {
+	if (typeof localStorage === 'undefined') return 'system';
+	try {
+		const value = localStorage.getItem(KEY);
+		if (value === 'light' || value === 'dark' || value === 'system') return value;
+	} catch {
+		// fuselage-check:allow empty-catch -- localStorage may throw in private browsing or restricted iframes
+	}
+	return 'system';
+}
+
 /** Remembers the choice; a denied storage write does not prevent this load switching. */
 export const storeTheme = (theme: Theme): Effect.Effect<void> =>
 	Effect.try({
@@ -42,27 +39,49 @@ export const storeTheme = (theme: Theme): Effect.Effect<void> =>
 const SURFACE_LIGHT = '#fdfdfc';
 const SURFACE_DARK = '#08090a';
 
+function resolveThemeColor(dark: boolean): string {
+	const fallback = dark ? SURFACE_DARK : SURFACE_LIGHT;
+	if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') return fallback;
+	const root = document.documentElement;
+	const customBg = getComputedStyle(root).getPropertyValue('--background').trim();
+	if (customBg !== '') return customBg;
+	const computedBg = getComputedStyle(root).backgroundColor.trim();
+	if (computedBg !== '' && computedBg !== 'transparent' && computedBg !== 'rgba(0, 0, 0, 0)') {
+		return computedBg;
+	}
+	return fallback;
+}
+
+/** Syncs a single `<meta name="theme-color">` to the active document background (including workspace themes). */
+export function syncThemeColor(): void {
+	if (typeof document === 'undefined') return;
+	const dark = document.documentElement.classList.contains('dark');
+	const color = resolveThemeColor(dark);
+	const metas = Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'));
+	let target = metas[0] ?? null;
+	for (let i = 1; i < metas.length; i++) {
+		metas[i]?.remove();
+	}
+	if (target === null && document.head !== null) {
+		target = document.createElement('meta');
+		target.name = 'theme-color';
+		document.head.appendChild(target);
+	}
+	if (target !== null) {
+		target.removeAttribute('media');
+		target.setAttribute('content', color);
+	}
+}
+
 /** Sets `.dark`, native colour scheme and mobile status-bar `theme-color` on the document. */
 export function applyTheme(theme: Theme, systemDark: boolean): void {
 	const dark = theme === 'dark' || (theme === 'system' && systemDark);
 	const wasDark = document.documentElement.classList.contains('dark');
 	document.documentElement.classList.toggle('dark', dark);
 	document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+	syncThemeColor();
 	if (dark !== wasDark && typeof window !== 'undefined')
 		window.dispatchEvent(new Event('fuselage:theme'));
-	const metas = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
-	if (metas.length === 0) return;
-	const active = dark ? SURFACE_DARK : SURFACE_LIGHT;
-	for (const meta of metas) {
-		const media = meta.getAttribute('media');
-		if (theme === 'system') {
-			if (media?.includes('dark')) meta.content = SURFACE_DARK;
-			else if (media?.includes('light')) meta.content = SURFACE_LIGHT;
-			else meta.content = active;
-		} else {
-			meta.content = active;
-		}
-	}
 }
 
 const WORKSPACE_THEME_PREFIX = 'fuselage.workspace.theme:';
@@ -91,6 +110,7 @@ function writeWorkspaceThemeCss(css: string): void {
 		document.head.appendChild(style);
 		changed = true;
 	}
+	syncThemeColor();
 	if (changed && typeof window !== 'undefined') window.dispatchEvent(new Event('fuselage:theme'));
 }
 

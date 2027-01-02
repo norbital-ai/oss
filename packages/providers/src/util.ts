@@ -4,7 +4,7 @@ import { Effect, Option, Predicate, Schema } from 'effect';
 import { FetchHttpClient, type HttpClient } from 'effect/http';
 import { type DriverOpen, Fenced, type OutboundAttachment } from '@norbital-ai/host-api';
 import type { Json } from 'effect/Schema';
-import { PairingInvalid, ProviderRefused, ProviderUnavailable } from './errors.ts';
+import { PairingInvalid, ProviderUnavailable } from './errors.ts';
 
 export type Obj = { readonly [k: string]: Json };
 export const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
@@ -45,20 +45,6 @@ export const field = (
 /** An attachment fuselage read for a send, as a multipart file part. */
 export const blobOf = (a: OutboundAttachment): Blob =>
 	new Blob([a.bytes.slice()], { type: a.mime });
-/** A signed link to an attachment for a provider that fetches media itself; a host that serves none refuses the send for good. */
-export const linkOf = (
-	a: OutboundAttachment,
-	expiresInS = 86_400
-): Effect.Effect<string, ProviderRefused> =>
-	Effect.tryPromise({
-		try: () => a.url(expiresInS),
-		catch: () =>
-			new ProviderRefused({
-				message: `${a.name}: this host serves no file link the provider can fetch`,
-				permanent: true
-			})
-	});
-
 const fence = Schema.decodeUnknownOption(Fenced);
 /** The host's Promise callbacks are the driver ABI; an actual credential fence remains terminal. */
 export const hostCall = <A>(

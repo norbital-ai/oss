@@ -5,10 +5,9 @@ import { WorkspaceNotices, type WorkspaceNoticesShape } from '../notifications/w
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
 import { CapturedResult, nativeCommit, type Commit } from '../db/captured.ts';
 import { madeByConnection } from '../log.ts';
-import { Files, Logs } from '../ports.ts';
+import { Drivers, Files, Logs } from '../ports.ts';
 import {
 	Activation,
-	Links,
 	Live,
 	Manifest,
 	Outbound,
@@ -22,11 +21,12 @@ import {
 	Fenced,
 	OutboundReference,
 	Port,
+	type PortFailure,
 	SendRefused,
 	Unavailable
 } from '@norbital-ai/host-api';
 import { iso } from '../runs/time.ts';
-import { ClaimToken, retryDelay } from '../queue.ts';
+import { ClaimToken } from '../queue.ts';
 import { enqueueDrain } from '../runs/queue.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { Json } from '../../decl/values.ts';
@@ -39,6 +39,16 @@ import { RANK, sendRefusal, TERMINAL, type DeliveryEntry } from '../conversation
 import { conversationOf, definitionOf } from './instances.ts';
 import { reportRowsPiece } from '../sync/hint.ts';
 import { LINK_DOWN } from './abi.ts';
+import {
+	claimedHandoff,
+	handoff,
+	hands,
+	nextDelivery,
+	PARKED_MS,
+	retryWaitMs,
+	unsent,
+	type SendEnd
+} from './outbound.kernel.ts';
 import {
 	activateSql,
 	attachmentsSql,
@@ -242,14 +252,25 @@ export function delivery_piece(
 	report_delivery(m, c, changed, event, extra);
 	return changed;
 }
-const MAX_ATTEMPTS = 8;
 /** How many conversations' sends one delivery pass has in flight at once; one conversation's leave in order. */
 const SEND_CONVERSATIONS = 4;
-/** How long a row waits for a link that is down before it asks again; the link's connect (`resume`) comes first. */
-const PARKED_MS = 86_400_000;
+/** How a send that brought no receipt ended; only an explicit refusal proves that the provider does not have it. */
+const endOf = (
+	cause: EngineError | PortFailure | SendRefused,
+	refusal: ReturnType<typeof sendRefusal>
+): SendEnd => {
+	if (refusal !== null) return refusal.permanent ? 'refused' : 'refused_for_now';
+	if (cause instanceof Unavailable)
+		return cause.facility === LINK_DOWN ? 'link_down' : 'unavailable';
+	if (cause instanceof Fenced || (cause instanceof FuselageError && cause.code === 'fenced'))
+		return 'fenced';
+	const kind =
+		'kind' in cause ? cause.kind : cause instanceof FuselageError ? cause.code : 'upstream';
+	return kind === 'invalid' || kind === 'unavailable' ? kind : 'unclear';
+};
 type OutboundConfig = {
 	engine: { manifest: EngineManifest; db: TenantDbShape; live: Live['Service'] };
-	send: Links['Service']['send'];
+	send: Drivers['Service']['send'];
 	files: Files['Service'];
 	announce: (at: string) => Effect.Effect<void>;
 	failed: WorkspaceNoticesShape['failed'];
@@ -343,28 +364,26 @@ function makeOutbound(cfg: OutboundConfig) {
 			...(reply_to === undefined ? {} : { reply_to }),
 			...(email && references.length > 0 ? { references } : {})
 		};
-		// a lease that ran out left no answer, so this row's send may have gone, as one that timed out may have
-		let handed = r['was'] === 'sending';
-		const got =
-			handed && !idempotent
-				? Result.fail(
-						new FacilityFailure({ kind: 'timeout', message: 'the send ended without an answer' })
-					)
-				: yield* Effect.gen(function* () {
-						const attachments = body['attachments'];
-						const attachmentRefs = EffectArray.isArray<typeof attachments>(attachments)
-							? attachments
-							: [];
-						const files = yield* attachmentsOf(attachmentRefs);
-						const [renewed] = yield* db.returning(
-							ClaimToken,
-							renewSql(token, iso(yield* Clock.currentTimeMillis))
-						);
-						if (renewed === undefined) return null;
-						token = renewed;
-						handed = true;
-						return yield* cfg.send(instance, wire, files);
-					}).pipe(Port.call('link', LIMITS.callMs.http), Effect.result);
+		let holds = claimedHandoff(String(r['was']), idempotent);
+		const got = !hands(holds)
+			? Result.fail(
+					new FacilityFailure({ kind: 'timeout', message: 'the send ended without an answer' })
+				)
+			: yield* Effect.gen(function* () {
+					const attachments = body['attachments'];
+					const attachmentRefs = EffectArray.isArray<typeof attachments>(attachments)
+						? attachments
+						: [];
+					const files = yield* attachmentsOf(attachmentRefs);
+					const [renewed] = yield* db.returning(
+						ClaimToken,
+						renewSql(token, iso(yield* Clock.currentTimeMillis))
+					);
+					if (renewed === undefined) return null;
+					token = renewed;
+					holds = handoff(idempotent);
+					return yield* cfg.send(instance, wire, files);
+				}).pipe(Port.call('link', LIMITS.callMs.http), Effect.result);
 		const attempts = token.attempts;
 		if (got._tag === 'Success') {
 			const receipt = got.success;
@@ -384,47 +403,27 @@ function makeOutbound(cfg: OutboundConfig) {
 			return 'sent';
 		}
 		const cause = got.failure,
-			refusal = sendRefusal(cause);
-		// A known unavailable connection is no provider handoff: keep the row until pairing/reconnection.
-		if (cause instanceof Unavailable && cause.facility === LINK_DOWN) {
+			refusal = sendRefusal(cause),
+			end = endOf(cause, refusal),
+			left = unsent(end, holds, attempts);
+		if (left.to === 'parked') {
 			yield* mutateMessage(
-				parkedCommit(token, r['id'] ?? null, iso(Date.parse(now) + PARKED_MS), cause.reason)
+				parkedCommit(token, r['id'] ?? null, iso(Date.parse(now) + PARKED_MS), cause.message)
 			);
 			return 'retry';
 		}
 		const error = cause instanceof Error ? cause.message : String(cause);
-		const fenced =
-			cause instanceof Fenced || (cause instanceof FuselageError && cause.code === 'fenced');
-		const kind = fenced
-			? 'fenced'
-			: cause instanceof Unavailable
-				? 'unavailable'
-				: 'kind' in cause
-					? cause.kind
-					: cause instanceof FuselageError
-						? cause.code
-						: 'upstream';
-		// A lost or malformed answer after handoff may have sent; only an explicit refusal proves otherwise.
-		const unsure =
-			handed && refusal === null && !(cause instanceof Unavailable) && kind !== 'invalid';
-		const final =
-			fenced ||
-			refusal?.permanent === true ||
-			kind === 'invalid' ||
-			kind === 'unavailable' ||
-			(unsure && !idempotent) ||
-			attempts >= MAX_ATTEMPTS;
-		const status = !final ? 'queued' : unsure ? 'uncertain' : 'failed';
 		// a retry is `deferred` on the timeline while the queue keeps the row `queued`; `uncertain` may have sent, so it records nothing
-		const failureCode = fenced
-			? { code: 'fenced' }
-			: refusal?.code === undefined
-				? {}
-				: { code: refusal.code };
+		const failureCode =
+			end === 'fenced'
+				? { code: 'fenced' }
+				: refusal?.code === undefined
+					? {}
+					: { code: refusal.code };
 		const e: DeliveryEntry | null =
-			status === 'uncertain'
+			left.to === 'uncertain'
 				? null
-				: status === 'queued'
+				: left.to === 'queued'
 					? {
 							kind: 'deferred',
 							at: now,
@@ -440,36 +439,38 @@ function makeOutbound(cfg: OutboundConfig) {
 							permanent: true,
 							...failureCode
 						};
+		// The first retry and a final failure reach the sync's next read, atomically with the message status.
+		const reported =
+			e !== null && (left.to === 'failed' || (left.to === 'queued' && left.told)) ? e : undefined;
 		const changed = yield* mutateMessage(
 			failedCommit(m, token, r['id'] ?? null, {
-				status,
+				status: left.to,
 				error: error.slice(0, 2000),
-				next: iso(Date.parse(now) + retryDelay(attempts, 1_000, 300_000)),
+				next: iso(Date.parse(now) + retryWaitMs(attempts)),
 				noted: e,
-				// The first retry and a final failure reach the sync's next read, atomically with the message status.
-				reported: e !== null && (status === 'failed' || attempts === 1) ? e : undefined
+				reported
 			})
 		);
 		if (changed.length === 0) return 'lost';
-		if (e !== null && (status === 'failed' || attempts === 1)) yield* cfg.announce(now);
+		if (reported !== undefined) yield* cfg.announce(now);
 		yield* cfg.log({
 			event: 'connection.send_failed',
-			severity: status === 'queued' ? 'warn' : 'error',
+			severity: left.to === 'queued' ? 'warn' : 'error',
 			attributes: {
 				message: String(r['id']),
 				error: error.slice(0, 500),
 				attempt: attempts,
-				next: status === 'queued' ? 'retry' : status
+				next: left.to === 'queued' ? 'retry' : left.to
 			}
 		});
-		if (status !== 'queued')
+		if (left.to !== 'queued')
 			yield* cfg.failed({
 				kind: 'integration',
 				name: name || instance,
 				run: null,
-				error: `A message ${status === 'failed' ? 'was not sent' : 'may not have been sent'}: ${error}`
+				error: `A message ${left.to === 'failed' ? 'was not sent' : 'may not have been sent'}: ${error}`
 			});
-		return status === 'queued' ? 'retry' : status;
+		return left.to === 'queued' ? 'retry' : left.to;
 	});
 	const deliver = Effect.fn('Outbound.deliver')(function* () {
 		let sent = 0,
@@ -516,7 +517,8 @@ function makeOutbound(cfg: OutboundConfig) {
 		}
 		// a quiet window passed with no delivered, bounced or failed report: delivered, presumed
 		// ponytail: unindexed scan of outbound rows with a presume_at; add a partial index when outbound volume makes it show
-		const now = iso(yield* Clock.currentTimeMillis);
+		const ended = yield* Clock.currentTimeMillis,
+			now = iso(ended);
 		const [quiet] = yield* db.read([quietSql(now)]);
 		const presumed = (quiet?.rows ?? []).flatMap((r) =>
 			typeof r['id'] === 'string' ? [r['id']] : []
@@ -529,12 +531,14 @@ function makeOutbound(cfg: OutboundConfig) {
 		// a due row left here waits behind an earlier one, and that one's retry or lease decides; a run lost with its fiber
 		// comes back at boot and reaches this, so a send that never answered gets its wake without one queued before each send
 		const [next] = yield* db.read([nextSql(now)]);
-		const due = exhausted ? now : next?.rows[0]?.['due'];
-		if (
-			typeof due === 'string' &&
-			(exhausted || Date.parse(due) > Date.parse(iso(yield* Clock.currentTimeMillis)))
-		) {
-			const at = new Date(due).toISOString();
+		const waits = next?.rows[0]?.['due'];
+		const due = nextDelivery(
+			exhausted ? 'exhausted' : 'drained',
+			ended,
+			typeof waits === 'string' ? Date.parse(waits) : undefined
+		);
+		if (due !== undefined) {
+			const at = iso(due);
 			yield* nativeCommit(db.write, cfg.engine.live.publish, drainCommit(at).chain, CapturedResult);
 			yield* cfg.announce(at);
 		}
@@ -618,13 +622,13 @@ export const OutboundLive = Layer.effect(
 			files = yield* Files,
 			wake = yield* Wake,
 			activation = yield* Activation,
-			links = yield* Links,
+			drivers = yield* Drivers,
 			registry = yield* RunHandlers,
 			notices = yield* WorkspaceNotices,
 			logs = yield* Logs;
 		const service = makeOutbound({
 			engine: { manifest, db, live },
-			send: links.send,
+			send: drivers.send,
 			files,
 			announce: wake.at,
 			failed: notices.failed,

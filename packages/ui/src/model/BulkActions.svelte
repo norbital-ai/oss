@@ -42,6 +42,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 		catalog,
 		config = {},
 		selected,
+		waiting = 0,
 		on_settled
 	}: {
 		ctx: UiContext;
@@ -49,6 +50,8 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 		catalog: { readonly [c: string]: ModelExposure };
 		config?: Toolbar<R> | undefined;
 		selected: readonly IdIn<R>[];
+		/** How many of the selected a request waiting to be decided holds: nobody may change those. */
+		waiting?: number;
 		on_settled?: () => void;
 	} = $props();
 
@@ -85,29 +88,36 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 	);
 	const showEdit = $derived(activeBar);
 	const showDelete = $derived(activeBar && cfg?.delete !== false);
+	// an edit saves the selection whole, so one waiting record stops it; a delete takes each record by itself
+	const editWaits = $derived(waiting > 0);
+	const deleteWaits = $derived(waiting > 0 && waiting === selected.length);
 	const canUpdate = $derived(
-		showEdit && (editGrant === 'allow' || editGrant === 'conditional') && hasEditable
+		showEdit && (editGrant === 'allow' || editGrant === 'conditional') && hasEditable && !editWaits
 	);
 	const canDelete = $derived(
-		showDelete && (deleteGrant === 'allow' || deleteGrant === 'conditional')
+		showDelete && (deleteGrant === 'allow' || deleteGrant === 'conditional') && !deleteWaits
 	);
 	const editTooltip = $derived(
-		editGrant === 'conditional'
-			? msg(words, 'view.grantConditional')
-			: editGrant === 'denied'
-				? msg(words, 'view.grantDeniedEdit')
-				: editGrant === 'unsupported'
-					? msg(words, 'view.grantUnsupportedEdit')
-					: undefined
+		editGrant === 'denied'
+			? msg(words, 'view.grantDeniedEdit')
+			: editGrant === 'unsupported'
+				? msg(words, 'view.grantUnsupportedEdit')
+				: editWaits
+					? msg(words, 'view.selectionWaiting', { n: waiting })
+					: editGrant === 'conditional'
+						? msg(words, 'view.grantConditional')
+						: undefined
 	);
 	const deleteTooltip = $derived(
-		deleteGrant === 'conditional'
-			? msg(words, 'view.grantConditional')
-			: deleteGrant === 'denied'
-				? msg(words, 'view.grantDeniedDelete')
-				: deleteGrant === 'unsupported'
-					? msg(words, 'view.grantUnsupportedDelete')
-					: undefined
+		deleteGrant === 'denied'
+			? msg(words, 'view.grantDeniedDelete')
+			: deleteGrant === 'unsupported'
+				? msg(words, 'view.grantUnsupportedDelete')
+				: deleteWaits
+					? msg(words, 'view.selectionWaiting', { n: waiting })
+					: deleteGrant === 'conditional'
+						? msg(words, 'view.grantConditional')
+						: undefined
 	);
 
 	let editOpen = $state(false);
@@ -445,7 +455,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 			{@const busy = Boolean(actionPending[item.name])}
 			<Button
 				variant="outline"
-				class="h-7 gap-1 px-2 text-xs"
+				class="h-7 shrink-0 gap-1 px-2 text-xs pointer-coarse:h-9 pointer-coarse:px-2.5"
 				aria-label={item.name}
 				aria-busy={busy}
 				disabled={blocked !== null || busy}
@@ -482,7 +492,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 											{...tipProps}
 											{...popoverProps}
 											variant="outline"
-											class="h-7 gap-1 border-dashed px-2 text-xs"
+											class="h-7 shrink-0 gap-1 border-dashed px-2 text-xs pointer-coarse:h-9 pointer-coarse:px-2.5"
 											aria-label={msg(words, 'view.editSelected')}
 											aria-busy={updateState.state === 'pending'}
 											disabled={updateState.state === 'pending'}
@@ -503,7 +513,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 								<Button
 									{...popoverProps}
 									variant="outline"
-									class="h-7 gap-1 px-2 text-xs"
+									class="h-7 shrink-0 gap-1 px-2 text-xs pointer-coarse:h-9 pointer-coarse:px-2.5"
 									aria-label={msg(words, 'view.editSelected')}
 									aria-busy={updateState.state === 'pending'}
 									disabled={updateState.state === 'pending'}
@@ -655,7 +665,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 						<span {...props} class="inline-flex">
 							<Button
 								variant="outline"
-								class="text-muted-foreground h-7 gap-1 px-2 text-xs opacity-50"
+								class="text-muted-foreground h-7 shrink-0 gap-1 px-2 text-xs opacity-50 pointer-coarse:h-9 pointer-coarse:px-2.5"
 								aria-label={msg(words, 'view.editSelected')}
 								disabled
 								data-bulk-edit
@@ -677,7 +687,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 							<Button
 								{...props}
 								variant="outline"
-								class="border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/15 hover:text-destructive h-7 gap-1 border-dashed px-2 text-xs"
+								class="border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/15 hover:text-destructive h-7 shrink-0 gap-1 border-dashed px-2 text-xs pointer-coarse:h-9 pointer-coarse:px-2.5"
 								aria-label={msg(words, 'table.delete')}
 								aria-busy={deleteState.state === 'pending'}
 								disabled={deleteState.state === 'pending'}
@@ -697,7 +707,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 				{:else}
 					<Button
 						variant="outline"
-						class="border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/15 hover:text-destructive h-7 gap-1 px-2 text-xs"
+						class="border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/15 hover:text-destructive h-7 shrink-0 gap-1 px-2 text-xs pointer-coarse:h-9 pointer-coarse:px-2.5"
 						aria-label={msg(words, 'table.delete')}
 						aria-busy={deleteState.state === 'pending'}
 						disabled={deleteState.state === 'pending'}
@@ -719,7 +729,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 						<span {...props} class="inline-flex">
 							<Button
 								variant="outline"
-								class="text-muted-foreground h-7 gap-1 px-2 text-xs opacity-50"
+								class="text-muted-foreground h-7 shrink-0 gap-1 px-2 text-xs opacity-50 pointer-coarse:h-9 pointer-coarse:px-2.5"
 								aria-label={msg(words, 'table.delete')}
 								disabled
 								data-bulk-delete

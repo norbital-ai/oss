@@ -10,6 +10,8 @@
 
 const TARGET_RATE = 24_000;
 const CHUNK_SAMPLES = 2_400; // 100 ms at 24 kHz
+/** How long `rest` waits for a microphone that does not answer: the system may have taken it from the page. */
+const REST_MS = 200;
 
 const WORKLET_SOURCE = `
 class VoiceCaptureProcessor extends AudioWorkletProcessor {
@@ -33,7 +35,19 @@ class VoiceCaptureProcessor extends AudioWorkletProcessor {
 					this._energyCount = 0;
 				}
 			}
+			if (event.data && event.data.rest === true) {
+				if (this._filled > 0) this._handOver();
+				this.port.postMessage({ rest: true });
+			}
 		};
+	}
+	_handOver() {
+		const out = this._buffer.slice(0, this._filled);
+		const rms = this._energyCount > 0 ? Math.sqrt(this._energy / this._energyCount) : 0;
+		this._filled = 0;
+		this._energy = 0;
+		this._energyCount = 0;
+		this.port.postMessage({ pcm: out.buffer, rms }, [out.buffer]);
 	}
 	process(inputs) {
 		const channel = inputs[0]?.[0];
@@ -53,15 +67,7 @@ class VoiceCaptureProcessor extends AudioWorkletProcessor {
 					const avg = this._acc / step;
 					const clamped = Math.max(-1, Math.min(1, avg));
 					this._buffer[this._filled++] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
-					if (this._filled === ${CHUNK_SAMPLES}) {
-						const out = this._buffer;
-						const rms = this._energyCount > 0 ? Math.sqrt(this._energy / this._energyCount) : 0;
-						this._buffer = new Int16Array(${CHUNK_SAMPLES});
-						this._filled = 0;
-						this._energy = 0;
-						this._energyCount = 0;
-						this.port.postMessage({ pcm: out.buffer, rms }, [out.buffer]);
-					}
+					if (this._filled === ${CHUNK_SAMPLES}) this._handOver();
 					this._acc = 0;
 					this._accWeight = 0;
 					remaining -= need;
@@ -143,9 +149,6 @@ export class Pcm16StreamDecoder {
 	}
 }
 
-export const pcm16_base64_to_float32 = (base64: string): Float32Array =>
-	new Pcm16StreamDecoder().decode_base64(base64);
-
 /** Wraps raw 16-bit mono little-endian PCM bytes in a standard 44-byte RIFF/WAVE header and encodes as base64. */
 export const pcm16_to_wav_base64 = (pcm: Uint8Array, sampleRate = TARGET_RATE): string => {
 	const wav = new Uint8Array(44 + pcm.byteLength);
@@ -174,6 +177,8 @@ export type VoiceCaptureMode = 'live' | 'standby' | 'muted';
 
 export type VoiceAudioHandle = Readonly<{
 	set_capture_mode: (mode: VoiceCaptureMode) => void;
+	/** Resolves once the microphone has handed over all it took in so far, the chunk it was still filling too. */
+	rest: () => Promise<void>;
 	play_pcm24k: (base64: string) => void;
 	finish_utterance: () => void;
 	clear_playback: () => void;
@@ -224,6 +229,7 @@ export async function open_voice_audio(callbacks: {
 	let burstChunks: Uint8Array[] = [];
 	let burstSpoken = 0;
 	let burstSilent = 0;
+	const rests: (() => void)[] = [];
 
 	const resetStandbyBurst = () => {
 		preRoll = [];
@@ -289,7 +295,13 @@ export async function open_voice_audio(callbacks: {
 		outputGain.connect(outputAnalyser);
 		outputAnalyser.connect(context.destination);
 
-		worklet.port.onmessage = (event: MessageEvent<{ pcm?: ArrayBuffer; rms?: number }>) => {
+		worklet.port.onmessage = (
+			event: MessageEvent<{ pcm?: ArrayBuffer; rms?: number; rest?: true }>
+		) => {
+			if (event.data?.rest === true) {
+				rests.shift()?.();
+				return;
+			}
 			if (closed || captureMode === 'muted') return;
 			const { pcm, rms } = event.data ?? {};
 			const energy = typeof rms === 'number' ? rms : 0;
@@ -354,6 +366,12 @@ export async function open_voice_audio(callbacks: {
 			worklet?.port.postMessage({ muted: mode === 'muted' });
 			if (mode !== 'live') callbacks.on_level(0);
 		},
+		rest: () =>
+			new Promise((done) => {
+				rests.push(done);
+				setTimeout(done, REST_MS);
+				worklet?.port.postMessage({ rest: true });
+			}),
 		finish_utterance() {
 			pcmDecoder.reset();
 			utteranceFresh = true;

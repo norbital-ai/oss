@@ -1,9 +1,8 @@
 // The inbound trust boundary is shared by every conversation driver and custom conversation.
-import { Effect, Option, Predicate, Schema } from 'effect';
+import { tolerant } from '@norbital-ai/host-api';
+import { Option, Predicate, Schema } from 'effect';
 import type { RowData } from '../contracts.ts';
 
-const tolerant = <S extends Schema.Constraint>(schema: S) =>
-	Schema.optionalKey(Schema.catchDecoding<S>(() => Effect.succeedNone)(schema));
 const Attachment = Schema.Struct({
 	id: Schema.optionalKey(Schema.NonEmptyString),
 	name: Schema.NonEmptyString,

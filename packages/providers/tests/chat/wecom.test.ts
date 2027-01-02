@@ -110,15 +110,6 @@ describe('WeCom', () => {
 			expect(h.events).toEqual([]);
 		})
 	);
-	it.live('a message the engine did not store is not acknowledged', () =>
-		Effect.gen(function* () {
-			yield* platformApi(answer);
-			const h = yield* connected(wecom, settings, {
-				emit: () => Promise.reject(new Error('the store refused'))
-			});
-			expect((yield* required(h.link.webhook)(delivery(text))).status).toBe(500);
-		})
-	);
 	it.live('reads an image by its media id, and an event is nothing', () =>
 		Effect.gen(function* () {
 			const api = yield* platformApi(answer);

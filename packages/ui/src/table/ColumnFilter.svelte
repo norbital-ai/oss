@@ -82,7 +82,7 @@ Inline column-header filter trigger (`▼`) for `Table`. Keeps the startup impor
 				{...props}
 				type="button"
 				class={[
-					'inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+					'hit-expand inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors active:bg-muted focus-visible:ring-2 focus-visible:ring-ring',
 					active
 						? 'bg-brand/15 text-brand hover:bg-brand/20'
 						: 'text-muted-foreground/65 hover:bg-muted hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground'

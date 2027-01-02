@@ -1,3 +1,4 @@
+import { isJsonList } from '@norbital-ai/store';
 import { Predicate } from 'effect';
 import type { Catalog, SelectIR } from '@norbital-ai/store';
 import type { Json } from '../../decl/values.ts';
@@ -109,7 +110,6 @@ const size = (value: Json): number => Buffer.byteLength(JSON.stringify(value));
 type Page = { readonly [key: string]: Json; readonly rows: readonly ViewRow[] };
 const object = (value: Json | undefined): value is { readonly [key: string]: Json } =>
 	Predicate.isObject(value) && !Array.isArray(value);
-const list = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
 /** The pages already told to be some: an answer is asked about by every change to it, and never altered. */
 const pages = new WeakSet<object>();
 const isPage = (value: Json | undefined): value is Page => {
@@ -118,7 +118,7 @@ const isPage = (value: Json | undefined): value is Page => {
 	const rows = value['rows'],
 		next = value['next'];
 	const page =
-		list(rows) &&
+		isJsonList(rows) &&
 		rows.every(object) &&
 		(next === undefined || next === null || typeof next === 'string');
 	if (page) pages.add(value);
@@ -368,7 +368,7 @@ function holders(
 				const below: (readonly [ViewRow, string])[] = [];
 				for (const [row, root] of items) {
 					const held = row[rel];
-					for (const child of list(held)
+					for (const child of isJsonList(held)
 						? held
 						: held === null || held === undefined
 							? []

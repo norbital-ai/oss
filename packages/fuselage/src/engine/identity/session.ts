@@ -21,9 +21,10 @@ import {
 	type TransportPort
 } from '@norbital-ai/host-api';
 import { LIMITS, type Authority } from '../contracts.ts';
-import { Cache, Clock, Duration, Effect, Exit, Layer, Option, Result, Schema } from 'effect';
+import { Cache, Duration, Effect, Exit, Layer, Option, Result, Schema } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { relations, type EngineManifest } from '../manifest.ts';
+import { Held, MEMO_MS } from '../db/held.ts';
 import { TenantDb as TenantDbService, type TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import {
 	CapturedResult,
@@ -41,12 +42,11 @@ import {
 } from '../services.ts';
 import { rowWhere, type RowWhere } from '../access/pred.ts';
 import { Authorities } from './actor.ts';
-import { RateWindows as Windows } from '../access/rate.ts';
 import { IdentityRefusal } from '../errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { Chain } from '../write/sql.ts';
 import { history_piece } from '../write/commit.ts';
-import { queue_writes, triggers_of, type WriteTrigger } from '../runs/queue.ts';
+import { queue_writes, type WriteTrigger } from '../runs/queue.ts';
 import { ADDRESS_HINT, addressKey, parse_address, type Address } from './address.ts';
 import { StoredAccessSettings, accessSettings } from './settings.ts';
 import { accessConfigSql } from './settings.sql.ts';
@@ -97,7 +97,7 @@ export const SIGNUP_KEY = 'signup';
 /**
  * What identity needs from its host (the host's transactional messaging): `mail` sends emailed codes and
  * invitations, `sms` texted invitations, `phone` sends and checks a mobile number's code — without it, numbers
- * cannot sign in. `dev_sink` is a local host's (its facilities' `fixed_codes`) and the test kit's: the fixed code `123456`.
+ * cannot sign in. `dev_sink` is a local host's (its facilities' `fixed_codes`): the fixed code `123456`.
  */
 export type IdentityHost = {
 	readonly audit?: import('../audit.ts').AuditShape;
@@ -729,33 +729,27 @@ export const make_identity_host = Effect.fn('Fuselage.identityHost')(function* (
 	const crypto = yield* SecureRandom.SecureRandom;
 	// the host's own facility: a verb may be called outside the context that built it
 	const audit = config.audit ?? (yield* Audit);
-	// the people-or-sessions write count a read started after, kept beside it; a failed read is never kept
+	// a failed read is never kept
 	const sessions = yield* Cache.makeWith(
 		(hash: string) =>
-			Effect.suspend(() => {
-				const stamp = host.db.identityWrites();
-				return Effect.map(lookup(host, hash), (session): Remembered => ({ stamp, session }));
-			}),
+			Held.reading(
+				() => host.db.identityWrites(),
+				() => lookup(host, hash)
+			),
 		{
 			capacity: SESSION_MEMO_ENTRIES,
-			timeToLive: (exit) =>
-				Exit.isSuccess(exit) ? Duration.millis(SESSION_MEMO_MS) : Duration.zero
+			timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.millis(MEMO_MS) : Duration.zero)
 		}
 	);
 	const host: IdentityHost = { ...config, crypto, audit, publication: 'bootstrap', sessions };
 	return host;
 });
-/**
- * How long a session read answers again from memory: a revocation from another activation applies within it; one on
- * this activation (any statement on people or sessions) applies at once.
- */
-export const SESSION_MEMO_MS = 5_000;
 /** Tokens a session memo keeps; the least recently used goes first. */
 const SESSION_MEMO_ENTRIES = 1_024;
-/** A session read (`null`: none) and how many statements on people or sessions had finished before it. */
-type Remembered = { readonly stamp: number; readonly session: Authenticated | null };
+/** A session read (`null`: none), stale once a statement on people or sessions finishes: a revocation applies at once. */
+type Remembered = Held<Authenticated | null>;
 type LookupError = DbError | FuselageError | IdentityRefusal;
-/** The current session, read again once `SESSION_MEMO_MS` passes or a statement on people or sessions finishes. */
+/** The current session, read again once `MEMO_MS` passes or a statement on people or sessions finishes. */
 export const authenticate = Effect.fn('Fuselage.authenticate')(function* (
 	h: IdentityHost,
 	token: string
@@ -765,11 +759,9 @@ export const authenticate = Effect.fn('Fuselage.authenticate')(function* (
 	yield* Cache.invalidateWhen(
 		h.sessions,
 		hash,
-		(held) =>
-			held.stamp !== h.db.identityWrites() ||
-			(held.session !== null && held.session.expiresAt <= now)
+		(held) => !held.unwritten || (held.value !== null && held.value.expiresAt <= now)
 	);
-	const { session } = yield* Cache.get(h.sessions, hash);
+	const { value: session } = yield* Cache.get(h.sessions, hash);
 	if (session === null) return yield* Effect.fail(refuse('not_member', 'No active session.'));
 	return session;
 });
@@ -1020,27 +1012,11 @@ export const IdentityLive = Layer.effect(
 		const manifest = yield* Manifest,
 			db = yield* TenantDbService,
 			live = yield* Live,
-			activation = yield* Activation;
-		const provided = yield* Effect.serviceOption(HostIdentity);
-		if (Option.isSome(provided)) provided.value.publication = live.publish;
-		const host = yield* make_identity_host({
-			db,
-			keys: lazyKeys(db),
-			now: Clock.currentTimeMillis.pipe(Effect.map((ms) => new Date(ms))),
-			windows: new Windows(),
-			public_url: activation.public_url,
-			signup: signup_of(manifest),
-			writes: triggers_of(manifest).writes
-		});
-		const authorities = new Authorities(manifest, activation.release);
+			activation = yield* Activation,
+			host = yield* HostIdentity;
 		host.publication = live.publish;
+		const authorities = new Authorities(manifest, activation.release);
 		return {
-			authenticate: (token: string) =>
-				authenticate(host, token).pipe(
-					Effect.mapError((error) =>
-						error instanceof IdentityRefusal ? error : refuse('upstream', error.message)
-					)
-				),
 			authority: (
 				holder: import('../access/authority.ts').Holder,
 				key = JSON.stringify([holder.actor, holder.policies, holder.admin])

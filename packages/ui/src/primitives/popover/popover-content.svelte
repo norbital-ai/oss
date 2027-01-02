@@ -13,6 +13,7 @@
 	} from '../../behaviors/index.js';
 	import { Stack } from '../../layout/index.js';
 	import { reset_inset } from '../../layout/inset.svelte.js';
+	import { watchKeyboard } from '../sheet/keyboard.js';
 	import { cn, type WithElementRef } from '../utils.js';
 	import { get_popover_context } from './context.js';
 
@@ -124,6 +125,7 @@
 
 	$effect(() => {
 		if (!open) return;
+		watchKeyboard();
 		const trigger = popover?.trigger_el ?? null;
 		const openEv = new CustomEvent('popover.openAutoFocus', { cancelable: true });
 		on_open_auto_focus?.(openEv);
@@ -145,11 +147,12 @@
 
 	const constrainedWidthStyle = $derived.by(() => {
 		if (!min_width && !max_width && !same_width) return '';
-		const availableWidth = 'calc(100vw - 1rem)';
+		const availableWidth =
+			'min(var(--available-width, calc(100vw - 1rem)), calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 1rem))';
 		const parts = [same_width ? 'width: var(--anchor-width);' : 'width: max-content;'];
 		if (min_width)
 			parts.push(
-				`min-width: ${min_width === 'anchor' ? 'var(--anchor-width)' : `${min_width}px`};`
+				`min-width: min(${min_width === 'anchor' ? 'var(--anchor-width)' : `${min_width}px`}, ${availableWidth});`
 			);
 		parts.push(
 			`max-width: ${max_width ? `min(${max_width}px, ${availableWidth})` : availableWidth};`
@@ -199,7 +202,7 @@
 			class={cn(
 				// placed, then shown, in one frame: reduced motion gives every transition 0.01ms, which would show it unplaced first
 				'transition-none',
-				'z-50 max-h-[calc(100dvh-1rem)] origin-[var(--floating-origin-x,50%)_var(--floating-origin-y,50%)] overflow-y-auto overscroll-contain rounded-control border bg-popover text-popover-foreground shadow-deep outline-hidden animation-duration-180 ease-spring motion-reduce:animate-none data-[side=bottom]:slide-in-from-top-[2px] data-[side=left]:slide-in-from-right-[2px] data-[side=right]:slide-in-from-left-[2px] data-[side=top]:slide-in-from-bottom-[2px] data-[state=closed]:pointer-events-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=closed]:fill-mode-forwards data-[positioned=true]:data-[state=open]:animate-in data-[positioned=true]:data-[state=open]:fade-in-0 data-[positioned=true]:data-[state=open]:zoom-in-95',
+				'z-50 max-h-[min(var(--available-height,calc(100dvh-1rem)),calc(100dvh-env(safe-area-inset-top,0px)-var(--safe-bottom,0px)-var(--keyboard-inset,0px)-1rem))] max-w-[min(var(--available-width,calc(100vw-1rem)),calc(100vw-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)-1rem))] origin-[var(--floating-origin-x,50%)_var(--floating-origin-y,50%)] overflow-y-auto overscroll-contain rounded-control border bg-popover text-popover-foreground shadow-deep outline-hidden animation-duration-180 ease-spring motion-reduce:animate-none data-[side=bottom]:slide-in-from-top-[2px] data-[side=left]:slide-in-from-right-[2px] data-[side=right]:slide-in-from-left-[2px] data-[side=top]:slide-in-from-bottom-[2px] data-[state=closed]:pointer-events-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=closed]:fill-mode-forwards data-[positioned=true]:data-[state=open]:animate-in data-[positioned=true]:data-[state=open]:fade-in-0 data-[positioned=true]:data-[state=open]:zoom-in-95',
 				needsWidthConstraints ? '' : 'p-4',
 				needsWidthConstraints ? '' : className
 			)}

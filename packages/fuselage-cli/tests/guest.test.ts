@@ -39,12 +39,10 @@ import {
 	Activation,
 	Guest,
 	Manifest,
-	Telemetry,
 	type Bridge,
-	type CrossCall,
-	type InvocationEvents
+	type CrossCall
 } from '../../fuselage/src/engine/services.ts';
-import { GuestIsolates } from '../../fuselage/src/engine/ports.ts';
+import { GuestIsolates, Logs } from '../../fuselage/src/engine/ports.ts';
 import { node_guests, type NodeGuestsOptions } from '@norbital-ai/host-api/node';
 import { check as compilerCheck } from '../src/compiler/check/index.ts';
 import * as BunServices from '@effect/platform-bun/BunServices';
@@ -164,17 +162,12 @@ const runProgram = (
 	inv = invocation(),
 	bridge = recorder().bridge,
 	options: GuestOptions = {},
-	events?: InvocationEvents,
+	write?: Logs['Service']['write'],
 	isolates: Layer.Layer<GuestIsolates> = hostIsolates()
 ) =>
 	Effect.gen(function* () {
 		const context = yield* Layer.build(
-			guest_layer(
-				guest,
-				{ lower_read, console: () => {}, ...options },
-				events === undefined ? undefined : () => events,
-				isolates
-			)
+			guest_layer(guest, { lower_read, console: () => {}, ...options }, write, isolates)
 		);
 		return yield* Context.get(context, Guest).invoke(inv, bridge);
 	});
@@ -183,11 +176,11 @@ const runIn = (
 	inv = invocation(),
 	bridge = recorder().bridge,
 	options: GuestOptions = {},
-	events?: InvocationEvents,
+	write?: Logs['Service']['write'],
 	isolates?: Layer.Layer<GuestIsolates>
 ) =>
 	Effect.flatMap(sourceProgram(source), (guest) =>
-		runProgram(guest, inv, bridge, options, events, isolates)
+		runProgram(guest, inv, bridge, options, write, isolates)
 	);
 const ok = (o: GuestOutcome) => {
 	if (o.kind !== 'ok')
@@ -297,7 +290,7 @@ describe('next guest runner', () => {
 									public_url: 'http://localhost',
 									guest: Option.some({ source: 'export default {};' })
 								}),
-								Layer.succeed(Telemetry, { open: () => ({ emit: () => Effect.void }) }),
+								Layer.succeed(Logs, { write: () => Effect.void, query: () => Effect.succeed([]) }),
 								ConfigProvider.layer(ConfigProvider.fromUnknown({ API_KEY: 'super-secret-value' }))
 							)
 						)
@@ -747,12 +740,10 @@ describe('next guest runner', () => {
 				error: { kind: 'unavailable', facility: 'x', reason: 'none' }
 			}));
 			const lines: { event: string; severity: string }[] = [];
-			const events: InvocationEvents = {
-				emit: (severity, event) =>
-					Effect.sync(() => {
-						lines.push({ severity, event });
-					})
-			};
+			const write: Logs['Service']['write'] = ({ severity = 'info', event }) =>
+				Effect.sync(() => {
+					lines.push({ severity, event });
+				});
 			const o = yield* runIn(
 				automation(`function* (_, ctx) {
 			const thrown = yield* Effect.catchTag(ctx.web.read('https://a.test'), 'Unavailable', () => Effect.succeed('unavailable'));
@@ -763,7 +754,7 @@ describe('next guest runner', () => {
 				invocation(),
 				bridge,
 				{},
-				events
+				write
 			);
 			expect(ok(o)).toEqual(['unavailable', 'unavailable', 'unavailable']);
 			expect(lines).toContainEqual(

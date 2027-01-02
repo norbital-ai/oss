@@ -5,11 +5,10 @@ import { describe, expect, it } from '@effect/vitest';
 import { Result, Schema } from 'effect';
 import { decode_projected_manifest } from '../src/engine/manifest.ts';
 import { PolicySummary } from '../src/protocol/shell-schemas.ts';
+import { MEMBER_RATE_DEFAULTS, VISITOR_RATE_DEFAULTS } from '../src/engine/access/authority.ts';
 import {
-	MEMBER_RATE_DEFAULTS,
 	PLATFORM_SECURITY_LIMITS,
 	START_RATE_LIMIT,
-	VISITOR_RATE_DEFAULTS,
 	policyCatalogue
 } from '../src/shell/settings/policy-catalogue.ts';
 

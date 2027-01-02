@@ -8,7 +8,8 @@ import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { Effect, Option, Schema } from 'effect';
 import type { GuestProgram } from '@norbital-ai/host-api';
-import { CHECKPOINTS, inputs, keep, prune } from './checkpoint.ts';
+import { write_whole } from '@norbital-ai/host-api/node';
+import { CHECKPOINTS, inputs, prune } from './checkpoint.ts';
 import { FUSELAGE_PACKAGE } from '../compiler/fuselage.ts';
 
 /** Fuselage's checkout: these programs bundle its source, resolving through the nearest `node_modules` holding Effect. */
@@ -150,7 +151,7 @@ const checkpointed = (source: string): Effect.Effect<GuestProgram> =>
 		);
 		if (Option.isSome(kept)) return kept.value;
 		return yield* Effect.tap(compileProgram(source), (compiled) =>
-			Effect.andThen(keep(file, JSON.stringify(compiled)), prune(GUESTS, KEPT_GUESTS))
+			Effect.andThen(write_whole(file, JSON.stringify(compiled)), prune(GUESTS, KEPT_GUESTS))
 		);
 	}).pipe(Effect.orDie);
 

@@ -203,9 +203,13 @@ export const kapso: ChatPlatform<'history'> = {
 				`${id}?phone_number_id=${phoneNumberId}`
 			);
 			const target = direct ?? url;
+			const parsed = new URL(target);
+			const isKapso =
+				parsed.protocol === 'https:' &&
+				(parsed.hostname === 'kapso.ai' || parsed.hostname.endsWith('.kapso.ai'));
 			const response = await host.fetch(
 				target,
-				new URL(target).hostname.endsWith('kapso.ai') ? { headers: { 'x-api-key': apiKey } } : {}
+				isKapso ? { headers: { 'x-api-key': apiKey } } : {}
 			);
 			if (!response.ok) throw new PlatformError('Kapso media', response.status);
 			return new Uint8Array(await response.arrayBuffer());

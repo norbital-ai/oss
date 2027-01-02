@@ -23,9 +23,6 @@ export const literal = (v: Json): string => {
 	const p = param(v);
 	return p === null ? 'null' : quote_literal(p);
 };
-/** `$n` → its literal, outside quoted strings and identifiers. Needs `standard_conforming_strings` (the default). */
-export const inline = (s: Sql): string =>
-	s.params.length === 0 ? s.text : substituted(s, (_n, value) => literal(value));
 /**
  * `s` as a fragment of a statement whose own parameters precede it: `$n` → `$(n + offset)`, its values appended
  * after them. The fragment's text stays the same per shape, so the statement's text does too.

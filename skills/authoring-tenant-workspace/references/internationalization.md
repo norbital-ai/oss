@@ -1,25 +1,28 @@
 # Internationalization
 
-## The app's own texts
+## The workspace's own texts
 
-- English (`'en'`) is always the workspace basis (`src/i18n/+messages.ts`; omitting `'en'` in `src/+workspace.ts` `languages` fails `check/messages-base-en`). Default `languages: ['en']`.
-- Each extra language in `languages` requires `src/i18n/+<lang>.messages.ts` mirroring base keys (`check/messages-locale-missing`, `missing`, `extra`), identical `{placeholders}` (`placeholders`), and non-empty strings (`empty`). Built-in framework translations ship for `en` and `zh`; non-native languages (e.g. `ja`, `ms`, `th`) must cover every framework key (`check/messages-framework-missing`) so no English chrome leaks. Pass `messages(entries, { partial: true })` on a locale file to opt in to sparse overrides (missing base/framework keys fall back to the base catalog instead of failing `messages-missing` / `messages-framework-missing`; `extra`, `placeholders`, and `empty` still apply).
-- When `languages.length > 1`, the shell renders a Globe (`lucide:globe`) endonym picker (hidden for single-language workspaces), and every text a person reads is a message key. With English alone the same slots also take plain text.
-  - **Declarations:** `title` and `description` of an app, a group and a workspace connection, a page's `title` and `section`, the `description` of a model, custom search index, automation and integration, a secret's `label` and `description`, a custom field's `label`. The key's text has no `{placeholders}`. A policy's and a custom field's `description` stay plain text.
-  - **Notices:** `ctx.notify` `title`, `description` and link `label` take a key, or `msg('<key>', { ... })` from `@norbital-ai/fuselage` when the text has values. Each recipient reads it in their own language in the bell, push, email, SMS and chat; `sys_notification` stores the English.
-  - **Pages:** `ctx.t('<key>', values)` for markup, attributes, toasts and every label handed to a control.
-- **Example:** base `'models.jobs.description': 'Work sent to a contractor.'` and `'notifications.job_done.title': 'Job done: {job}'`, both translated in `+zh.messages.ts`; the model declares `description: 'models.jobs.description'`; its effect runs `yield* ctx.notify({ title: msg('notifications.job_done.title', { job: after.title }), to: [{ user: after.owner }] })`.
-- `check/messages-undeclared-key`: each declared text above, and each static `t('key')`, `ctx.t('key')`, `msg('key')` and `ctx.refuse('key')`, must name a declared base, native `models.*`, or framework key. Model/sync/automation/integration/custom-field kinds forbid inline `label`/`help`. Reuse platform keys (e.g. `common.save`). `ctx.t` is typed from base; derive composites in `$derived`.
-- `check/untranslated-text` (more than one language): flags English that reaches a person without a key, in `.svelte` markup, the `title`/`description`/`label`/`placeholder`/`hint`/`aria-label`/`alt`/`submit` attributes, the `toolbar`, `columns`, `tabs`, `actions`, `acts` and `options` props, `toast(...)` and `ctx.notify(...)`. It follows the text through the same file's variables, helpers and spreads, and through the values given to `ctx.t` and `msg` (exempt: `<code>`, `<pre>`, `<svg>`, `aria-hidden="true"`, numbers/punctuation, ISO currency codes, units, URLs, non-visible props, `<!-- fuselage-check:allow untranslated-text -->`).
-- **Key conventions:** `app.<app>.title|description|tab_<name>`, `app.<group>.title`, `models.<m>.label|singular|fields.<f>|fields.<f>.<value>|help.<f>` (base humanizes names, so English only needs overrides), `models.<m>.syncs.<s>.label` (the toolbar's name for a sync where a model has two of a kind: "Import… · Work entries"), `models.<m>.description`, `models.<m>.indexes.<i>.description`, `automations.<name>.description|input.fields.<f>|input.help.<f>`, `integrations.<def>.description|configuration.fields.<f>|configuration.help.<f>`, `connections.<type>.title|description`, `secrets.<NAME>.label|description`, `notifications.<name>.title|description`, `component.<name>`.
-- **Resolution:** stored choice → browser languages → workspace `locale` (mail/SSR: `?lang=` → `Accept-Language`). A notice sent outside the app uses the recipient's stored choice, else the workspace `locale`.
+- English (`'en'`) is the basis, in `src/i18n/+messages.ts`. Each other entry of `languages` needs `src/i18n/+<lang>.messages.ts` with the same keys and the same `{placeholders}`, none empty. A language the platform does not ship (it ships English and Chinese) must cover the framework's keys too. `messages(entries, { partial: true })` lets a locale fall back to the base for what it leaves out.
+- With more than one language every text a person reads is a message key:
+  - declared titles, sections and descriptions of apps, groups, pages, models, search indexes, automations, integrations and connections, and the labels of secrets and custom fields, without placeholders. A policy's and a custom field's `description` stay plain.
+  - `ctx.notify` texts, as a key or `msg('<key>', values)`. Each recipient reads them in their own language.
+  - page text, through `ctx.t('<key>', values)`: markup, attributes, toasts and every label given to a control.
+- Write no `label` or `help` inline on a field: its words are catalogue keys. Reuse the platform's keys, such as `common.save`.
+- The check refuses an undeclared key (`check/messages-undeclared-key`) and plain English that reaches a person (`check/untranslated-text`). Mark a deliberate exception with `<!-- fuselage-check:allow untranslated-text -->`.
+- A person reads the language they chose, else their browser's, else the workspace's `locale`. A notice sent outside the app uses the choice, else the `locale`.
 
-## Texts people write in records (`translate: true`)
+## Keys
 
-- Mark a plain text that colleagues who read another language need: `title: { kind: 'text', translate: true }`, then run `fuselage build --migrations` once. Good: a job's title, its description, a report. Leave out names of people and companies, codes, addresses, and any text that decides or proves something in its own words.
-- Fuselage translates it in the background into the other `languages`, after the save. The row's revision and history do not move, and a list that is open shows the translation when it is ready. A changed text loses its translation at once and gets a new one.
-- `Table` and `Board` show the reader's language with a mark that shows the original; `Form` edits the original and shows the translation beside it; a model's `search.text` finds the row in every language it has. These need nothing on the page.
-- Markup of your own uses `ctx.text`: `<h2>{ctx.text(job, 'title')}</h2>`. It answers the original when there is no translation yet. The read must select the field.
-- `row.title` is always the original. Copy, print, export, compare, sort and filter by it. Automations, effects, Norbius, PDFs, exports and history read only originals.
-- `fuselage check` refuses `translate` on a unique text (`model/translate`) and in a workspace with one language, and the types refuse it with `format`, `many`, inside an inline value and on a computed field.
-- Translating has its own monthly limit in Settings → Organization → Assistant, inside the workspace's AI limit. At the limit new texts stay original until the next month, and administrators are told once.
+- `app.<app>.title`, `.description`, `.tab_<page>`, and `app.<group>.title`
+- `models.<model>.label`, `.singular`, `.description`, `.fields.<field>`, `.fields.<field>.<value>`, `.help.<field>`, `.syncs.<sync>.label`, `.indexes.<index>.description`. English humanizes names, so write only what differs.
+- `automations.<name>.description`, `.input.fields.<field>`, `.input.help.<field>`
+- `integrations.<name>.description`, `.configuration.fields.<field>`, `.configuration.help.<field>`, `.views.<view>`
+- `connections.<type>.title`, `.description`; `secrets.<NAME>.label`, `.description`
+- `notifications.<name>.title`, `.description`; `component.<name>` for shared UI
+
+## Texts people write in records
+
+- Mark with `translate: true` a plain text that colleagues who read another language need. Leave out names, codes, addresses and any text that decides or proves something in its own words. It is refused on a unique text, and in a workspace with one language.
+- The platform translates it after the save, without touching the revision or history, and again when it changes. Tables, boards, forms and text search handle both languages by themselves.
+- In your own markup show it with `ctx.text(row, '<field>')`, from a read that selects the field. The row's own value is always the original: copy, export, compare, sort and filter by that one.
+- Translating has its own monthly limit. Past it new texts stay as written until the next month.

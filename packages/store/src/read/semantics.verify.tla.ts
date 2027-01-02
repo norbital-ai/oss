@@ -39,11 +39,14 @@ let leaf: Leaf = 'eq';
 let rhs: Rhs = 'literal';
 let shape: Shape = 'x';
 
+// (from the first question alone: asked from every other they would only repeat)
 export function compare(next: Leaf, against: Rhs) {
+	if (shape !== 'x') return;
 	leaf = next;
 	rhs = against;
 }
 export function join(tree: Shape) {
+	if (shape !== 'x') return;
 	shape = tree;
 }
 
@@ -220,28 +223,34 @@ const SECONDS: readonly (readonly [Pred, Value])[] = [
 /** A WHERE keeps the row exactly when its condition is true: unknown is not kept, and neither is false. */
 export function memoryAnswersAsTheWhereClause() {
 	if (repeats()) return true;
-	return VALUES.every((left) =>
-		VALUES.every((right) => {
-			const test = env(right);
-			return SECONDS.every(([y, c]) => {
-				const p = tree(right, y),
-					at = { a: int(left), b: int(right), c: int(c) };
-				return judge(test, 't', p, at) === (sql(p, at, int(right)) === true);
+	// (alone, the first condition has no second one to vary)
+	const seconds = shape === 'x' || shape === 'not_x' ? SECONDS.slice(0, 1) : SECONDS;
+	return VALUES.every((right) => {
+		const test = env(right),
+			b = int(right);
+		return seconds.every(([y, c]) => {
+			const p = tree(right, y);
+			return VALUES.every((left) => {
+				const at = { a: int(left), b, c: int(c) };
+				return judge(test, 't', p, at) === (sql(p, at, b) === true);
 			});
-		})
-	);
+		});
+	});
 }
 
 /** A part only the database decides leaves the verdict to it exactly when its answer decides the verdict. */
 export function theDatabaseIsAskedOnlyWhenItsAnswerDecides() {
 	if (repeats()) return true;
-	return VALUES.every((left) =>
-		VALUES.every((right) => {
-			const test = env(right),
-				at = { a: int(left), b: int(right), c: null };
-			const yes = judge(test, 't', tree(right, TRUE), at),
-				no = judge(test, 't', tree(right, FALSE), at);
-			return judge(test, 't', tree(right, DATABASE), at) === (yes === no ? yes : undefined);
-		})
-	);
+	return VALUES.every((right) => {
+		const test = env(right);
+		const open = tree(right, DATABASE),
+			held = tree(right, TRUE),
+			failed = tree(right, FALSE);
+		return VALUES.every((left) => {
+			const at = { a: int(left), b: int(right), c: null };
+			const yes = judge(test, 't', held, at),
+				no = judge(test, 't', failed, at);
+			return judge(test, 't', open, at) === (yes === no ? yes : undefined);
+		});
+	});
 }

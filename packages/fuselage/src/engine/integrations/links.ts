@@ -4,7 +4,6 @@ import {
 	Exit,
 	FiberSet,
 	Latch,
-	Layer,
 	Option,
 	Predicate,
 	PubSub,
@@ -38,7 +37,7 @@ import {
 	type PortFailure,
 	type Provider,
 	type ProviderChoice,
-	type SendRefused,
+	SendRefused,
 	type TcpPort,
 	Unavailable
 } from '@norbital-ai/host-api';
@@ -49,12 +48,12 @@ import { LIMITS, type Authority } from '../contracts.ts';
 import { TenantDb } from '../db/tenant-db.ts';
 import { is_transient, type EngineError } from '../errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
+import { keyedSerial } from '../keyed-serial.ts';
 import { madeByConnection } from '../log.ts';
 import { Drivers, Logs } from '../ports.ts';
 import {
 	Conversations,
 	Guest,
-	Links,
 	Live,
 	Manifest,
 	Outbound,
@@ -86,6 +85,7 @@ import {
 	writtenLife,
 	type LinkLife
 } from './links.kernel.ts';
+import { same_secret } from '../crypto.ts';
 import { WorkspaceNotices } from '../notifications/workspace.ts';
 import { Syncs, syncs_of } from '../sync/index.ts';
 import { cappedBody, Replays, UNSTAMPED, verifiedWebhook } from './webhook.ts';
@@ -190,6 +190,8 @@ export type LinkManager = {
 	) => Effect.Effect<boolean | null, LinkError>;
 	readonly webhook: (instance: string, request: Request) => Effect.Effect<Response, LinkError>;
 	readonly callback: (request: Request) => Effect.Effect<Response, LinkError>;
+	/** Same-origin OAuth state-binding `Set-Cookie` header for a pairing response, or `null` when cross-origin or non-OAuth. */
+	readonly oauth_cookie?: (pairing: Pairing | null) => string | null;
 	readonly close: Effect.Effect<void>;
 };
 const PROVIDER = 'provider';
@@ -273,6 +275,31 @@ export const integration_links = (
 		const crypto = yield* SecureRandom.SecureRandom;
 		const newId = crypto.uuidV7();
 		const f = h.fetch ?? fetch;
+		const callbackUrl = new URL(h.oauth_callback?.url ?? under(h.public_url, OAUTH_CALLBACK));
+		// Bind OAuth `state` in an HttpOnly SameSite=Lax cookie whenever the callback shares the workspace origin.
+		// Multi-tenant hosts serving `/hooks/oauth/callback` on a separate platform origin cannot receive workspace cookies
+		// without a host-side callback-origin `/start` bounce, so enforcement applies strictly to same-origin callbacks.
+		const sameOriginCallback = callbackUrl.origin === new URL(h.public_url).origin;
+		const oauthCookieName =
+			callbackUrl.protocol === 'https:' ? '__Secure-fuselage-oauth' : 'fuselage-oauth';
+		const formatOAuthCookie = (value: string, maxAge: number): string =>
+			`${oauthCookieName}=${encodeURIComponent(value)}; Path=${callbackUrl.pathname}; HttpOnly; SameSite=Lax${callbackUrl.protocol === 'https:' ? '; Secure' : ''}; Max-Age=${maxAge}`;
+		const readOAuthCookie = (request: Request): string | null => {
+			const raw = request.headers.get('cookie');
+			if (raw === null) return null;
+			let found: string | null = null;
+			for (const part of raw.split(';')) {
+				const eq = part.indexOf('=');
+				if (eq < 0 || part.slice(0, eq).trim() !== oauthCookieName) continue;
+				if (found !== null) return null;
+				try {
+					found = decodeURIComponent(part.slice(eq + 1).trim());
+				} catch {
+					return null;
+				}
+			}
+			return found;
+		};
 		const callbacks = yield* FiberSet.make<unknown, LinkError>();
 		// one instant of the day per manager: a workspace's links reconcile in one wake, and workspaces spread out
 		const reconcileAt = Math.floor(Math.random() * DAY);
@@ -282,7 +309,7 @@ export const integration_links = (
 		);
 		const live = new Map<string, Held>();
 		const leases = new Map<string, Scope.Closeable>();
-		const locks = yield* RcMap.make({ lookup: (_instance: string) => Semaphore.make(1) });
+		const locks = yield* keyedSerial();
 		const selected = new Map<string, { provider: Provider; opened: Opened }>();
 		let stopped = false,
 			watchers = 0;
@@ -292,15 +319,9 @@ export const integration_links = (
 			instance: string,
 			work: Effect.Effect<A, E>
 		): Effect.Effect<A, E | FuselageError> =>
-			Effect.scoped(
-				RcMap.get(locks, instance).pipe(
-					Effect.flatMap((lock) =>
-						lock.withPermit(
-							Effect.suspend((): Effect.Effect<A, E | FuselageError> =>
-								stopped ? Effect.fail(unavailable('the integration links are closed')) : work
-							)
-						)
-					)
+			locks.serial(instance)(
+				Effect.suspend((): Effect.Effect<A, E | FuselageError> =>
+					stopped ? Effect.fail(unavailable('the integration links are closed')) : work
 				)
 			);
 		const choices = (definition: IntegrationSpec, personal: boolean) =>
@@ -1527,8 +1548,10 @@ export const integration_links = (
 				).pipe(
 					Port.call('link.test', 60_000),
 					// whoever pressed the button reads why it failed, in the provider's words
-					Effect.catchTag('FacilityFailure', (cause) =>
-						Effect.fail(FuselageError.make('invalid_input', 'facility', cause.message, cause))
+					Effect.mapError((cause) =>
+						cause instanceof SendRefused || cause._tag === 'FacilityFailure'
+							? FuselageError.make('invalid_input', 'facility', cause.message, cause)
+							: cause
 					)
 				),
 			discover: (instance) =>
@@ -1665,8 +1688,25 @@ export const integration_links = (
 					})
 				),
 			webhook,
+			oauth_cookie: (pairing) => {
+				if (!sameOriginCallback || pairing?.kind !== 'oauth') return null;
+				const oauthState = URL.parse(pairing.value)?.searchParams.get('state');
+				return oauthState === null || oauthState === undefined || oauthState === ''
+					? null
+					: formatOAuthCookie(oauthState, 600);
+			},
 			callback: (request) => {
 				const rawState = new URL(request.url).searchParams.get('state') ?? '';
+				if (sameOriginCallback) {
+					const bound = readOAuthCookie(request);
+					if (bound === null || rawState === '' || !same_secret(bound, rawState))
+						return Effect.succeed(
+							new Response(EXPIRED, {
+								status: 400,
+								headers: { 'cache-control': 'no-store' }
+							})
+						);
+				}
 				let stripped = rawState;
 				if (h.oauth_callback !== undefined) {
 					const suffix = `.${h.oauth_callback.tenant}`;
@@ -1678,24 +1718,18 @@ export const integration_links = (
 				const held = dot < 0 ? undefined : live.get(stripped.slice(dot + 1));
 				return held === undefined || held.life.state === 'replaced'
 					? Effect.succeed(new Response(EXPIRED, { status: 400 }))
-					: webhook(held.instance, request);
+					: webhook(held.instance, request).pipe(
+							Effect.map((response) => {
+								if (!sameOriginCallback) return response;
+								const headers = new Headers(response.headers);
+								headers.append('set-cookie', formatOAuthCookie('', 0));
+								return new Response(response.body, {
+									status: response.status,
+									statusText: response.statusText,
+									headers
+								});
+							})
+						);
 			}
 		};
 	});
-
-export const LinksLive = Layer.effect(
-	Links,
-	Effect.gen(function* () {
-		const drivers = yield* Drivers;
-		return {
-			open: (instance: string) =>
-				drivers.changed(instance).pipe(Effect.mapError((error) => unavailable(error.reason))),
-			close: () => Effect.void,
-			changed: (instance: string) =>
-				drivers.changed(instance).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore),
-			typing: drivers.typing,
-			send: drivers.send,
-			request: drivers.request
-		};
-	})
-);

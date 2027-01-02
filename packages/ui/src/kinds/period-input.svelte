@@ -99,6 +99,8 @@ day) to move the end across days.
 		disabled?: boolean;
 		/** Marks the control invalid. */
 		invalid?: boolean;
+		/** When true, hides the Clear button in the picker popover. */
+		required?: boolean;
 		/** What the period is of; the control is called by it and by the period picked. */
 		'aria-label'?: string | undefined;
 	};
@@ -147,6 +149,7 @@ day) to move the end across days.
 		readonly,
 		disabled: ownDisabled,
 		invalid = false,
+		required = false,
 		'aria-label': label
 	}: PeriodInputProps = $props();
 	const controls = use_controls();
@@ -220,6 +223,7 @@ day) to move the end across days.
 			: { kind: 'period', of: 'instant', precision }
 	);
 	const picker = $derived(variant === 'picker' || (variant === undefined && days !== null));
+	const hasValue = $derived(str(v[a]) !== null || str(v[b]) !== null);
 	const summary = $derived(
 		str(v[a]) === null && str(v[b]) === null
 			? (unpicked ?? t('select'))
@@ -396,12 +400,27 @@ day) to move the end across days.
 				{disabled}
 				{invalid}
 			/>
+			{#if !required && !disabled && hasValue}
+				<div class="mt-2 flex justify-end border-t border-border pt-2">
+					<button
+						type="button"
+						class="rounded-sm px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+						data-period-clear
+						onclick={() => {
+							on_change(null);
+							unitOpen = false;
+						}}>{t('clear')}</button
+					>
+				</div>
+			{/if}
 		</Popover.Content>
 	</Popover.Root>
 {:else}
 	<Popover.Root
 		bind:open={calendarOpen}
 		on_open_change={(open) => {
+			dayPick = null;
+			dayPlaceholder = undefined;
 			if (open) {
 				calendar.reset_pending();
 				openedAt = now(zone);
@@ -454,7 +473,7 @@ day) to move the end across days.
 				</span>
 				<Popover.Trigger
 					{disabled}
-					class="ml-auto grid size-6 shrink-0 place-items-center rounded-control text-muted-foreground hover:bg-accent hover:text-foreground"
+					class="hit-expand hit-expand-end [--hit-target:0px] ml-auto grid size-6 shrink-0 place-items-center rounded-control text-muted-foreground hover:bg-accent hover:text-foreground"
 					aria-label={t(days === null ? 'pickTimes' : 'openCalendar')}
 				>
 					<Icon icon={days === null ? 'lucide:clock' : 'lucide:calendar-range'} class="size-4" />
@@ -478,70 +497,99 @@ day) to move the end across days.
 			}}
 		>
 			{#if days === null}
-				<div class="flex flex-wrap justify-center gap-4 max-sm:p-3" data-period-times>
-					{#each ENDS as which (which)}
-						{@const at = ends[which]}
-						{@const rest = resting(ends, which, openedAt)}
-						{@const back = withDays(ends, which, -1, openedAt)[which]}
-						<div class="grid justify-items-center gap-2" data-period-end={which}>
-							<span class="text-xs text-muted-foreground"
-								>{t(which === 'start' ? 'from' : 'to')}</span
+				{#if dayPick !== null}
+					<div class="min-w-0 max-sm:p-1" data-period-day-calendar={dayPick}>
+						<div
+							class="mb-2 flex items-center gap-2 border-b border-border pb-2 max-sm:px-2 max-sm:pt-1"
+						>
+							<button
+								type="button"
+								class="inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+								data-period-day-back
+								onclick={() => (dayPick = null)}
 							>
-							<div class="flex items-center gap-0.5">
-								<button
-									type="button"
-									class={STEP}
-									aria-label={t('previousDay')}
-									disabled={disabled || back === undefined || back.compare(rest) === 0}
-									data-day-step="-1"
-									onclick={() => emitTimes(withDays(ends, which, -1, openedAt))}
+								<Icon icon="lucide:arrow-left" class="size-3.5" />
+								<span>{t('back')}</span>
+							</button>
+							<span class="text-xs font-medium text-foreground"
+								>{t(dayPick === 'start' ? 'from' : 'to')}</span
+							>
+						</div>
+						<CalendarGrid calendar={dayCalendar} {locale} />
+					</div>
+				{:else}
+					<div class="flex flex-wrap justify-center gap-4 max-sm:p-3" data-period-times>
+						{#each ENDS as which (which)}
+							{@const at = ends[which]}
+							{@const rest = resting(ends, which, openedAt)}
+							{@const back = withDays(ends, which, -1, openedAt)[which]}
+							<div class="grid justify-items-center gap-2" data-period-end={which}>
+								<span class="text-xs text-muted-foreground"
+									>{t(which === 'start' ? 'from' : 'to')}</span
 								>
-									<Icon icon="lucide:chevron-left" class="size-3.5" />
-								</button>
-								<Popover.Root
-									open={dayPick === which}
-									on_open_change={(open) => {
-										dayPick = open ? which : null;
-										dayPlaceholder = undefined;
-									}}
-								>
-									<Popover.Trigger
+								<div class="flex items-center gap-0.5">
+									<button
+										type="button"
+										class={STEP}
+										aria-label={t('previousDay')}
+										disabled={disabled || back === undefined || back.compare(rest) === 0}
+										data-day-step="-1"
+										onclick={() => emitTimes(withDays(ends, which, -1, openedAt))}
+									>
+										<Icon icon="lucide:chevron-left" class="size-3.5" />
+									</button>
+									<button
+										type="button"
 										{disabled}
 										class={cn(
 											'h-7 min-w-24 rounded-control px-2 text-xs font-medium tabular-nums hover:bg-accent',
 											at === undefined && 'text-muted-foreground'
 										)}
 										title={t('openCalendar')}
-										data-period-day={which}>{dayText(rest)}</Popover.Trigger
+										data-period-day={which}
+										onclick={() => {
+											dayPick = which;
+											dayPlaceholder = undefined;
+										}}>{dayText(rest)}</button
 									>
-									<Popover.Content side_offset={4} class="w-auto p-3">
-										<CalendarGrid calendar={dayCalendar} {locale} />
-									</Popover.Content>
-								</Popover.Root>
-								<button
-									type="button"
-									class={STEP}
-									aria-label={t('nextDay')}
+									<button
+										type="button"
+										class={STEP}
+										aria-label={t('nextDay')}
+										{disabled}
+										data-day-step="1"
+										onclick={() => emitTimes(withDays(ends, which, 1, openedAt))}
+									>
+										<Icon icon="lucide:chevron-right" class="size-3.5" />
+									</button>
+								</div>
+								<TimeWheel
+									aria-label={t(which === 'start' ? 'from' : 'to')}
+									value={at === undefined ? undefined : toTime(at)}
+									rest={toTime(rest)}
+									precision={precision === 'hour' ? 'hour' : 'minute'}
 									{disabled}
-									data-day-step="1"
-									onclick={() => emitTimes(withDays(ends, which, 1, openedAt))}
-								>
-									<Icon icon="lucide:chevron-right" class="size-3.5" />
-								</button>
+									on_change={(time) => emitTimes(withTime(ends, which, time, openedAt))}
+								/>
 							</div>
-							<TimeWheel
-								aria-label={t(which === 'start' ? 'from' : 'to')}
-								value={at === undefined ? undefined : toTime(at)}
-								rest={toTime(rest)}
-								precision={precision === 'hour' ? 'hour' : 'minute'}
-								{disabled}
-								on_change={(time) => emitTimes(withTime(ends, which, time, openedAt))}
-							/>
-						</div>
-					{/each}
-				</div>
+						{/each}
+					</div>
+				{/if}
 			{:else}
 				<CalendarGrid {calendar} {locale} range />
+			{/if}
+			{#if dayPick === null && !required && !disabled && hasValue}
+				<div class="mt-2 flex justify-end border-t border-border pt-2 max-sm:px-3 max-sm:pb-2">
+					<button
+						type="button"
+						class="rounded-sm px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+						data-period-clear
+						onclick={() => {
+							on_change(null);
+							calendarOpen = false;
+						}}>{t('clear')}</button
+					>
+				</div>
 			{/if}
 		</Popover.Content>
 	</Popover.Root>

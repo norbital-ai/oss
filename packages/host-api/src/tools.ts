@@ -88,7 +88,7 @@ export type HostToolContext = {
 	>;
 };
 /**
- * A host capability (`capabilities.tools`): a call of the agent's own, never one a script makes (a script has the
+ * A host tool (a policy's `tools`): a call of the agent's own, never one a script makes (a script has the
  * workspace SDK alone). Offered to staff members in the app only; `read_only` ones also while planning.
  * An administrator holds every one, another member those their policies grant, and every staff member a read-only
  * `source` tool (it reads the workspace's own source, never a secret or a host file).

@@ -461,6 +461,74 @@ it.live('a read-only catalogue cannot offer deletion even when the view requests
 	})
 );
 
+const waiting = {
+	request_id: 'r1',
+	revision: 1,
+	status: 'Pending',
+	step: 0,
+	steps: [{ name: 'Review', teams: ['ops'], users: [], required: 1 }],
+	requester: 'Ada'
+};
+const WAITS = 'Under approval: nobody may change it while it waits for Review.';
+
+/** One card that waits for approval in the first lane, and a free one in the second. */
+const held = rows.flatMap((row) =>
+	row.id === 'b' ? [] : [row.id === 'a' ? { ...row, $approval: waiting } : row]
+);
+
+it.live('a card that waits for approval stays in its lane, alone or among the selected', () =>
+	Effect.gen(function* () {
+		const { target, acts } = yield* browser(() =>
+			show({
+				input: held,
+				toolbar: { select: true },
+				exposure: { jobs: { ...catalog.jobs, update: { columns: ['title', 'status'] } } }
+			})
+		);
+		assert.equal(card(target, 'a').getAttribute('draggable'), null);
+		assert.equal(card(target, 'c').getAttribute('draggable'), 'true');
+		const shift = (id: string, key: string) =>
+			card(target, id).dispatchEvent(
+				new KeyboardEvent('keydown', { key, shiftKey: true, bubbles: true, cancelable: true })
+			);
+		shift('a', 'ArrowRight');
+		yield* browser(settle);
+		assert.deepEqual(acts, []);
+		shift('c', 'ArrowLeft');
+		yield* browser(settle);
+		assert.deepEqual(acts, [
+			{
+				callable: 'jobs.update',
+				input: [{ target: rows[2], set: { status: 'todo' } }]
+			}
+		]);
+		select(target, 'a').click();
+		select(target, 'c').click();
+		yield* browser(settle);
+		assert.equal(element<HTMLButtonElement>(target, '[data-bulk-edit]').disabled, true);
+	})
+);
+
+it.live('on a phone the menu of a card that waits says why it does not move', () =>
+	browser(async () => {
+		vi.spyOn(coarsePointer, 'current', 'get').mockReturnValue(true);
+		const { target } = await show({
+			input: held,
+			exposure: { jobs: { ...catalog.jobs, update: { columns: ['title', 'status'] } } }
+		});
+		const menu = async (id: string) => {
+			element<HTMLButtonElement>(target, `[data-card-move="${id}"]`).click();
+			await settle();
+			const said = textOf(element(document, '[data-slot=popover-content]'));
+			document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+			await settle();
+			return said;
+		};
+		assert.ok((await menu('a')).includes(WAITS));
+		assert.ok(!(await menu('c')).includes(WAITS));
+	})
+);
+
 it.live('a phone can select from the card menu, then tap checkboxes without dragging', () =>
 	browser(async () => {
 		vi.spyOn(coarsePointer, 'current', 'get').mockReturnValue(true);

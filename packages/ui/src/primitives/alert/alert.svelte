@@ -6,8 +6,8 @@
 		variants: {
 			/** `sm` sits inside a card or panel: tighter padding, the same icon inset. */
 			size: {
-				default: 'p-4 [&>svg]:left-4 [&>svg]:top-4 [&>svg~*]:pl-7',
-				sm: 'px-3 py-2.5 [&>svg]:left-3 [&>svg]:top-2.5 [&>svg~*]:pl-6'
+				default: 'p-4 [&>svg]:start-4 [&>svg]:top-4 [&>svg~*]:ps-7',
+				sm: 'px-3 py-2.5 [&>svg]:start-3 [&>svg]:top-2.5 [&>svg~*]:ps-6'
 			},
 			variant: {
 				default: 'bg-background text-foreground',

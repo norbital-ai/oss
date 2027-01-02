@@ -3,13 +3,14 @@
 // artifact with its own hash: `pack.json`, `rows/<model>.jsonl`, `assets/**`. A bank tree's private `rows/**` are
 // never a pack: `seedRows` reads them into memory for `fuselage seed`.
 import { createHash } from 'node:crypto';
-import { Clock, Effect, FileSystem, Predicate, Result, Schema } from 'effect';
+import { Effect, FileSystem, Predicate, Result, Schema } from 'effect';
 import { readFileSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build, type Rolldown } from 'vite';
 import type { Json } from 'effect/Schema';
 import type { EngineManifest } from '@norbital-ai/fuselage/engine';
+import { write_whole } from '@norbital-ai/host-api/node';
 import { decode_seed, type PackJson } from '@norbital-ai/fuselage/engine';
 import { CONFIG_SEED, decode_identity, IDENTITY, SYNC_SEED } from '@norbital-ai/fuselage/tooling';
 import type { CheckDiagnostic } from '@norbital-ai/host-api';
@@ -87,13 +88,8 @@ const seederOf = Effect.fn('fuselage.seederOf')(function* (root: string, cache: 
 			new SeedSourceError({ cause: new Error('the seed bundler emitted no chunk') })
 		);
 	const file = join(cache, `seed-${sha256_hex(chunk.code).slice(0, 16)}.mjs`);
-	yield* fs.makeDirectory(cache, { recursive: true });
 	// content-addressed, written whole: a concurrent run (a test worker) never imports a half-written bundle
-	if (!(yield* fs.exists(file))) {
-		const part = `${file}.${process.pid}.${yield* Clock.currentTimeMillis}`;
-		yield* fs.writeFileString(part, chunk.code);
-		yield* fs.rename(part, file);
-	}
+	if (!(yield* fs.exists(file))) yield* write_whole(file, chunk.code);
 	const mod = yield* Effect.tryPromise({
 		try: (): Promise<unknown> => import(pathToFileURL(file).href),
 		catch: (cause) => new SeedSourceError({ cause })

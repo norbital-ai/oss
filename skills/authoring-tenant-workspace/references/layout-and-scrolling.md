@@ -1,34 +1,43 @@
-# Layout and scrolling
+# Layout, spacing and scroll
 
-Composition and scroll ownership. Spacing: `references/padding-and-spacing.md`. Props: query `@norbital-ai/ui/layout`.
+Compose `@norbital-ai/ui/layout` primitives by their props. Exact props: `workspace_lang`.
 
-## Page & scroll ownership
+1. An element never spaces or sizes itself. The parent's `gap` spaces it, its own `pad` fills it, and the parent's layout sizes it.
+2. One primitive does one job. Compose primitives instead of adding classes.
+3. Layout answers to the container, never to the viewport.
+4. Scroll, padding and height each have one owner for each axis.
+5. Use tokens, never arbitrary values.
 
-- Pages use Fuselage page roles (no SvelteKit routes). Records open in a `Sheet` preserving page state.
-- `AppShell` body is one region: `variant="page"` (one model surface, shell pads), `variant="full"` with `Tabs` (panel pads), or `variant="full"` with `<Scroll name size="fill" inset>` (`Scroll` pads).
-- **Scroll owners:** `Table`, `Board`, `Form`, `RecordShell`, `Sheet`, `Scroll size="fill"`. **Non-owners:** `Tabs`, `Chart`, cards.
-- **Scroll priority:** component-internal → named `Scroll` pane → `Sheet` → `AppShell` (last resort).
-- **Rules:** never nest two scrollports on one axis (no `Scroll` wrapping `Form`, `Table`, `Board`, `Tabs` or another `Scroll` — use `<Bound size="viewport">` for a non-embedded `Table` inside a `Scroll`). Tab panels never own scroll (render one view, `<Scroll size="fill" inset>` or `fill` `Split`). Compound components keep chrome outside their scrollport. Loading replaces only the data region with `aria-busy` skeletons.
+## Primitives
 
-## Phone gestures
+- `Stack` a column, `Inline` one row, `Cluster` a row that wraps
+- `Grid` fitted tracks: `minimum` `compact` (12 rem) for fields and figures, `card` (18 rem), `panel` (26 rem), or exact `tracks`
+- `Columns` exact spans, `Split` two panes that stack or switch below 40 rem
+- `Center` a measure, `Cover` chrome around a body, `Frame` an aspect ratio, `Imposter` the one sanctioned overlap, inside a `relative` parent
+- `Bound` height, `inset`, `pad` and `clip`, `Scroll` a named scroll area
+- Every box takes `size`: `content` by default, or `fill` for the remaining space. `Bound` adds `viewport`, for a view inside a `Scroll`.
 
-- A `Board` owns both axes. A horizontal swipe settles on one full lane, even with a desktop column count. Vertical gestures browse its cards. Keep the lane picker or custom header tabs available for direct access. Never wrap the board in a second reel or add card swipe handlers.
-- For a row of independent cards use `Scroll` with `axis="x"` and `layout="inline"`. Phone swipes settle at each item by default. Keep short choices easy to flick through. Use `snap={false}` for continuous content such as a plot, map or spreadsheet where intermediate positions matter.
-- Verify a short drag, a fast fling, return to a scrolled lane, a direct jump, selection and rotation. A touch gesture must never be the only route.
+Never put these classes on a primitive: `flex`, `grid`, `gap-*`, `items-*`, `justify-*`, `self-*`, `flex-1`, `grow`, `h-full`, `h-screen`, `space-*`, `divide-*`, `overflow-*`, `absolute`, `fixed`, `sticky`, or an arbitrary `h-[…]` or `w-[…]`. Never build a class name at run time.
 
-## Sizing & responsive
+## Scroll
 
-- Every box takes `size`: `content` (default, natural height) or `fill` (shares remaining space, floored by `min_height`). `Bound` adds `size="viewport"` (for a view inside a `Scroll`) and a boolean `clip` prop (map/video).
-- Layout responds to container, never viewport (`sm:`/`md:` layout classes mean the wrong primitive): `Grid` `minimum` (`compact` 12rem forms/record fields/widgets, `card` 18rem cards/KPIs, `panel` 26rem wide panes — keep compact scalar fields grouped before `wide`/`col-span-full` fields, and put composite/union sub-fields in `<Grid minimum="compact">`, never a vertical `<Stack>`) or `tracks`; `Cluster` wraps; `Split` (`ratio`, `collapse: 'stack' | 'switch'` below 40rem).
+- `Table`, `Board`, `Form`, `RecordShell`, `Sheet` and `Scroll size="fill"` own their scroll. `Tabs`, `Chart` and cards do not.
+- Never nest two scroll areas on one axis (`check/scroll-ownership`). Put a table that stands inside a `Scroll` in `<Bound size="viewport">`.
+- `AppShell` `variant="page"` pads one view. `variant="full"` leaves the body to `Tabs` or to one `<Scroll name size="fill" inset>`, never to a single table (`check/app-shell-inset`).
+- A full-height workbench is a `Split size="fill"` with a `Scroll size="fill"` in each pane. Never compute an offset from the viewport.
+- Loading replaces only the data, never the chrome around it.
 
-## Primitives & banned classes
+## Spacing
 
-| Primitive                              | Job                                                                                         |
-| -------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `Stack` / `Inline` / `Cluster`         | vertical rhythm (`divided`, `reverse`) / single row / wrapping row                          |
-| `Center` / `Cover` / `Bound` / `Frame` | measure / chrome+body+chrome (`center`) / height+`inset`+`pad`+`clip` / aspect ratio        |
-| `Grid` / `Columns`+`Column` / `Split`  | auto-fit or `tracks` / exact spans / two panes                                              |
-| `Scroll` / `Imposter`                  | named scrollport (`axis`, `max`, `snap`, `inset`) / sanctioned overlap in `relative` parent |
+- `gap` and `pad` take `none`, `xs` (0.25 rem), `sm` (0.5), `md` (1) and `lg` (1.5); `gap` also takes `xl` (2). For another rhythm nest a `Stack`. Use no margins.
+- Put `pad` on the element that draws the border, never on its parent.
+- `inset` is the page edge. One scroll area or tab panel owns it for each region, and nothing inside adds it again. A sheet, dialog or popover starts a new region. Never combine it with `pad` on one box.
+- Full-bleed views (tables, boards, timelines, canvases) sit flush with their toolbar. Never wrap one in more padding.
+- Align a record's title, tabs, fields and footer to one edge.
 
-- Layout is props only (`align`, `justify`, `size="fill"`, `gap`, `inset`); every primitive supports `bind:ref` and `as="button" | "a" | "label"`.
-- **Banned on primitives** (including in `cn(...)` or responsive prefixes): `flex`, `grid`, `gap-*`, `items-*`, `justify-*`, `self-*`, `place-*`, `flex-1`, `grow`, `shrink-0`, `h-full`, `h-screen`, `h-dvh`, `flex-col`, `grid-cols-*`, `divide-*`, `space-*`, `overflow-*`, `absolute`/`fixed`/`sticky`, `mx-auto`+`max-w-*`, and arbitrary `h-[...]`/`w-[...]`. Never build Tailwind classes dynamically at runtime (use `style` or literal variants). Keep stepper `Field`s mounted and hidden.
+## On a phone
+
+- A `Board` settles on one lane for each horizontal swipe and keeps its lane picker. Never wrap it in another reel or add swipe handlers to its cards.
+- A row of independent cards is a `Scroll axis="x" layout="inline"`, which settles on each card. Use `snap={false}` for continuous content.
+- Never keep three or more columns of fields side by side with `collapse="none"` (`check/mobile-layout-collapse`).
+- Check a short drag, a fast fling, a direct jump, selection and rotation.

@@ -58,7 +58,6 @@ import {
 	read_where,
 	rebind_params,
 	total_of,
-	q,
 	query_fields,
 	query_of,
 	DEFAULT_QUERY,
@@ -68,7 +67,9 @@ import {
 	type Compiled,
 	type ParamSpec,
 	type Probe,
-	type RebindInput
+	type RebindInput,
+	isJsonList,
+	isJsonObject
 } from '@norbital-ai/store';
 import { sha256_hex } from '@norbital-ai/store/hash';
 import { catalog_of } from '../access/pred.ts';
@@ -90,7 +91,6 @@ import {
 	validateCursorForQuery
 } from './cursor.kernel.ts';
 import { selectReadVisibilityMode } from '../write/prospective.kernel.ts';
-const jsonArray = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
 /** A `search.indexes` entry's bodies, run in the guest: `probe` picks the vector, `rerank` re-measures a page. */
 export type IndexBodies = {
 	probe(
@@ -286,8 +286,6 @@ type Plan =
 const decodeSemanticInput = Schema.decodeUnknownEffect(
 	Schema.Union([Schema.String, Schema.Struct({ record: Schema.Struct({ id: Schema.String }) })])
 );
-const isRow = (v: Json): v is { readonly [k: string]: Json } =>
-	typeof v === 'object' && v !== null && !Array.isArray(v);
 const decodeCursorKey = Schema.decodeUnknownEffect(Schema.Array(Schema.NullOr(Schema.String)));
 /** The rows grouped gets found (`compile_gets`), each its own `id`. */
 const decodeFoundRows = Schema.decodeUnknownEffect(
@@ -379,11 +377,7 @@ function predShape(p: Pred | undefined, ctx: ShapeExtract): unknown {
 				p.field,
 				p.negated,
 				p.args._tag,
-				p.args._tag === 'Var'
-					? p.args.text
-					: p.args._tag === 'Member'
-						? [p.args.member, p.args.field]
-						: p.args.field
+				p.args._tag === 'Var' ? p.args.text : p.args.field
 			];
 		case 'has': {
 			const slot = ctx.irValues.length;
@@ -571,7 +565,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 				if (idField === undefined || (idField.pg === 'uuid' && !UUID_PATTERN.test(ir.id))) {
 					ctx.cacheable = false;
 				} else {
-					shapeObj = { kind: 'get', select: selectShape(ir.select, ctx), cte: ir.cte ?? null };
+					shapeObj = { kind: 'get', select: selectShape(ir.select, ctx) };
 					rebindInput = { getId: ir.id, irValues: ctx.irValues, resolve };
 				}
 			} else if (ir.kind === 'read') {
@@ -602,8 +596,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 						search: ir.search !== undefined,
 						total: ir.total === true,
 						pageTag: page._tag,
-						cursorMask,
-						cte: ir.cte ?? null
+						cursorMask
 					};
 					rebindInput = {
 						take,
@@ -1038,7 +1031,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		const c = p.compiled;
 		const counted = total_of(rows.map((r) => r['j'] ?? null));
 		const total = counted.total === undefined ? {} : { total: counted.total };
-		const answered = counted.rows.filter(isRow);
+		const answered = counted.rows.filter(isJsonObject);
 		// the database stopped at the read's byte budget (`budgeted`): the marker is no row
 		const over = answered.at(-1)?.[OVER] === true;
 		const js = over ? answered.slice(0, -1) : answered;
@@ -1266,9 +1259,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			}
 		>();
 		const mergedSql: Sql[] = [];
-		const gets = irs.flatMap((ir, i) =>
-			ir.kind === 'get' && ir.cte === undefined ? [[ir, i] as const] : []
-		);
+		const gets = irs.flatMap((ir, i) => (ir.kind === 'get' ? [[ir, i] as const] : []));
 		for (const g of Map.groupBy(gets, ([ir]) =>
 			JSON.stringify([ir.model, ir.select, ir.query])
 		).values()) {
@@ -1339,20 +1330,17 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		const statements: Sql[] = plans.flatMap((p) =>
 			p._tag === 'compiled' ? [composable(printed(p.compiled.sql))] : []
 		);
-		const ctes = plans.flatMap((p, k) =>
-			p._tag === 'compiled'
-				? [((ir) => (ir !== undefined && 'cte' in ir ? ir.cte : undefined))(irs[k])]
-				: []
-		);
 		const base = statements.length;
 		statements.push(...mergedSql);
 		const snapshots = yield* ReadSnapshots;
 		const snapshotIndex =
 			snapshots !== undefined && statements.length > 0 ? statements.length : undefined;
+		// folded with the reads it is the snapshot of: one read and its snapshot are one statement, so one exchange
 		if (snapshotIndex !== undefined)
-			statements.push({ text: 'SELECT pg_current_snapshot()::text AS snapshot', params: [] });
-		const results =
-			statements.length === 0 ? [] : yield* read_composed(config.db, statements, ctes);
+			statements.push(
+				composable({ text: 'SELECT pg_current_snapshot()::text AS snapshot', params: [] })
+			);
+		const results = statements.length === 0 ? [] : yield* read_composed(config.db, statements);
 		if (snapshotIndex !== undefined && snapshots !== undefined) {
 			const result = results[snapshotIndex];
 			if (result === undefined)
@@ -1401,37 +1389,22 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 					const ir = irs[k];
 					if (ir === undefined)
 						return yield* FuselageError.make('corrupt', 'decode', 'The read plan has no source.');
-					return yield* Effect.gen(function* () {
-						if (p._tag === 'answer') return yield* p.answer;
-						if (p._tag === 'compiled') {
-							const result = results[i++];
-							if (result === undefined)
-								return yield* FuselageError.make(
-									'corrupt',
-									'decode',
-									'The read returned no statement answer.'
-								);
-							return yield* finish(p, ir, result.rows);
-						}
-						if (ir.kind !== 'get')
-							return yield* FuselageError.make('corrupt', 'decode', 'A grouped read is no get.');
-						const j = found[p.at.s]?.get(ir.id) ?? null;
-						yield* checkedRead(() => armsFit(ir, j === null ? [] : [j]));
-						return j;
-					}).pipe(
-						Effect.catch((e) =>
-							Effect.gen(function* () {
-								// a keyed read's member names itself in its cap (`ctx.read({ … })`)
-								const member =
-									'member' in ir && typeof ir.member === 'string' ? ir.member : undefined;
-								return yield* Effect.fail(
-									member === undefined || !(e instanceof FuselageError)
-										? e
-										: FuselageError.make(e.code, e.phase, `member '${member}': ${e.message}`, e)
-								);
-							})
-						)
-					);
+					if (p._tag === 'answer') return yield* p.answer;
+					if (p._tag === 'compiled') {
+						const result = results[i++];
+						if (result === undefined)
+							return yield* FuselageError.make(
+								'corrupt',
+								'decode',
+								'The read returned no statement answer.'
+							);
+						return yield* finish(p, ir, result.rows);
+					}
+					if (ir.kind !== 'get')
+						return yield* FuselageError.make('corrupt', 'decode', 'A grouped read is no get.');
+					const j = found[p.at.s]?.get(ir.id) ?? null;
+					yield* checkedRead(() => armsFit(ir, j === null ? [] : [j]));
+					return j;
 				})
 			),
 			{ concurrency: 'unbounded' }
@@ -1445,7 +1418,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 				? []
 				: ir.kind === 'get'
 					? [answer]
-					: Predicate.isObject(answer) && jsonArray(answer['rows'])
+					: Predicate.isObject(answer) && isJsonList(answer['rows'])
 						? answer['rows']
 						: [];
 		const records = (rows: readonly Json[]) =>
@@ -1533,13 +1506,11 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
  * reads cost one statement and one snapshot, and every answer is parsed once, here. Any other statement rides the same
  * round trip as itself. Placeholders are renumbered into one parameter list (compiled reads bind only `$n`
  * placeholders; their literals hold no `$<digit>`); past the bind cap or the sub-select cap the batch continues in a
- * further statement of the same round trip. A keyed read's members (`ctes`) are named CTEs, so a later member's `MemberRef` reads an earlier one
- * inside the statement.
+ * further statement of the same round trip.
  */
 export const read_composed = Effect.fn('Fuselage.read_composed')(function* (
 	db: TenantDb,
-	statements: readonly Sql[],
-	ctes: readonly (string | undefined)[] = []
+	statements: readonly Sql[]
 ) {
 	const corrupt = (message: string) => Effect.fail(DbError.make('22P02', message));
 	/** A printed read's rows, each its JSON parsed: the answer decoded as one value. */
@@ -1549,11 +1520,8 @@ export const read_composed = Effect.fn('Fuselage.read_composed')(function* (
 				DbError.make('22P02', `A read row is not its JSON: ${error.message}`)
 			)
 		);
-	const named = ctes.some((name) => name !== undefined);
-	const folded = statements.flatMap((s, i) =>
-		isComposable(s) || ctes[i] !== undefined ? [i] : []
-	);
-	if (folded.length < 2 && !named) {
+	const folded = statements.flatMap((s, i) => (isComposable(s) ? [i] : []));
+	if (folded.length < 2) {
 		const result = yield* db.read(statements);
 		if (result.length !== statements.length || result.some((row) => row === undefined))
 			return yield* corrupt('The read batch returned an incomplete answer.');
@@ -1569,19 +1537,11 @@ export const read_composed = Effect.fn('Fuselage.read_composed')(function* (
 		return answers;
 	}
 	const composed: Sql[] = [];
-	let withs: string[] = [],
-		parts: string[] = [],
+	let parts: string[] = [],
 		params: Json[] = [],
 		selects = 0;
 	const flush = () => {
-		if (parts.length > 0)
-			composed.push(
-				composable({
-					text: `${withs.length === 0 ? '' : `WITH ${withs.join(',\n')}\n`}${parts.join('\nUNION ALL\n')}`,
-					params
-				})
-			);
-		withs = [];
+		if (parts.length > 0) composed.push(composable({ text: parts.join('\nUNION ALL\n'), params }));
 		parts = [];
 		params = [];
 		selects = 0;
@@ -1589,10 +1549,8 @@ export const read_composed = Effect.fn('Fuselage.read_composed')(function* (
 	for (const m of folded) {
 		const s = statements[m];
 		if (s === undefined) return yield* corrupt('The composed read has no source statement.');
-		// one statement while any member is named: a reference never straddles two
 		const weight = s.text.split('(SELECT ').length - 1;
 		if (
-			!named &&
 			parts.length > 0 &&
 			(params.length + s.params.length > LIMITS.statement.params ||
 				selects + weight > LIMITS.statement.selects)
@@ -1603,12 +1561,12 @@ export const read_composed = Effect.fn('Fuselage.read_composed')(function* (
 		const text =
 			offset === 0
 				? s.text
-				: s.text.replace(/\$(\d+)/g, (_, n: string) => `$${Number(n) + offset}`);
-		const name = ctes[m];
-		if (name !== undefined) withs.push(`${q(name)} AS (${text})`);
-		const from = name === undefined ? `(${text})` : q(name);
+				: s.text.replace(
+						/E'(?:\\.|''|[^'\\])*'|'(?:''|[^'])*'|"(?:""|[^"])*"|\$(\d+)/g,
+						(match, n: string | undefined) => (n === undefined ? match : `$${Number(n) + offset}`)
+					);
 		parts.push(
-			`SELECT ${m} AS m, (SELECT ${isPrinted(s) ? `'[' || coalesce(string_agg(coalesce(s.j, 'null'), ', '), '') || ']'` : `coalesce(jsonb_agg(to_jsonb(s)), '[]'::jsonb)::text`} FROM ${from} s) AS j`
+			`SELECT ${m} AS m, (SELECT ${isPrinted(s) ? `'[' || coalesce(string_agg(coalesce(s.j, 'null'), ', '), '') || ']'` : `coalesce(jsonb_agg(to_jsonb(s)), '[]'::jsonb)::text`} FROM (${text}) s) AS j`
 		);
 		params.push(...s.params);
 	}
@@ -1776,7 +1734,7 @@ function armsFit(
 			for (const row of rs) {
 				const v = row[rel];
 				const list = (
-					r.many ? (jsonArray(v) ? v : []) : v === null || v === undefined ? [] : [v]
+					r.many ? (isJsonList(v) ? v : []) : v === null || v === undefined ? [] : [v]
 				).filter((value) => Predicate.isObject(value));
 				if (
 					r.many &&
@@ -1994,7 +1952,7 @@ export const ReadsLive = Layer.effect(
 					const rerank = (input: Json, rows: readonly RowData[]) =>
 						invoke('rerank', target, [input, rows], bindings).pipe(
 							Effect.map((scores) => {
-								const values = jsonArray(scores) ? scores : [];
+								const values = isJsonList(scores) ? scores : [];
 								return rows.map((_, at) => {
 									const score = values[at];
 									return typeof score === 'number' ? score : undefined;

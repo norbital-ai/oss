@@ -17,8 +17,7 @@ import {
 } from '@norbital-ai/host-api';
 import { FuselageError, CODES, PHASES } from '../protocol/errors.ts';
 import { HOST_API } from '../protocol/host-api.ts';
-import type { NodePorts } from './ports.ts';
-import { cron_clock, local_bundler } from '@norbital-ai/host-api/node';
+import { cron_clock, images_port, local_bundler, public_fetch } from '@norbital-ai/host-api/node';
 
 const isCode = Schema.is(Schema.Literals(CODES)),
 	isPhase = Schema.is(Schema.Literals(PHASES));
@@ -44,7 +43,6 @@ export type ServeOptions = {
 	readonly serving: Serving;
 	/** The host's guest runner (`node_guests` from `@norbital-ai/host-api/node` for `fuselage dev`). */
 	readonly guests: GuestIsolatesPort;
-	readonly native: NodePorts;
 	/** The shell's workspace name and handle. */
 	readonly workspace: { readonly name: string; readonly handle: string };
 	/** Runs guest work under the host's compute envelope: link ingress, deadline wakes and cron fires. */
@@ -79,7 +77,21 @@ export const serve_release = Effect.fn('fuselage.serve_release')(function* (opti
 								Effect.flatMap((workspace) => options.admit(Effect.promise(() => work(workspace))))
 							)
 						),
-					fetch: globalThis.fetch,
+					fetch: is_off(facilities.ports.outbound)
+						? Object.assign(
+								(): Promise<Response> =>
+									Promise.reject(
+										FuselageError.make(
+											'unavailable',
+											'facility',
+											'This host serves no outbound network.'
+										)
+									),
+								{ preconnect: () => {} }
+							)
+						: public_fetch((effect, opts) => Effect.runPromise(effect, opts), {
+								max_bytes: 32 * 1024 * 1024 + 64
+							}),
 					tcp: is_off(facilities.ports.outbound)
 						? {
 								connect: () =>
@@ -129,7 +141,7 @@ export const serve_release = Effect.fn('fuselage.serve_release')(function* (opti
 						settle: (scope, at) => run(deadlines.settle(scope, at)),
 						teardown: (scope) => run(deadlines.teardown(scope))
 					},
-					images: options.native.images,
+					images: images_port,
 					bundler,
 					typing: options.typing,
 					convert: serving.convert ?? off,

@@ -32,9 +32,10 @@ Hazard and operational-risk explanations appear once in the file header; individ
 applicable risk names and destructive acceptance markers.
 
 The host replays all files on a scratch database, builds the declared schema on another, and passes the two
-`INTROSPECT` results to `verify`. The resulting `migrations.lock.json` records every SQL checksum and the snapshot
-checksum, with the packed prefix definitions stored in `physical.json`. Commit the SQL files, `snapshot.json`,
-`migrations.lock.json` and `physical.json` together. Editing a file requires replay verification again.
+`INTROSPECT` results to `verify`. The resulting `migrations.lock.json` records every SQL checksum, the snapshot
+checksum and a hash of each prefix's definitions. Commit the SQL files, `snapshot.json` and `migrations.lock.json`
+together. The definitions themselves are `physical.json`, which a build derives from the history for the release and
+nobody commits. Editing a file requires replay verification again.
 
 Fuselage's build also runs each new or edited file over tables that hold made-up rows, and refuses one that removes
 rows or changes a column no step names. A statement that removes rows on purpose says so: it goes in its own
@@ -71,10 +72,11 @@ the blocker. `CONCURRENTLY` index operations and transaction-control statements 
 For larger changes, use expand/backfill/contract releases; externally coordinated online index creation is outside
 this atomic file workflow.
 
-`generate_squash` creates an alternative baseline for an exact original prefix. The host verifies the original and
-baseline replays against the same physical schema, retains the original SQL and checksums, and supplies both to
-`pending`. A fresh ledger chooses the longest verified baseline. A partially or fully migrated original history
-continues its exact original suffix; an older baseline continues the suffix after its own cutoff. No applied ledger
-record is rewritten. Data transformations, row-creating histories, and unproved sequence operations cannot be
-replaced by a schema-only baseline. Fuselage exposes this as `fuselage build --squash=<name>` and commits retained originals
-under `migrations/archive/`, alternatives under `migrations/squashes/`, and their receipts in the same lock.
+`generate_squash` creates the baseline that stands for a whole history, and `verify_squash` its receipt, once the host
+has replayed both and they left the same physical schema. The SQL a baseline replaces is retired: the lock keeps each
+file's name and checksum. An empty ledger runs the newest baseline and the files after it. A ledger at or past the
+baseline's cutoff, whether it ran the files or an older baseline, runs the files it still lacks; one short of the cutoff
+is refused. No applied ledger record is rewritten. A data step may retire with its history, since a database that holds
+rows has already run it; that replaying it leaves no rows is the host's to check. Fuselage exposes this as
+`fuselage build --squash=<name>`: it writes the baseline under `migrations/squashes/`, deletes the SQL it replaces and
+records the receipt in the lock.

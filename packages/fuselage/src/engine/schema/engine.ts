@@ -2,7 +2,7 @@
 // a model. Every table the engine reads as a record is a system model (`src/system/**`), planned like a workspace's.
 // This is the ONE registry of the rest, each with why it is not a model. Idempotent (`if not exists`, `or replace`),
 // re-asserted on every apply (`apply_migrations`) and never dropped; a private table may reference a system table, so they
-// render after the models (`schemaObjects`).
+// render after the models.
 import { MINOR_FN, literal, q, type SchemaObject, type SchemaSpec } from '@norbital-ai/store';
 import { AUDIT_FUNCTIONS } from './audit-sql.ts';
 import {

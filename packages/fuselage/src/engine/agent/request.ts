@@ -64,6 +64,7 @@ export function requestEvidence(request: AiRequest) {
 		sha256: sha256_hex(`{${whole.join(',')}}`),
 		model: request.model,
 		purpose: request.purpose ?? null,
+		effort: request.reasoning_effort ?? null,
 		system: request.system === undefined ? null : part(request.system),
 		messages: { ...part(messages), count: request.messages.length },
 		tools:

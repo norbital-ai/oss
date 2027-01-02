@@ -32,15 +32,19 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 		min?: string;
 		/** The latest pickable value, in the stored format of `of`. */
 		max?: string;
+		/** When true, hides the Clear button in the picker popover. */
+		required?: boolean;
 	};
 	import {
+		now,
 		parseAbsolute,
 		parseDate,
 		parseTime,
+		Time,
+		today,
 		toCalendarDate,
 		toZoned,
-		type DateValue,
-		type Time
+		type DateValue
 	} from '@internationalized/date';
 	/** A stored value as the picker's date value; an unreadable one is empty, never a throw. */
 	export function dateValue(
@@ -90,6 +94,7 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 </script>
 
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import Icon from '../primitives/icon/iconify.svelte';
 	import { create_calendar, create_date_field, create_time_field } from '../behaviors/index.js';
 	import * as Popover from '../primitives/popover/index.js';
@@ -105,6 +110,7 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 	import { zoneOf } from './context.js';
 	import { datePrecision, snapTime, unitStart } from './precision.js';
 	import Show from './show.svelte';
+	import TimeWheel from './time-wheel.svelte';
 	import UnitPicker from './unit-picker.svelte';
 	import { fieldPopoverAlignment, pickerFrame } from './popover-alignment.svelte.js';
 
@@ -119,7 +125,8 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 		disabled: ownDisabled,
 		invalid = false,
 		min,
-		max
+		max,
+		required = false
 	}: DateInputProps = $props();
 	const controls = use_controls();
 	const disabled = $derived(ownDisabled ?? controls.disabled);
@@ -129,6 +136,8 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 	let fieldAnchor = $state<HTMLElement | null>(null);
 	let calendarContent = $state<HTMLElement | null>(null);
 	let calendarOpen = $state(false);
+	let restHour = $state(untrack(() => now(zoneOf(ctx)).hour));
+	let instantPane = $state<'day' | 'time'>('day');
 	// inside an input group the calendar hangs from the group's frame, as the field's own would be nested in it
 	const calendarFrame = $derived(pickerFrame(fieldAnchor));
 	const calendarAlignment = fieldPopoverAlignment(
@@ -172,11 +181,37 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 		if (next !== value) on_change(next);
 	};
 
+	const clampInstant = (candidate: DateValue): DateValue => {
+		const lo = shown(min);
+		const hi = shown(max);
+		if (lo !== undefined && candidate.compare(lo) < 0) return lo;
+		if (hi !== undefined && candidate.compare(hi) > 0) return hi;
+		return candidate;
+	};
+
+	const instantTime = $derived.by(() => {
+		if (of !== 'instant' || byDay) return undefined;
+		const cur = shown(value);
+		return cur !== undefined && 'hour' in cur ? new Time(cur.hour, cur.minute) : undefined;
+	});
+
+	const emitInstantTime = (next: Time) => {
+		const base = shown(value) ?? toZoned(today(zone), zone);
+		const updated = base.set({
+			hour: next.hour,
+			minute: precision === 'hour' ? 0 : next.minute,
+			second: 0,
+			millisecond: 0
+		});
+		emitDate(clampInstant(updated));
+	};
+
 	const timeField = create_time_field({
 		value: () => timeValue(value),
 		granularity: () => (precision === 'hour' ? 'hour' : 'minute'),
 		disabled: () => disabled,
 		on_change: (next) => {
+			calendarOpen = false;
 			const formatted =
 				next === undefined
 					? null
@@ -193,7 +228,10 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 		disabled: () => disabled,
 		min: () => shown(min),
 		max: () => shown(max),
-		on_change: emitDate
+		on_change: (next) => {
+			calendarOpen = false;
+			emitDate(next);
+		}
 	});
 
 	let placeholder = $state<DateValue | undefined>();
@@ -209,7 +247,7 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 		max: () => shown(max),
 		on_select: (picked) => {
 			emitDate(picked);
-			calendarOpen = false;
+			if (byDay) calendarOpen = false;
 		}
 	});
 </script>
@@ -225,29 +263,87 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 		{id}
 		{disabled}
 		{invalid}
+		{required}
 		min={min === undefined ? undefined : `${min.slice(0, 7)}-01`}
 		max={max === undefined ? undefined : `${max.slice(0, 7)}-01`}
 	/>
 {:else if of === 'time'}
-	<div
-		{id}
-		role="group"
-		class={cn(SEGMENTS, 'w-auto')}
-		data-invalid={invalid ? 'true' : undefined}
-		data-date-input="time"
-		data-precision={precision}
+	<Popover.Root
+		bind:open={calendarOpen}
+		on_open_change={(open) => {
+			if (open) restHour = now(zone).hour;
+		}}
 	>
-		{#each timeField.segments as seg, i (i)}
-			<span
-				{@attach timeField.segment_ref(seg.part)}
-				{...timeField.segment_attrs(seg)}
-				aria-invalid={seg.part !== 'literal' && invalid ? 'true' : undefined}
-				class={SEGMENT}
+		<div
+			bind:this={fieldAnchor}
+			{id}
+			role="group"
+			class={cn(SEGMENTS, 'w-auto pr-1')}
+			data-invalid={invalid ? 'true' : undefined}
+			data-date-input="time"
+			data-precision={precision}
+		>
+			{#each timeField.segments as seg, i (i)}
+				<span
+					{@attach timeField.segment_ref(seg.part)}
+					{...timeField.segment_attrs(seg)}
+					aria-invalid={seg.part !== 'literal' && invalid ? 'true' : undefined}
+					class={SEGMENT}
+				>
+					{seg.value}
+				</span>
+			{/each}
+			<Popover.Trigger
+				{disabled}
+				data-segment="trigger"
+				class="hit-expand hit-expand-end [--hit-target:0px] ml-auto grid size-6 shrink-0 place-items-center rounded-control text-muted-foreground hover:bg-accent hover:text-foreground"
+				aria-label={t('pickTimes')}
 			>
-				{seg.value}
-			</span>
-		{/each}
-	</div>
+				<Icon icon="lucide:clock" class="size-3.5" />
+			</Popover.Trigger>
+		</div>
+		<Popover.Content
+			bind:ref={calendarContent}
+			custom_anchor={calendarFrame}
+			align={calendarAlignment.current}
+			side_offset={4}
+			collision_padding={narrowViewport.current ? 0 : 8}
+			class="w-auto max-w-[calc(100vw-1rem)] p-3"
+			on_open_auto_focus={() =>
+				requestAnimationFrame(() =>
+					calendarContent
+						?.querySelector<HTMLElement>('[data-wheel]')
+						?.focus({ preventScroll: true })
+				)}
+		>
+			<div class="grid justify-items-center gap-2">
+				<TimeWheel
+					aria-label={t('pickTimes')}
+					value={timeValue(value)}
+					rest={new Time(restHour)}
+					precision={precision === 'hour' ? 'hour' : 'minute'}
+					{disabled}
+					on_change={(next) => {
+						const formatted = snapTime(next.toString(), precision === 'hour' ? 'hour' : undefined);
+						if (formatted !== value) on_change(formatted);
+					}}
+				/>
+			</div>
+			{#if !required && !disabled && value !== null}
+				<div class="mt-2 flex justify-end border-t border-border pt-2">
+					<button
+						type="button"
+						class="rounded-sm px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+						data-date-clear
+						onclick={() => {
+							on_change(null);
+							calendarOpen = false;
+						}}>{t('clear')}</button
+					>
+				</div>
+			{/if}
+		</Popover.Content>
+	</Popover.Root>
 {:else if unit !== null}
 	<UnitPicker
 		{ctx}
@@ -257,11 +353,20 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 		{id}
 		{disabled}
 		{invalid}
+		{required}
 		min={localDay(kind, min, zone) ?? undefined}
 		max={localDay(kind, max, zone) ?? undefined}
 	/>
 {:else}
-	<Popover.Root bind:open={calendarOpen}>
+	<Popover.Root
+		bind:open={calendarOpen}
+		on_open_change={(open) => {
+			if (open) {
+				restHour = now(zone).hour;
+				instantPane = 'day';
+			}
+		}}
+	>
 		<div
 			bind:this={fieldAnchor}
 			{id}
@@ -284,7 +389,7 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 			<Popover.Trigger
 				{disabled}
 				data-segment="trigger"
-				class="ml-auto grid size-6 shrink-0 place-items-center rounded-control text-muted-foreground hover:bg-accent hover:text-foreground"
+				class="hit-expand hit-expand-end [--hit-target:0px] ml-auto grid size-6 shrink-0 place-items-center rounded-control text-muted-foreground hover:bg-accent hover:text-foreground"
 				aria-label={t('openCalendar')}
 			>
 				<Icon icon="lucide:calendar" class="size-3.5" />
@@ -297,9 +402,89 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 			side_offset={4}
 			collision_padding={narrowViewport.current ? 0 : 8}
 			min_width="anchor"
-			class="p-3 max-sm:p-1"
+			class="p-3 max-sm:p-0"
 		>
-			<CalendarGrid {calendar} {locale} />
+			{#if !byDay}
+				{#if narrowViewport.current}
+					<div
+						class="flex items-center gap-1 border-b border-border p-2"
+						role="tablist"
+						data-instant-tabs
+					>
+						<button
+							type="button"
+							role="tab"
+							aria-selected={instantPane === 'day'}
+							class={cn(
+								'flex-1 rounded-control px-2.5 py-1 text-xs font-medium transition-colors',
+								instantPane === 'day'
+									? 'bg-accent text-accent-foreground'
+									: 'text-muted-foreground hover:bg-muted'
+							)}
+							onclick={() => (instantPane = 'day')}>{t('day')}</button
+						>
+						<button
+							type="button"
+							role="tab"
+							aria-selected={instantPane === 'time'}
+							class={cn(
+								'flex-1 rounded-control px-2.5 py-1 text-xs font-medium tabular-nums transition-colors',
+								instantPane === 'time'
+									? 'bg-accent text-accent-foreground'
+									: 'text-muted-foreground hover:bg-muted'
+							)}
+							onclick={() => (instantPane = 'time')}
+							>{instantTime !== undefined
+								? snapTime(instantTime.toString(), precision === 'hour' ? 'hour' : undefined)
+								: t('pickTimes')}</button
+						>
+					</div>
+					{#if instantPane === 'day'}
+						<CalendarGrid {calendar} {locale} />
+					{:else}
+						<div class="grid justify-items-center p-3">
+							<TimeWheel
+								aria-label={t('pickTimes')}
+								value={instantTime}
+								rest={new Time(restHour)}
+								precision={precision === 'hour' ? 'hour' : 'minute'}
+								{disabled}
+								on_change={emitInstantTime}
+							/>
+						</div>
+					{/if}
+				{:else}
+					<div class="flex items-start gap-3">
+						<CalendarGrid {calendar} {locale} />
+						<div class="grid justify-items-center gap-2 border-l border-border pl-3">
+							<span class="text-xs text-muted-foreground">{t('pickTimes')}</span>
+							<TimeWheel
+								aria-label={t('pickTimes')}
+								value={instantTime}
+								rest={new Time(restHour)}
+								precision={precision === 'hour' ? 'hour' : 'minute'}
+								{disabled}
+								on_change={emitInstantTime}
+							/>
+						</div>
+					</div>
+				{/if}
+			{:else}
+				<CalendarGrid {calendar} {locale} />
+			{/if}
+			{#if !required && !disabled && value !== null}
+				<div class="mt-2 flex justify-end border-t border-border pt-2 max-sm:px-2 max-sm:pb-2">
+					<button
+						type="button"
+						class="rounded-sm px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+						data-date-clear
+						onclick={() => {
+							on_change(null);
+							calendarOpen = false;
+						}}>{t('clear')}</button
+					>
+				</div>
+			{/if}
 		</Popover.Content>
 	</Popover.Root>
 {/if}

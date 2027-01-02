@@ -11,6 +11,7 @@ import { untrack } from 'svelte';
 import type { Attachment } from 'svelte/attachments';
 import { announce } from './announce.svelte.js';
 import { bind_drag } from './drag.svelte.js';
+import { is_rtl, pointer_kind_of } from './platform.svelte.js';
 
 /** 2D coordinate point. */
 export type MovePoint = { readonly x: number; readonly y: number };
@@ -62,6 +63,7 @@ export function create_move(options: MoveOptions) {
 	let latestPt: MovePoint = { x: 0, y: 0 };
 
 	const handle = bind_drag({
+		touch_action: 'none',
 		on_start: () => {
 			startPt = options.position();
 			latestPt = startPt;
@@ -109,6 +111,7 @@ export function create_move(options: MoveOptions) {
 				tabindex: 0,
 				'aria-label': options.label,
 				'data-dragging': dragging ? '' : undefined,
+				style: 'touch-action:none;',
 				onkeydown
 			};
 		}
@@ -183,26 +186,60 @@ export function create_area(options: AreaOptions = {}) {
 
 	const surface: Attachment<HTMLElement> = (el) => {
 		surfaceEl = el;
+		const prevTouchAction = el.style.touchAction;
+		el.style.touchAction = 'none';
+		let stopActive: (() => void) | null = null;
+
 		const onDown = (down: PointerEvent) => {
 			if (down.button !== 0) return;
+			if (down.isPrimary === false && down.pointerType !== '') return;
 			down.preventDefault();
+			stopActive?.();
+			const activePointerId = down.pointerId;
+			const startVal = value;
 			dragging = true;
+			try {
+				el.setPointerCapture?.(activePointerId);
+			} catch {
+				// fuselage-check:allow empty-catch -- setPointerCapture throws on synthetic pointer events without an active pointer
+			}
 			setFromPoint(down.clientX, down.clientY);
-			const move = (m: PointerEvent) => setFromPoint(m.clientX, m.clientY);
-			const up = () => {
+			const move = (m: PointerEvent) => {
+				if (m.pointerId !== activePointerId) return;
+				setFromPoint(m.clientX, m.clientY);
+			};
+			const teardown = (commit: boolean, rollback: boolean) => {
+				stopActive = null;
 				window.removeEventListener('pointermove', move);
 				window.removeEventListener('pointerup', up);
-				window.removeEventListener('pointercancel', up);
+				window.removeEventListener('pointercancel', cancel);
+				try {
+					if (el.hasPointerCapture?.(activePointerId)) el.releasePointerCapture(activePointerId);
+				} catch {
+					// fuselage-check:allow empty-catch -- releasePointerCapture throws on synthetic DOMs or already-released pointer ids
+				}
 				dragging = false;
-				options.on_commit?.(value);
+				if (rollback) set(startVal, false);
+				else if (commit) options.on_commit?.(value);
 			};
+			const up = (e: PointerEvent) => {
+				if (e.pointerId !== activePointerId) return;
+				teardown(true, false);
+			};
+			const cancel = (e: PointerEvent) => {
+				if (e.pointerId !== activePointerId) return;
+				teardown(false, true);
+			};
+			stopActive = () => teardown(false, false);
 			window.addEventListener('pointermove', move);
 			window.addEventListener('pointerup', up);
-			window.addEventListener('pointercancel', up);
+			window.addEventListener('pointercancel', cancel);
 		};
 		el.addEventListener('pointerdown', onDown);
 		return () => {
+			stopActive?.();
 			el.removeEventListener('pointerdown', onDown);
+			el.style.touchAction = prevTouchAction;
 			if (surfaceEl === el) surfaceEl = null;
 		};
 	};
@@ -461,6 +498,8 @@ export type LassoOptions = {
 	readonly on_change: (keys: readonly string[], rect: LassoRect) => void;
 	/** Called when the marquee drag finishes. */
 	readonly on_commit?: (keys: readonly string[]) => void;
+	/** Reactive toggle enabling marquee drag and `touch-action: none` (default `true`). */
+	readonly enabled?: () => boolean;
 };
 
 /** Return value of `create_lasso`. */
@@ -491,6 +530,7 @@ export function create_lasso(options: LassoOptions) {
 	}
 
 	const drag = bind_drag({
+		disabled: () => options.enabled?.() === false,
 		on_move: (sample) => {
 			if (surfaceEl === null) return;
 			const origin = surfaceEl.getBoundingClientRect();
@@ -517,9 +557,18 @@ export function create_lasso(options: LassoOptions) {
 
 	const surface: Attachment<HTMLElement> = (el) => {
 		surfaceEl = el;
+		const prevTouchAction = el.style.touchAction;
+		if (options.enabled === undefined) {
+			el.style.touchAction = 'none';
+		} else {
+			$effect(() => {
+				el.style.touchAction = options.enabled?.() === false ? prevTouchAction : 'none';
+			});
+		}
 		const stop = drag(el);
 		return () => {
 			stop?.();
+			el.style.touchAction = prevTouchAction;
 			if (surfaceEl === el) surfaceEl = null;
 		};
 	};
@@ -560,7 +609,8 @@ export type ViewportOptions = {
 export type ViewportBehavior = ReturnType<typeof create_viewport>;
 
 /**
- * Headless pan/zoom canvas viewport with pointer panning, wheel-to-zoom around cursor, fit and reset.
+ * Headless pan/zoom canvas viewport with 1-finger/mouse panning, 2-finger pinch-zoom + pan,
+ * wheel-to-zoom around cursor, fit and reset.
  */
 export function create_viewport(options: ViewportOptions = {}) {
 	const minZoom = options.min_zoom ?? 0.2;
@@ -570,7 +620,6 @@ export function create_viewport(options: ViewportOptions = {}) {
 	let y = $state(initial.y);
 	let zoom = $state(initial.zoom);
 	let panning = $state(false);
-	let start = { x: 0, y: 0 };
 
 	function emit(): void {
 		options.on_change?.({ x, y, zoom });
@@ -592,24 +641,114 @@ export function create_viewport(options: ViewportOptions = {}) {
 		emit();
 	}
 
-	const drag = bind_drag({
-		on_start: () => {
-			start = { x, y };
-			panning = true;
-			return true;
-		},
-		on_move: (sample) => {
-			x = start.x + sample.dx;
-			y = start.y + sample.dy;
-			emit();
-		},
-		on_end: () => {
-			panning = false;
-		}
-	});
-
 	const surface: Attachment<HTMLElement> = (el) => {
-		const stopDrag = drag(el);
+		const prevTouchAction = el.style.touchAction;
+		el.style.touchAction = 'none';
+		const pointers = new Map<number, { x: number; y: number }>();
+		let panStart = { x: 0, y: 0 };
+		let pointerStart = { x: 0, y: 0 };
+		let prevPinchDist = 0;
+		let prevPinchMid = { x: 0, y: 0 };
+		let listening = false;
+
+		const readPinch = () => {
+			const iter = pointers.values();
+			const a = iter.next().value;
+			const b = iter.next().value;
+			if (a === undefined || b === undefined) return null;
+			return {
+				dist: Math.hypot(b.x - a.x, b.y - a.y),
+				mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+			};
+		};
+
+		const detachWindow = () => {
+			if (!listening) return;
+			listening = false;
+			window.removeEventListener('pointermove', onPointerMove);
+			window.removeEventListener('pointerup', onPointerEnd);
+			window.removeEventListener('pointercancel', onPointerEnd);
+		};
+
+		const onPointerDown = (event: PointerEvent) => {
+			if (event.pointerType === 'mouse' && event.button !== 0) return;
+			pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+			try {
+				el.setPointerCapture?.(event.pointerId);
+			} catch {
+				// fuselage-check:allow empty-catch -- setPointerCapture throws on synthetic pointer events without an active pointer
+			}
+			if (!listening) {
+				listening = true;
+				window.addEventListener('pointermove', onPointerMove);
+				window.addEventListener('pointerup', onPointerEnd);
+				window.addEventListener('pointercancel', onPointerEnd);
+			}
+			if (pointers.size === 1) {
+				panStart = { x, y };
+				pointerStart = { x: event.clientX, y: event.clientY };
+				panning = true;
+			} else if (pointers.size >= 2) {
+				panning = true;
+				const pinch = readPinch();
+				if (pinch !== null) {
+					prevPinchDist = pinch.dist;
+					prevPinchMid = pinch.mid;
+				}
+			}
+		};
+
+		const onPointerMove = (event: PointerEvent) => {
+			if (!pointers.has(event.pointerId)) return;
+			pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+			if (pointers.size === 1) {
+				x = panStart.x + (event.clientX - pointerStart.x);
+				y = panStart.y + (event.clientY - pointerStart.y);
+				emit();
+				return;
+			}
+			const pinch = readPinch();
+			if (pinch === null) return;
+			const dx = pinch.mid.x - prevPinchMid.x;
+			const dy = pinch.mid.y - prevPinchMid.y;
+			x += dx;
+			y += dy;
+			if (prevPinchDist > 0 && pinch.dist > 0) {
+				const rect = el.getBoundingClientRect();
+				zoom_at(pinch.dist / prevPinchDist, pinch.mid.x - rect.left, pinch.mid.y - rect.top);
+			} else {
+				emit();
+			}
+			prevPinchDist = pinch.dist;
+			prevPinchMid = pinch.mid;
+		};
+
+		const onPointerEnd = (event: PointerEvent) => {
+			if (!pointers.has(event.pointerId)) return;
+			pointers.delete(event.pointerId);
+			try {
+				if (el.hasPointerCapture?.(event.pointerId)) el.releasePointerCapture(event.pointerId);
+			} catch {
+				// fuselage-check:allow empty-catch -- releasePointerCapture throws on synthetic DOMs or already-released pointer ids
+			}
+			if (pointers.size === 1) {
+				const remaining = pointers.values().next().value;
+				if (remaining !== undefined) {
+					panStart = { x, y };
+					pointerStart = { x: remaining.x, y: remaining.y };
+				}
+			} else if (pointers.size >= 2) {
+				const pinch = readPinch();
+				if (pinch !== null) {
+					prevPinchDist = pinch.dist;
+					prevPinchMid = pinch.mid;
+				}
+			} else {
+				panning = false;
+				detachWindow();
+			}
+		};
+
 		const onWheel = (event: WheelEvent) => {
 			if (!event.ctrlKey && !event.metaKey) return;
 			event.preventDefault();
@@ -617,10 +756,15 @@ export function create_viewport(options: ViewportOptions = {}) {
 			const factor = Math.exp(-event.deltaY * 0.002);
 			zoom_at(factor, event.clientX - rect.left, event.clientY - rect.top);
 		};
+		el.addEventListener('pointerdown', onPointerDown);
 		el.addEventListener('wheel', onWheel, { passive: false });
 		return () => {
-			stopDrag?.();
+			detachWindow();
+			pointers.clear();
+			panning = false;
+			el.removeEventListener('pointerdown', onPointerDown);
 			el.removeEventListener('wheel', onWheel);
+			el.style.touchAction = prevTouchAction;
 		};
 	};
 
@@ -675,24 +819,42 @@ export function create_connect(options: ConnectOptions) {
 		| { readonly kind: 'pointer'; readonly draft: ConnectDraft }
 		| { readonly kind: 'keyboard'; readonly from: string };
 	let mode = $state.raw<ConnectMode>({ kind: 'idle' });
+	let justDragged = false;
+	let lastPortPointerType = '';
 	const portEls = new Map<string, HTMLElement>();
 
 	const allow = (from: string, to: string) =>
 		from !== to && (options.can_connect?.(from, to) ?? true);
 
-	function hitPort(x: number, y: number, from: string): string | null {
+	function hitPort(x: number, y: number, from: string, pad = 8): string | null {
 		for (const [id, el] of portEls.entries()) {
 			if (!allow(from, id)) continue;
 			const r = el.getBoundingClientRect();
-			if (x >= r.left - 8 && x <= r.right + 8 && y >= r.top - 8 && y <= r.bottom + 8) return id;
+			if (x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad)
+				return id;
 		}
 		return null;
+	}
+
+	function pickOrConnect(id: string): void {
+		if (mode.kind !== 'keyboard') {
+			mode = { kind: 'keyboard', from: id };
+		} else if (allow(mode.from, id)) {
+			const from = mode.from;
+			mode = { kind: 'idle' };
+			options.on_connect(from, id);
+			announce(`Connected ${from} to ${id}`);
+		} else {
+			mode = { kind: 'idle' };
+		}
 	}
 
 	function port(id: string): Attachment<HTMLElement> {
 		const drag = bind_drag({
 			threshold: 2,
+			touch_action: 'none',
 			on_start: (down) => {
+				justDragged = true;
 				mode = {
 					kind: 'pointer',
 					draft: { from: id, x: down.clientX, y: down.clientY, over: null }
@@ -700,14 +862,18 @@ export function create_connect(options: ConnectOptions) {
 				return true;
 			},
 			on_move: (sample) => {
+				const pad = sample.event.pointerType === 'touch' ? 20 : 8;
 				mode = {
 					kind: 'pointer',
-					draft: { from: id, x: sample.x, y: sample.y, over: hitPort(sample.x, sample.y, id) }
+					draft: { from: id, x: sample.x, y: sample.y, over: hitPort(sample.x, sample.y, id, pad) }
 				};
 			},
 			on_end: (_event, canceled) => {
 				const target = mode.kind === 'pointer' ? mode.draft.over : null;
 				mode = { kind: 'idle' };
+				queueMicrotask(() => {
+					justDragged = false;
+				});
 				if (!canceled && target !== null && allow(id, target)) {
 					options.on_connect(id, target);
 					announce(`Connected ${id} to ${target}`);
@@ -733,22 +899,22 @@ export function create_connect(options: ConnectOptions) {
 			tabindex: 0,
 			'data-connecting': isConnecting ? '' : undefined,
 			'data-connect-target': isTarget ? '' : undefined,
+			onpointerdown: (event: PointerEvent) => {
+				lastPortPointerType = event.pointerType;
+			},
+			onclick: () => {
+				const isTouch = lastPortPointerType === 'touch' || pointer_kind_of().precision === 'coarse';
+				lastPortPointerType = '';
+				if (justDragged || !isTouch) return;
+				pickOrConnect(id);
+			},
 			onkeydown: (event: KeyboardEvent) => {
 				if (event.key === 'Escape' && mode.kind === 'keyboard') {
 					event.preventDefault();
 					mode = { kind: 'idle' };
 				} else if (event.key === 'Enter' || event.key === ' ') {
 					event.preventDefault();
-					if (mode.kind !== 'keyboard') {
-						mode = { kind: 'keyboard', from: id };
-					} else if (allow(mode.from, id)) {
-						const from = mode.from;
-						mode = { kind: 'idle' };
-						options.on_connect(from, id);
-						announce(`Connected ${from} to ${id}`);
-					} else {
-						mode = { kind: 'idle' };
-					}
+					pickOrConnect(id);
 				}
 			}
 		};
@@ -807,6 +973,7 @@ export function create_swipe_actions(options: SwipeActionsOptions = {}) {
 		  };
 
 	let state = $state.raw<SwipeState>({ kind: 'closed' });
+	const rowEls = new Map<string, HTMLElement>();
 
 	const currentOpen = (): SwipeOpen | null =>
 		state.kind === 'open' ? { key: state.key, side: state.side } : null;
@@ -818,15 +985,19 @@ export function create_swipe_actions(options: SwipeActionsOptions = {}) {
 	function row(key: string): Attachment<HTMLElement> {
 		let baseOffset = 0;
 		let prevOpen: SwipeOpen | null = null;
-		return bind_drag({
+		let dirSign = 1;
+		const drag = bind_drag({
 			threshold: 8,
+			touch_action: 'pan-y',
+			axis: 'x',
 			on_start: () => {
+				dirSign = is_rtl(rowEls.get(key)) ? -1 : 1;
 				prevOpen = currentOpen();
-				baseOffset = prevOpen?.key === key ? (prevOpen.side === 'start' ? tray : -tray) : 0;
+				baseOffset =
+					prevOpen?.key === key ? (prevOpen.side === 'start' ? tray : -tray) * dirSign : 0;
 				return true;
 			},
 			on_move: (sample) => {
-				if (Math.abs(sample.dy) > Math.abs(sample.dx) * 1.5 && state.kind !== 'dragging') return;
 				const raw = baseOffset + sample.dx;
 				const damped =
 					Math.abs(raw) > tray ? Math.sign(raw) * (tray + (Math.abs(raw) - tray) * 0.35) : raw;
@@ -834,7 +1005,7 @@ export function create_swipe_actions(options: SwipeActionsOptions = {}) {
 			},
 			on_end: (_event, canceled) => {
 				if (state.kind !== 'dragging' || state.key !== key) return;
-				const cur = state.x;
+				const cur = state.x * dirSign;
 				const prev = state.prev;
 				if (canceled) {
 					state =
@@ -852,31 +1023,41 @@ export function create_swipe_actions(options: SwipeActionsOptions = {}) {
 				else state = { kind: 'closed' };
 			}
 		});
+		return (el) => {
+			rowEls.set(key, el);
+			const stop = drag(el);
+			return () => {
+				stop?.();
+				if (rowEls.get(key) === el) rowEls.delete(key);
+			};
+		};
 	}
 
 	function row_attrs(key: string) {
+		const dirSign = is_rtl(rowEls.get(key)) ? -1 : 1;
 		const x =
 			state.kind === 'dragging' && state.key === key
 				? state.x
 				: state.kind === 'open' && state.key === key
-					? state.side === 'start'
-						? tray
-						: -tray
+					? (state.side === 'start' ? tray : -tray) * dirSign
 					: 0;
 		const openSide = state.kind === 'open' && state.key === key ? state.side : undefined;
 		return {
 			'data-swipe-open': openSide,
-			style: `--swipe-x:${x}px;`,
+			style: `--swipe-x:${x}px;touch-action:pan-y;`,
 			onkeydown: (event: KeyboardEvent) => {
+				const rtl =
+					is_rtl(rowEls.get(key)) ||
+					(event.currentTarget instanceof Element && is_rtl(event.currentTarget));
 				if (event.key === 'Escape' && state.kind === 'open' && state.key === key) {
 					event.preventDefault();
 					close();
 				} else if (event.key === 'ArrowRight' && event.shiftKey) {
 					event.preventDefault();
-					state = { kind: 'open', key, side: 'start' };
+					state = { kind: 'open', key, side: rtl ? 'end' : 'start' };
 				} else if (event.key === 'ArrowLeft' && event.shiftKey) {
 					event.preventDefault();
-					state = { kind: 'open', key, side: 'end' };
+					state = { kind: 'open', key, side: rtl ? 'start' : 'end' };
 				}
 			}
 		};
@@ -964,13 +1145,21 @@ export function bind_scroll_picker(options: ScrollPickerOptions): Attachment<HTM
 			}
 		};
 
+		const supportsScrollEnd = typeof window !== 'undefined' && 'onscrollend' in window;
+		const onScrollEnd = () => {
+			if (settleTimer !== undefined) {
+				clearTimeout(settleTimer);
+				settleTimer = undefined;
+			}
+			measure(true);
+		};
 		const onScroll = () => {
 			measure(false);
 			if (settleTimer !== undefined) clearTimeout(settleTimer);
 			settleTimer = setTimeout(() => {
 				settleTimer = undefined;
 				measure(true);
-			}, 90);
+			}, 120);
 		};
 
 		$effect(() => {
@@ -980,9 +1169,11 @@ export function bind_scroll_picker(options: ScrollPickerOptions): Attachment<HTM
 		});
 		measure(false);
 		el.addEventListener('scroll', onScroll, { passive: true });
+		if (supportsScrollEnd) el.addEventListener('scrollend', onScrollEnd, { passive: true });
 		return () => {
 			if (settleTimer !== undefined) clearTimeout(settleTimer);
 			el.removeEventListener('scroll', onScroll);
+			if (supportsScrollEnd) el.removeEventListener('scrollend', onScrollEnd);
 		};
 	};
 }

@@ -195,12 +195,12 @@ type Outgoing<K> = K extends 'email'
 export type DeliveryKind =
 	| 'queued' // accepted by fuselage, not yet handed to the provider
 	| 'sent' // the provider or server accepted it (SMTP 250, an API 2xx)
-	| 'deferred' // a temporary failure the provider (or fuselage) retries: SMTP 4xx, a DSN "delayed"
+	| 'deferred' // a temporary failure the provider (or fuselage) retries: SMTP 4xx, an API 429, a connection that is down, a DSN "delayed"
 	| 'delivered' // confirmed at the recipient; `presumed` when inferred from a quiet window without a bounce
 	| 'read' // a chat read receipt
 	| 'opened' // an email open (tracking pixel); always `approximate`
 	| 'bounced' // permanent non-delivery (DSN 5.x.x, an NDR); `permanent` false for a soft bounce
-	| 'failed' // refused before or at sending (SMTP 5xx on submit, an API 4xx, a bad handle, an auth failure)
+	| 'failed' // refused before or at sending (SMTP 5xx on submit, another API 4xx, a bad handle)
 	| 'complained' // the recipient marked it spam (only providers that report it)
 	| 'auto_replied' // an out-of-office or auto-responder (RFC 3834): recorded, never a status, never a reply
 	| 'replied'; // a human reply in the thread

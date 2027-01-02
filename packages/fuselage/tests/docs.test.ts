@@ -6,103 +6,21 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from '@effect/vitest';
 import { Effect, Schema } from 'effect';
-import { docs as cached } from '../src/docs/index.ts';
-import { corpus } from '../src/engine/docs-corpus.ts';
+import { docs as cached } from './support/docs.ts';
 import { required } from './support/required.ts';
-
-it.effect('validates and decodes each documentation document once', () =>
-	Effect.gen(function* () {
-		const files: Record<string, unknown> = {
-			'index.json': {
-				namespaces: [
-					{
-						namespace: 'fuselage',
-						module: '@norbital-ai/fuselage',
-						summary: 'Fuselage',
-						symbols: 1
-					}
-				],
-				missing: [],
-				skills: [{ name: 'authoring', description: 'Authoring', files: ['SKILL.md'] }]
-			},
-			'fuselage.json': {
-				namespace: 'fuselage',
-				module: '@norbital-ai/fuselage',
-				summary: 'Fuselage',
-				symbols: [
-					{
-						name: 'Row',
-						kind: 'type',
-						signature: 'type Row = {}',
-						summary: 'A row',
-						source: 'row.ts:1',
-						group: 'row'
-					}
-				]
-			},
-			'skill.authoring.json': {
-				name: 'authoring',
-				description: 'Authoring',
-				files: [{ path: 'SKILL.md', text: 'Guide' }]
-			}
-		};
-		const reads: string[] = [];
-		const local = yield* corpus((file) =>
-			Effect.sync(() => {
-				reads.push(file);
-				return files[file];
-			})
-		);
-		expect(local.index()).toBe(local.index());
-		expect(local.namespace('fuselage')).toBe(local.namespace('fuselage'));
-		expect(local.skill('authoring')).toBe(local.skill('authoring'));
-		expect(local.search('row')[0]).toMatchObject({ name: 'Row', kind: 'type' });
-		expect(local.namespace('missing')).toBeNull();
-		expect(local.skill('missing')).toBeNull();
-		expect(reads).toEqual(['index.json', 'fuselage.json', 'skill.authoring.json']);
-	})
-);
-
-it.effect('rejects malformed documents and mismatched document identities', () =>
-	Effect.gen(function* () {
-		const index = {
-			namespaces: [
-				{
-					namespace: 'fuselage',
-					module: '@norbital-ai/fuselage',
-					summary: 'Fuselage',
-					symbols: 0
-				}
-			],
-			missing: [],
-			skills: [{ name: 'authoring', description: 'Authoring', files: [] }]
-		};
-		yield* Effect.flip(corpus(() => Effect.succeed({ ...index, namespaces: 'bad' })));
-		for (const document of [
-			{ namespace: 'other', module: 'other', summary: '', symbols: [] },
-			{ namespace: 'fuselage', module: 'fuselage', summary: '', symbols: [{ name: 7 }] }
-		]) {
-			yield* Effect.flip(
-				corpus((file) => Effect.succeed(file === 'index.json' ? index : document))
-			);
-		}
-		const skilled = { ...index, namespaces: [] };
-		yield* Effect.flip(
-			corpus((file) =>
-				Effect.succeed(
-					file === 'index.json' ? skilled : { name: 'other', description: '', files: [] }
-				)
-			)
-		);
-	})
-);
 
 it.effect('one namespace per public entry, with its module and the entry summary', () =>
 	Effect.gen(function* () {
 		const docs = yield* cached;
 		const names = docs.index().namespaces.map((n) => n.namespace);
 		expect(names).toEqual(
-			expect.arrayContaining(['fuselage', 'fuselage/page', 'fuselage-cli/test', 'ui', 'ui/layout'])
+			expect.arrayContaining([
+				'fuselage',
+				'fuselage/page',
+				'fuselage-cli/verify',
+				'ui',
+				'ui/layout'
+			])
 		);
 		expect(names).toEqual([...names].sort());
 		expect(docs.index().namespaces.find((n) => n.namespace === 'fuselage/page')?.module).toBe(
@@ -252,9 +170,6 @@ it.effect(
 				).toContain(`## ${name}`);
 			}
 			// Each example must be discoverable by role and the role must have a matching type card.
-			const primer = required(docs.skill('fuselage-primer'));
-			const entry = required(primer.files.find((file) => file.path === 'SKILL.md'));
-			expect(Buffer.byteLength(entry.text)).toBeLessThan(20 * 1024);
 			const cards = required(docs.skill('fuselage-contract')).files;
 			const examples = cards.filter((file) => file.path.startsWith('starters/'));
 			for (const { path, text } of examples) {
@@ -306,43 +221,9 @@ it.effect('svelte components list their props with the props docs', () =>
 	})
 );
 
-it.effect('search ranks an exact name first and narrows by namespace', () =>
+it.effect('documents a host port service with its members', () =>
 	Effect.gen(function* () {
 		const docs = yield* cached;
-		expect(docs.search('ModelLiteral')[0]).toMatchObject({
-			namespace: 'fuselage',
-			name: 'ModelLiteral',
-			kind: 'type'
-		});
-		expect(
-			docs.search('stack gap', { namespaces: ['ui/'] }).every((h) => h.namespace.startsWith('ui/'))
-		).toBe(true);
-		expect(docs.search('zzzz-no-such-word')).toEqual([]);
-		// a sentence finds what its words name, never nothing when one of them matches
-		const sentence = docs.search('app page table view records edit form');
-		expect(sentence.length).toBeGreaterThan(0);
-		const names = sentence.map((h) => h.name);
-		expect(names).toContain('app');
-		expect(names.some((n) => n.startsWith('Table'))).toBe(true);
-		expect(names).not.toContain('ApprovalPanel'); // "app" matches where a word starts, not inside "approval"
-		expect(docs.search('enum field kind values options')[0]).toMatchObject({
-			namespace: 'fuselage',
-			name: 'Kind'
-		});
-	})
-);
-
-it.effect('documents native Effect service implementations needed by test layers', () =>
-	Effect.gen(function* () {
-		const docs = yield* cached;
-		const convert = docs.symbol('fuselage/engine', 'Convert');
-		expect(convert?.members?.map((member) => member.name)).toEqual(
-			expect.arrayContaining(['targets', 'convert', 'ingest'])
-		);
-		expect(convert?.members?.find((member) => member.name === 'ingest')).toMatchObject({
-			optional: true,
-			type: expect.stringContaining('Effect')
-		});
 		expect(docs.symbol('fuselage/engine', 'Files')?.members?.map((member) => member.name)).toEqual(
 			expect.arrayContaining(['put', 'get', 'url', 'remove', 'download'])
 		);
@@ -372,6 +253,10 @@ it.effect(
 			]);
 			const card = (path: string) => contract?.files.find((file) => file.path === path)?.text ?? '';
 			expect(card('model.md')).toContain("kind: 'money'");
+			// what an author's options name and no entry exports is spelled out: `workspace_lang` cannot answer for it
+			for (const name of ['RefField', 'ColumnTree', 'QueryTree', 'WriteVerb'])
+				expect(card('model.md'), name).toContain(`\n- ${name}: `);
+			expect(card('access.md')).not.toMatch(/PolicyBase|PolicyFor|VerdictData/);
 			expect(card('automation.md')).toContain('- policies: NonEmpty<string>');
 			expect(card('automation.md')).toContain('## Notice');
 			expect(card('automation.md')).toContain('## Notify');
@@ -441,7 +326,7 @@ it.effect(
 			expect(PLATFORM_SKILLS['product-ux']?.text ?? '').toContain('Never hand-roll');
 			expect(PLATFORM_SKILLS['workspace-eval']?.text ?? '').toContain('hand-rolled UI behavior');
 
-			// Primer & authoring reference expose the complete catalog and never-hand-roll guidance
+			// The starter names the catalogue; the authoring reference says what to compose from and points at the generated card
 			const primer =
 				docs.skill('fuselage-contract')?.files.find((file) => file.path === 'starters/behaviors.md')
 					?.text ?? '';
@@ -458,9 +343,7 @@ it.effect(
 				'';
 			expect(composition).toContain('never hand-roll');
 			expect(composition).toContain('create_file_dropzone');
-			expect(composition).toContain('create_color_picker');
-			expect(composition).toContain('create_waterfall');
-			expect(composition).toContain('check_pattern');
+			expect(composition).toContain('`fuselage-contract` → `behaviors.md`');
 
 			// fuselage-contract behaviors.md carries generated TypeScript shapes for EVERY runtime export in @norbital-ai/ui/behaviors
 			const behaviorsCard =
@@ -469,13 +352,9 @@ it.effect(
 			const runtimeBehaviors = yield* Effect.promise(() => import('@norbital-ai/ui/behaviors'));
 			const runtimeNames = Object.keys(runtimeBehaviors).sort();
 			expect(runtimeNames.length).toBeGreaterThanOrEqual(147);
-			for (const name of runtimeNames) {
+			for (const name of runtimeNames)
 				expect(behaviorsCard, `fuselage-contract behaviors.md missing ${name}`).toContain(
 					`## ${name}`
 				);
-				if (name !== 'DRAG_THRESHOLD') {
-					expect(composition, `behaviors-and-composition.md missing ${name}`).toContain(name);
-				}
-			}
 		})
 );

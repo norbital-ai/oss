@@ -80,7 +80,52 @@ const install = Effect.gen(function* () {
 	const platform = Capacitor.getPlatform();
 	if (platform !== 'ios' && platform !== 'android') return;
 	const run = yield* FiberSet.makeRuntimePromise();
+	const fork = yield* FiberSet.makeRuntime();
 	const previous = Object.getOwnPropertyDescriptor(window, 'fuselage_device');
+
+	// Mark the document as running inside the native shell and keep native status bars synced with `.dark`.
+	let lastDark: boolean | null = null;
+	const syncAppearance = () => {
+		const root = document.documentElement;
+		if (root === null) return;
+		root.dataset.nativeShell = 'true';
+		const dark = root.classList.contains('dark');
+		if (dark === lastDark) return;
+		lastDark = dark;
+		fork(
+			native(() => NorbitalShell.setAppearance({ dark })).pipe(
+				Effect.tapCause(Effect.logWarning),
+				Effect.ignore
+			)
+		);
+	};
+	syncAppearance();
+	yield* Effect.acquireRelease(
+		Effect.sync(() => {
+			const observer = new MutationObserver(syncAppearance);
+			const attach = () => {
+				if (document.documentElement !== null) {
+					observer.observe(document.documentElement, {
+						attributes: true,
+						attributeFilter: ['class']
+					});
+				}
+				syncAppearance();
+			};
+			attach();
+			document.addEventListener('DOMContentLoaded', attach, { once: true });
+			window.addEventListener('fuselage:theme', syncAppearance);
+			return () => {
+				observer.disconnect();
+				document.removeEventListener('DOMContentLoaded', attach);
+				window.removeEventListener('fuselage:theme', syncAppearance);
+				if (document.documentElement !== null) {
+					delete document.documentElement.dataset.nativeShell;
+				}
+			};
+		}),
+		(stop) => Effect.sync(stop)
+	);
 
 	if (shell.location !== undefined) {
 		yield* installLocation(shell.location.background).pipe(
@@ -183,7 +228,6 @@ const install = Effect.gen(function* () {
 			native(() => listener.remove()).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
 	);
 	if (platform === 'android') {
-		const fork = yield* FiberSet.makeRuntime();
 		yield* Effect.acquireRelease(
 			native(() =>
 				App.addListener('backButton', ({ canGoBack }) => {

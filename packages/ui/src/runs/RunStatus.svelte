@@ -23,6 +23,7 @@ The live status of one automation run: queued, running with its progress, or its
 <script lang="ts">
 	// One run, live: status, progress, the error code, and download links for the files it returned.
 	import { fuselage_of } from '../client/context.js';
+	import Progress from '../primitives/progress/progress.svelte';
 	import { watch } from '../read/live.svelte.js';
 	import { msg, catalogText } from '../text/messages.js';
 	import { automationLabel, progressOf, progressText, runFiles } from './facts.js';
@@ -81,15 +82,14 @@ The live status of one automation run: queued, running with its progress, or its
 								>{msg(fuselage, 'run.attempt', { n: r.attempt_count ?? 0 })}</span
 							>{/if}
 					</div>
-					{#if p !== null && r.status === 'running'}<progress class="h-1 w-full" max="1" value={p}
-						></progress>{/if}
+					{#if p !== null && r.status === 'running'}<Progress class="h-1" max={1} value={p} />{/if}
 					{#if stage}<p class="text-muted-foreground text-xs" role="status">{stage}</p>{/if}
 					{#if r.error}<p role="alert" class="text-destructive text-xs">
 							{r.error.message ?? r.error.code}
 						</p>{/if}
 					{#each runFiles(r) as f (f.id)}
 						<a
-							class="text-primary text-xs underline-offset-4 hover:underline"
+							class="text-primary inline-flex items-center text-xs underline-offset-4 hover:underline active:opacity-75 pointer-coarse:min-h-9"
 							href={fuselage.file_url(f)}
 							download={f.name}>{msg(fuselage, 'run.download', { name: f.name })}</a
 						>

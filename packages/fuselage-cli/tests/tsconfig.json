@@ -17,7 +17,6 @@
 			"@norbital-ai/fuselage/tooling": ["../../fuselage/src/tooling/index.ts"]
 		}
 	},
-	// the literal names Fuselage's type corpus registers, which the kit's typed callers read
-	"include": ["./**/*.ts", "../src/**/*.ts", "../../fuselage/tests/types/registry.ts"],
+	"include": ["./**/*.ts", "../src/**/*.ts"],
 	"exclude": []
 }

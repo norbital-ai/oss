@@ -14,6 +14,7 @@ import { create_dismiss } from './dismiss.svelte.js';
 import { bind_drag } from './drag.svelte.js';
 import { create_floating, type FloatingAlign, type FloatingSide } from './floating.svelte.js';
 import { create_hover_intent } from './hover-intent.svelte.js';
+import { pointer_kind_of } from './platform.svelte.js';
 import { create_presence } from './presence.svelte.js';
 import { PersistedState } from './reactive.svelte.js';
 import { create_resize_box } from './resize.svelte.js';
@@ -136,6 +137,8 @@ export function create_panel_group(options: PanelGroupOptions) {
 		let containerSpan = 1000;
 		return bind_drag({
 			threshold: 0,
+			touch_action: 'none',
+			axis: horizontal ? 'x' : 'y',
 			on_start: () => {
 				startSizes = sizes;
 				const rect = containerEl?.getBoundingClientRect();
@@ -187,6 +190,7 @@ export function create_panel_group(options: PanelGroupOptions) {
 				'aria-valuemin': spec?.min_size ?? 0,
 				'aria-valuemax': spec?.max_size ?? 100,
 				'data-dragging': activeHandle === handleIndex ? '' : undefined,
+				style: 'touch-action:none;',
 				ondblclick: () => reset(),
 				onkeydown: (event: KeyboardEvent) => {
 					const step = event.shiftKey ? 10 : 2;
@@ -256,8 +260,19 @@ export function create_carousel(options: CarouselOptions) {
 		if (!options.index) internal = resolved;
 		options.on_change?.(resolved);
 		const child = trackEl?.children[resolved];
-		if (child instanceof HTMLElement && typeof child.scrollIntoView === 'function') {
-			child.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
+		if (
+			trackEl !== null &&
+			child instanceof HTMLElement &&
+			typeof trackEl.scrollTo === 'function'
+		) {
+			const left =
+				trackEl.scrollLeft +
+				(child.getBoundingClientRect().left - trackEl.getBoundingClientRect().left);
+			const reduced =
+				typeof window !== 'undefined' &&
+				typeof window.matchMedia === 'function' &&
+				window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+			trackEl.scrollTo({ left, behavior: reduced ? 'auto' : 'smooth' });
 		}
 		announce(`Slide ${resolved + 1} of ${total}`);
 	}
@@ -295,7 +310,49 @@ export function create_carousel(options: CarouselOptions) {
 
 	const track: Attachment<HTMLElement> = (el) => {
 		trackEl = el;
+		let settleTimer: ReturnType<typeof setTimeout> | undefined;
+		const supportsScrollEnd = typeof window !== 'undefined' && 'onscrollend' in window;
+		const syncFromScroll = () => {
+			if (total === 0) return;
+			const trackRect = el.getBoundingClientRect();
+			if (trackRect.width <= 0) return;
+			let best = -1;
+			let bestDist = Number.POSITIVE_INFINITY;
+			const count = Math.min(total, el.children.length);
+			for (let i = 0; i < count; i++) {
+				const child = el.children[i];
+				if (!(child instanceof HTMLElement)) continue;
+				const dist = Math.abs(child.getBoundingClientRect().left - trackRect.left);
+				if (dist < bestDist) {
+					bestDist = dist;
+					best = i;
+				}
+			}
+			if (best >= 0 && best !== index) {
+				if (!options.index) internal = best;
+				options.on_change?.(best);
+			}
+		};
+		const onScroll = () => {
+			if (settleTimer !== undefined) clearTimeout(settleTimer);
+			settleTimer = setTimeout(() => {
+				settleTimer = undefined;
+				syncFromScroll();
+			}, 120);
+		};
+		const onScrollEnd = () => {
+			if (settleTimer !== undefined) {
+				clearTimeout(settleTimer);
+				settleTimer = undefined;
+			}
+			syncFromScroll();
+		};
+		el.addEventListener('scroll', onScroll, { passive: true });
+		if (supportsScrollEnd) el.addEventListener('scrollend', onScrollEnd, { passive: true });
 		return () => {
+			if (settleTimer !== undefined) clearTimeout(settleTimer);
+			el.removeEventListener('scroll', onScroll);
+			if (supportsScrollEnd) el.removeEventListener('scrollend', onScrollEnd);
 			if (trackEl === el) trackEl = null;
 		};
 	};
@@ -329,8 +386,14 @@ export function create_carousel(options: CarouselOptions) {
 				role: 'region' as const,
 				'aria-roledescription': 'carousel',
 				'aria-label': options.label ?? 'Carousel',
-				onpointerenter: () => (paused = true),
-				onpointerleave: () => (paused = false),
+				onpointerenter: (event?: PointerEvent) => {
+					if (event?.pointerType === 'touch') return;
+					paused = true;
+				},
+				onpointerleave: (event?: PointerEvent) => {
+					if (event?.pointerType === 'touch') return;
+					paused = false;
+				},
 				onfocusin: () => (paused = true),
 				onfocusout: () => (paused = false),
 				onkeydown: (event: KeyboardEvent) => {
@@ -453,7 +516,8 @@ export function create_menubar(options: MenubarOptions) {
 				onclick: () => {
 					openMenu = active ? null : id;
 				},
-				onpointerenter: () => {
+				onpointerenter: (event?: PointerEvent) => {
+					if (event?.pointerType === 'touch') return;
 					if (openMenu !== null && openMenu !== id) {
 						openMenu = id;
 						roving.focus(id);
@@ -604,7 +668,10 @@ export function create_navigation_menu(options: NavigationMenuOptions) {
 		root_attrs() {
 			return {
 				'aria-label': options.label ?? 'Main navigation',
-				onpointerleave: () => scheduleClose(),
+				onpointerleave: (event?: PointerEvent) => {
+					if (event?.pointerType === 'touch') return;
+					scheduleClose();
+				},
 				onkeydown: roving.root_attrs().onkeydown
 			};
 		},
@@ -617,7 +684,10 @@ export function create_navigation_menu(options: NavigationMenuOptions) {
 				'data-state': isOpen ? ('open' as const) : ('closed' as const),
 				tabindex: rov.tabindex,
 				onfocus: rov.onfocus,
-				onpointerenter: () => scheduleOpen(id),
+				onpointerenter: (event?: PointerEvent) => {
+					if (event?.pointerType === 'touch') return;
+					scheduleOpen(id);
+				},
 				onclick: () => {
 					if (isOpen) setClosed();
 					else setOpen(id);
@@ -626,8 +696,14 @@ export function create_navigation_menu(options: NavigationMenuOptions) {
 		},
 		content_attrs() {
 			return {
-				onpointerenter: keepOpen,
-				onpointerleave: () => scheduleClose()
+				onpointerenter: (event?: PointerEvent) => {
+					if (event?.pointerType === 'touch') return;
+					keepOpen();
+				},
+				onpointerleave: (event?: PointerEvent) => {
+					if (event?.pointerType === 'touch') return;
+					scheduleClose();
+				}
 			};
 		}
 	};
@@ -653,11 +729,14 @@ export type HoverCardBehavior = ReturnType<typeof create_hover_card>;
  */
 export function create_hover_card(options: HoverCardOptions = {}) {
 	let internalOpen = $state(false);
+	let openedByTap = $state(false);
+	let lastPointerType = '';
 	let triggerEl = $state<HTMLElement | null>(null);
 	let popupEl = $state<HTMLElement | null>(null);
 	const open = $derived(options.open ? options.open() : internalOpen);
 
 	function setOpen(next: boolean): void {
+		if (!next) openedByTap = false;
 		if (next === open) return;
 		if (!options.open) internalOpen = next;
 		options.on_open_change?.(next);
@@ -680,7 +759,7 @@ export function create_hover_card(options: HoverCardOptions = {}) {
 		side: options.side ?? 'bottom',
 		align: options.align ?? 'center',
 		escape: true,
-		outside: false,
+		outside: () => openedByTap,
 		on_dismiss: () => setOpen(false)
 	});
 
@@ -722,10 +801,28 @@ export function create_hover_card(options: HoverCardOptions = {}) {
 		trigger_attrs() {
 			return {
 				'aria-expanded': open,
+				onpointerdown: (e: PointerEvent) => {
+					lastPointerType = e.pointerType;
+				},
+				onclick: (e: MouseEvent) => {
+					const isTouch = lastPointerType === 'touch' || !pointer_kind_of().hover;
+					lastPointerType = '';
+					if (!isTouch) return;
+					e.preventDefault();
+					if (open) {
+						setOpen(false);
+					} else {
+						openedByTap = true;
+						intent.clear();
+						setOpen(true);
+					}
+				},
 				onpointerenter: (e: PointerEvent) => intent.enter(e, true),
 				onpointerleave: (e: PointerEvent) => intent.leave(e),
 				onfocus: () => intent.enter(undefined, true),
-				onblur: () => intent.leave(undefined)
+				onblur: () => {
+					if (!openedByTap) intent.leave(undefined);
+				}
 			};
 		},
 		content_attrs() {
@@ -1093,6 +1190,7 @@ export function create_image_cropper(options: ImageCropperOptions = {}) {
 	let crop = $state<CropRect>(options.default_crop ?? { x: 0.1, y: 0.1, width: 0.8, height: 0.8 });
 	let zoom = $state(1);
 	let rotation = $state(0);
+	let stageScale = $state(1);
 
 	function clampCrop(next: CropRect): CropRect {
 		const aspect = options.aspect?.();
@@ -1133,6 +1231,7 @@ export function create_image_cropper(options: ImageCropperOptions = {}) {
 	const mover = create_move({
 		position: () => ({ x: crop.x * 100, y: crop.y * 100 }),
 		step: 2,
+		scale: () => stageScale,
 		bounds: () => ({
 			min_x: 0,
 			max_x: (1 - crop.width) * 100,
@@ -1145,6 +1244,7 @@ export function create_image_cropper(options: ImageCropperOptions = {}) {
 
 	const resizer = create_resize_box({
 		size: () => ({ width: crop.width * 100, height: crop.height * 100 }),
+		scale: () => stageScale,
 		min_width: minSize * 100,
 		max_width: 100,
 		min_height: minSize * 100,
@@ -1152,6 +1252,84 @@ export function create_image_cropper(options: ImageCropperOptions = {}) {
 		step: 2,
 		on_change: (sz) => setCrop({ ...crop, width: sz.width / 100, height: sz.height / 100 })
 	});
+
+	const stage: Attachment<HTMLElement> = (el) => {
+		const prevTouchAction = el.style.touchAction;
+		el.style.touchAction = 'none';
+		const pointers = new Map<number, { x: number; y: number }>();
+		let prevPinchDist = 0;
+		let listening = false;
+
+		const measureStage = () => {
+			const w = el.getBoundingClientRect().width;
+			if (w > 0) stageScale = w / 100;
+		};
+		measureStage();
+		const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measureStage);
+		ro?.observe(el);
+
+		const pinchDist = (): number | null => {
+			const iter = pointers.values();
+			const a = iter.next().value;
+			const b = iter.next().value;
+			if (a === undefined || b === undefined) return null;
+			return Math.hypot(b.x - a.x, b.y - a.y);
+		};
+
+		const detachWindow = () => {
+			if (!listening) return;
+			listening = false;
+			window.removeEventListener('pointermove', onPointerMove);
+			window.removeEventListener('pointerup', onPointerEnd);
+			window.removeEventListener('pointercancel', onPointerEnd);
+		};
+
+		const onPointerDown = (event: PointerEvent) => {
+			if (event.pointerType === 'mouse' && event.button !== 0) return;
+			pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+			if (!listening) {
+				listening = true;
+				window.addEventListener('pointermove', onPointerMove);
+				window.addEventListener('pointerup', onPointerEnd);
+				window.addEventListener('pointercancel', onPointerEnd);
+			}
+			if (pointers.size >= 2) {
+				prevPinchDist = pinchDist() ?? 0;
+			}
+		};
+
+		const onPointerMove = (event: PointerEvent) => {
+			if (!pointers.has(event.pointerId)) return;
+			pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+			if (pointers.size < 2) return;
+			const dist = pinchDist();
+			if (dist !== null && prevPinchDist > 0 && dist > 0) {
+				setZoom(zoom * (dist / prevPinchDist));
+			}
+			prevPinchDist = dist ?? 0;
+		};
+
+		const onPointerEnd = (event: PointerEvent) => {
+			if (!pointers.has(event.pointerId)) return;
+			pointers.delete(event.pointerId);
+			if (pointers.size >= 2) {
+				prevPinchDist = pinchDist() ?? 0;
+			} else {
+				prevPinchDist = 0;
+				if (pointers.size === 0) detachWindow();
+			}
+		};
+
+		el.addEventListener('pointerdown', onPointerDown);
+		return () => {
+			detachWindow();
+			pointers.clear();
+			ro?.disconnect();
+			el.removeEventListener('pointerdown', onPointerDown);
+			el.style.touchAction = prevTouchAction;
+			stageScale = 1;
+		};
+	};
 
 	return {
 		get crop() {
@@ -1169,6 +1347,8 @@ export function create_image_cropper(options: ImageCropperOptions = {}) {
 		get resizer() {
 			return resizer;
 		},
+		/** Optional attachment measuring the cropper stage for 1:1 pointer scaling and enabling 2-finger pinch-to-zoom. */
+		stage,
 		set_crop: setCrop,
 		set_zoom: setZoom,
 		rotate,

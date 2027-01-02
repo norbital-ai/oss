@@ -2,7 +2,7 @@
 import { workspace_settings_objects } from '../../system/settings.ts';
 // Hosts execute committed SQL. Store owns immutable histories, alternatives and their physical replay proofs.
 import { Clock, Effect, FileSystem, Path, Schema } from 'effect';
-import { literal } from '@norbital-ai/store';
+import { literal, q as ident } from '@norbital-ai/store';
 import {
 	APPLIED,
 	AppliedRow,
@@ -11,8 +11,9 @@ import {
 	MIGRATIONS_TABLE,
 	MIGRATION_ROLE_ENTER,
 	MIGRATION_ROLE_EXIT,
-	MIGRATION_ROLE_PREPARE,
+	migration_role_prepare,
 	MIGRATION_GUARD_CODES,
+	migration_search_path,
 	is_extension_statement,
 	checksum_of,
 	canonical,
@@ -84,12 +85,13 @@ const invalidMigration = (message: string) =>
 const changedMigration = (message: string) =>
 	FuselageError.make('migration_changed', 'admission', message);
 /** The verified native record must still be the record this transaction is adopting. */
-function appliedGuard(held: AppliedSchemaRecord | null): Sql {
+function appliedGuard(held: AppliedSchemaRecord | null, schema: string): Sql {
 	const expected = held === null ? [] : [{ fingerprint: held.fingerprint, slice: held.original }];
+	const table = `${ident(schema)}.fus_schema`;
 	const body = `declare actual jsonb := '[]'::jsonb; begin
-		if to_regclass('fus_schema') is not null then
-			select coalesce(jsonb_agg(jsonb_build_object('fingerprint', fingerprint, 'slice', slice)), '[]'::jsonb)
-			into actual from fus_schema;
+		if pg_catalog.to_regclass(${literal(table)}) is not null then
+			select coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('fingerprint', fingerprint, 'slice', slice)), '[]'::jsonb)
+			into actual from ${table};
 		end if;
 		if actual is distinct from ${literal(JSON.stringify(expected))}::jsonb then
 			raise exception using errcode = '${MIGRATION_GUARD_CODES.beforePhysical}', message = 'the preserved applied schema moved';
@@ -205,10 +207,15 @@ const AppliedRows = /*#__PURE__*/ (() => Schema.Array(AppliedRow))();
 const Inspected = /*#__PURE__*/ (() => Schema.Array(IntrospectRow))();
 const readState = /*#__PURE__*/ (() =>
 	Effect.fn('Fuselage.readMigrationState')(function* (db: TenantDbShape) {
-		const tracked =
-			(yield* db.read([
-				{ text: "select to_regclass('store_migration') is not null as tracked", params: [] }
-			]))[0]?.rows[0]?.tracked === true;
+		const probe = (yield* db.read([
+			{
+				text: "select pg_catalog.current_schema()::text as schema, pg_catalog.to_regclass('store_migration') is not null as tracked",
+				params: []
+			}
+		]))[0]?.rows[0];
+		const schema =
+			typeof probe?.schema === 'string' && probe.schema !== '' ? probe.schema : 'public';
+		const tracked = probe?.tracked === true;
 		const statements: Sql[] = tracked
 			? [
 					{ text: APPLIED, params: [] },
@@ -230,11 +237,11 @@ const readState = /*#__PURE__*/ (() =>
 				FuselageError.make('migration_invalid', 'decode', cause.message, cause)
 			)
 		);
-		return { applied, inspected };
+		return { applied, inspected, schema };
 	}))();
 const liveStatus = /*#__PURE__*/ (() =>
 	Effect.fn('Fuselage.liveMigrationStatus')(function* (db: TenantDbShape, bundle: MigrationBundle) {
-		const { applied, inspected } = yield* readState(db);
+		const { applied, inspected, schema } = yield* readState(db);
 		const expected = yield* migration_status(bundle.files, bundle.lock, applied, {
 			snapshot: bundle.snapshotText,
 			squashes: bundle.squashes
@@ -250,7 +257,7 @@ const liveStatus = /*#__PURE__*/ (() =>
 			squashes: bundle.squashes,
 			physical
 		}).pipe(Effect.mapError(from_store));
-		return { status, inspected };
+		return { status, inspected, schema };
 	}))();
 const requirePhysical = (status: { readonly physical: string }) =>
 	status.physical === 'current' || status.physical === 'prefix'
@@ -266,7 +273,8 @@ const requirePhysical = (status: { readonly physical: string }) =>
 function guard(
 	bundle: MigrationBundle,
 	applied: readonly Applied[],
-	stage: 'before' | 'after'
+	stage: 'before' | 'after',
+	schema = 'public'
 ): Effect.Effect<Sql, FuselageError> {
 	const last = [...applied].sort((a, b) => a.name.localeCompare(b.name)).at(-1)?.name ?? '';
 	const definitions = bundle.physical[last];
@@ -283,7 +291,7 @@ function guard(
 	const excluded = owned.filter(
 		([kind, owner]) => !(sourceMinor && kind === 'function' && owner === 'fus_minor_units(c text)')
 	);
-	return Effect.succeed(migration_guard(applied, definitions, stage, excluded));
+	return Effect.succeed(migration_guard(applied, definitions, stage, excluded, schema));
 }
 /** The rows a step's count answers: what a destructive drop discards, or every row a backfill fills or a check reads. */
 const countedBy = (id: string, hazard: string): readonly [string, string?] | undefined => {
@@ -318,11 +326,16 @@ export const apply_migrations = /*#__PURE__*/ (() =>
 		const started = yield* Clock.currentTimeMillis;
 		const report: MigrationImpact['steps'][number][] = [];
 		while (true) {
-			const { status } = yield* liveStatus(db, bundle);
+			const { status, schema } = yield* liveStatus(db, bundle);
 			yield* requirePhysical(status);
 			const file = status.pending[0];
-			const before = yield* guard(bundle, status.applied, 'before');
-			const statements: Sql[] = [{ text: MIGRATIONS_TABLE, params: [] }, before];
+			const before = yield* guard(bundle, status.applied, 'before', schema);
+			const statements: Sql[] = [
+				{ text: `set local search_path = ${ident(schema)}, pg_temp`, params: [] },
+				{ text: MIGRATIONS_TABLE, params: [] },
+				{ text: migration_search_path(schema), params: [] },
+				before
+			];
 			const steps = new Map<string, Measured>();
 			const reads: { readonly at: number; readonly step: Measured; readonly count: boolean }[] = [];
 			if (file !== undefined) {
@@ -330,19 +343,24 @@ export const apply_migrations = /*#__PURE__*/ (() =>
 				let sandboxed = false;
 				const enterSandbox = () => {
 					if (!rolePrepared) {
-						statements.push({ text: MIGRATION_ROLE_PREPARE, params: [] });
+						statements.push({ text: migration_role_prepare(schema), params: [] });
 						rolePrepared = true;
 					}
 					if (!sandboxed) {
 						statements.push({ text: MIGRATION_ROLE_ENTER, params: [] });
+						statements.push({
+							text: `set local search_path = ${ident(schema)}, pg_temp`,
+							params: []
+						});
 						sandboxed = true;
 					}
 				};
-				const exitSandbox = () => {
+				const exitSandbox = (restorePath: string) => {
 					if (sandboxed) {
 						statements.push({ text: MIGRATION_ROLE_EXIT, params: [] });
 						sandboxed = false;
 					}
+					statements.push({ text: restorePath, params: [] });
 				};
 				for (const statement of migration_statements(file)) {
 					let step = steps.get(statement.step);
@@ -357,21 +375,23 @@ export const apply_migrations = /*#__PURE__*/ (() =>
 						}
 					}
 					if (is_extension_statement(statement.text)) {
-						exitSandbox();
+						exitSandbox(`set local search_path = ${ident(schema)}, pg_temp`);
 						statements.push({ text: statement.text, params: [] });
+						statements.push({ text: migration_search_path(schema), params: [] });
 					} else {
 						enterSandbox();
 						statements.push({ text: statement.text, params: [] });
 					}
 					if (statement.writes) reads.push({ at: statements.length - 1, step, count: false });
 				}
-				exitSandbox();
-				statements.push(record_applied(file));
+				exitSandbox(migration_search_path(schema));
+				statements.push(record_applied(file, schema));
 				statements.push(
 					yield* guard(
 						bundle,
 						[...status.applied, { name: file.name, checksum: checksum_of(file) }],
-						'after'
+						'after',
+						schema
 					)
 				);
 			} else {
@@ -383,23 +403,27 @@ export const apply_migrations = /*#__PURE__*/ (() =>
 				)(encoded).pipe(
 					Effect.mapError((error) => FuselageError.make('schema', 'decode', error.message, error))
 				);
+				statements.push({ text: `set local search_path = ${ident(schema)}, pg_temp`, params: [] });
 				for (const object of yield* engineBeside(slice))
 					for (const text of object.create) statements.push({ text, params: [] });
-				statements.push(appliedGuard(held));
+				statements.push({ text: migration_search_path(schema), params: [] });
+				statements.push(appliedGuard(held, schema));
 				statements.push({
-					text: `insert into fus_schema (one, fingerprint, slice) values (true, $1, $2::jsonb) on conflict (one) ${
+					text: `insert into ${ident(schema)}.fus_schema (one, fingerprint, slice) values (true, $1, $2::jsonb) on conflict (one) ${
 						held === null
 							? 'do nothing'
-							: 'do update set fingerprint = excluded.fingerprint, slice = excluded.slice, applied_at = now() where fus_schema.fingerprint = $3 and fus_schema.slice = $4::jsonb'
+							: 'do update set fingerprint = excluded.fingerprint, slice = excluded.slice, applied_at = pg_catalog.now() where fus_schema.fingerprint = $3 and fus_schema.slice = $4::jsonb'
 					}`,
 					params:
 						held === null
 							? [fingerprint(slice), encoded]
 							: [fingerprint(slice), encoded, held.fingerprint, JSON.stringify(held.original)]
 				});
-				statements.push(appliedGuard({ fingerprint: fingerprint(slice), original: target }));
+				statements.push(
+					appliedGuard({ fingerprint: fingerprint(slice), original: target }, schema)
+				);
 				// Reasserting host objects must not silently replace a definition owned by the verified source prefix.
-				statements.push(yield* guard(bundle, status.applied, 'after'));
+				statements.push(yield* guard(bundle, status.applied, 'after', schema));
 			}
 			const results = yield* db
 				.transaction({ statements, lock: { advisory: ['fuselage:schema'] } })

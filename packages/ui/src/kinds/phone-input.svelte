@@ -141,6 +141,7 @@ A phone number: a country calling-code picker (flag and code) joined to the numb
 			type="tel"
 			inputmode="tel"
 			autocomplete="tel"
+			enterkeyhint="next"
 			placeholder={t('phoneNumber')}
 			value={text}
 			oninput={(e) => typed(e.currentTarget.value)}

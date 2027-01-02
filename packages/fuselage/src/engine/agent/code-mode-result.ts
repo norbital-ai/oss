@@ -1,6 +1,6 @@
 // What a finished script answers the model: its value, warnings and logs, or its failure.
+import { isJsonList, isJsonObject } from '@norbital-ai/store';
 import type { Json } from '../../decl/values.ts';
-import { isList, isObj } from './json.ts';
 
 type Printed = { readonly logs?: readonly string[]; readonly dropped?: number };
 const logsOf = ({ logs = [], dropped = 0 }: Printed): string | undefined => {
@@ -55,8 +55,8 @@ export function resultWarnings(value: Json): readonly ResultWarning[] {
 		if (depth > 8) return;
 		if (node === 'NaN' || node === 'Infinity' || node === '-Infinity')
 			found.push({ code: 'result/non-finite-number', path, message: `'${node}' is not a number.` });
-		else if (isList(node)) node.forEach((item, at) => walk(item, `${path}[${at}]`, depth + 1));
-		else if (isObj(node)) {
+		else if (isJsonList(node)) node.forEach((item, at) => walk(item, `${path}[${at}]`, depth + 1));
+		else if (isJsonObject(node)) {
 			const error = node['error'];
 			if (
 				depth > 0 &&

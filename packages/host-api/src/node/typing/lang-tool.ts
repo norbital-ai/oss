@@ -5,6 +5,7 @@
 import { Effect, Option, Order, Predicate, Record, Schema } from 'effect';
 import type { Authority } from '../../authority.ts';
 import type { HostTool } from '../../tools.ts';
+import { model_input } from '../../tool-input.ts';
 import type { Source, Types } from './client.ts';
 import { packageText } from './packages.ts';
 import { TypingError } from './process.ts';
@@ -43,6 +44,13 @@ const OPS = [
 	'type'
 ] as const;
 const count = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1_000_000 }));
+/** A page of completions: how many names to skip, and how many it holds. */
+const page = {
+	offset: Schema.optionalKey(
+		Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1_000_000 }))
+	),
+	limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 })))
+};
 const path = Schema.NonEmptyString;
 const diagnosticPaths = Schema.Array(path).check(Schema.isMinLength(1), Schema.isMaxLength(8));
 /** Always a list: a model offered one expression or a list writes the list inside quotes, which is a type of its own. */
@@ -59,8 +67,7 @@ const Offered = Schema.Struct({
 	column: Schema.optionalKey(count),
 	type: Schema.optionalKey(expressions),
 	prefix: Schema.optionalKey(Schema.String),
-	offset: Schema.optionalKey(Schema.Int),
-	limit: Schema.optionalKey(Schema.Int)
+	...page
 });
 const place = { path, line: count, column: count };
 const LangInput = Schema.Union([
@@ -72,10 +79,7 @@ const LangInput = Schema.Union([
 		op: Schema.Literal('completions'),
 		...place,
 		prefix: Schema.optionalKey(Schema.String),
-		offset: Schema.optionalKey(
-			Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1_000_000 }))
-		),
-		limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 })))
+		...page
 	}),
 	Schema.Struct({ op: Schema.Literal('outline'), path }),
 	Schema.Struct({
@@ -101,6 +105,8 @@ const invalidInput = (input: Schema.Json) => {
 			return 'outline needs path';
 		case 'diagnostics':
 			return 'diagnostics needs path: supply a filename or 1–8 filenames';
+		case 'completions':
+			return 'completions needs path, line and column (1-based); it may take prefix, offset (from 0) and limit (1 to 200)';
 		default:
 			return `${op} needs path, line and column (1-based)`;
 	}
@@ -145,12 +151,16 @@ const typeHint = (said: string, near: readonly string[]): string | undefined => 
 		return `${generic[1]} requires ${generic[2]} explicit type argument(s) (for example, Row<'model'>, Where<'model'>, WriteInput<'model.create'>).`;
 	if (/refers to a value, but is being used as a type/i.test(said))
 		return "That export is a value. Use typeof import('package').name for its type.";
-	const missing = /has no exported member '([^']+)'/i.exec(said)?.[1];
+	const missing = /has no exported member '([^']+)'/i.exec(said)?.[1],
+		offered = near.map((name) => name.replace(/^typeof /, "typeof import('package').")).join(', ');
 	if (missing !== undefined && near.length > 0)
-		return `'${missing}' is not exported. Near it that module exports: ${near.map((name) => name.replace(/^typeof /, "typeof import('package').")).join(', ')}. A component's own type answers what it takes.`;
+		return `'${missing}' is not exported. Near it that module exports: ${offered}. A component's own type answers what it takes.`;
 	if (missing !== undefined)
 		return `'${missing}' is not exported. If it is a value export, use typeof import('package').${missing}. A name shown inside another answer may be internal: query the member that has it (X['member']) instead; a function's members list each call's parameters.`;
-	if (/not exported|Cannot find name '\w+'/i.test(said))
+	const unnamed = /Cannot find name '(\w+)'/.exec(said)?.[1];
+	if (unnamed !== undefined && near.length > 0)
+		return `No type is called '${unnamed}' here. Near it import('@norbital-ai/fuselage') has: ${offered}.`;
+	if (unnamed !== undefined || /not exported/i.test(said))
 		return 'Only an exported type can be named. Complete the package exports or query a member of a value.';
 	return undefined;
 };
@@ -333,6 +343,8 @@ const jsonSchema = (schema: Schema.Constraint) =>
 		Schema.toJsonSchemaDocument(schema, { onExcessProperty: 'error' }).schema
 	);
 const decodeInput = Schema.decodeUnknownOption(LangInput);
+const offered = jsonSchema(Offered),
+	meant = model_input(offered);
 
 /** `workspace_lang` over what `source` is as each call asks. */
 export const lang_tool = (
@@ -351,9 +363,9 @@ export const lang_tool = (
 	source: true,
 	description:
 		"The compiler: the source of truth for workspace source code and the SDK it imports, before writing it. For the input of a `ctx` call in `run_js` ask `describe_workspace { names }` instead. op type answers a list of type expressions (`Row<'model'>`, `Where<'model'>`, `CreateInput<'model'>`, `UpdateInput<'model'>`, `WriteInput<'model.create'>`, `QueryRow<'model', 'query name'>`, `StartInput<'automation'>`, `import('package').X` (a component answers its props), `typeof import('package').x`, `X['field']`) — with exact compiler-resolved shapes, doc comments and every member's type (zero `any`); `typeof import('package')` lists its exports. For Svelte components derive props with `import('svelte').ComponentProps<typeof import('package').Component>`. diagnostics takes one path or an array of 1–8 paths for related edits, all from the same saved tree; completions, hover, definition, references and signature take path, line and column (1-based); outline takes path.",
-	input: jsonSchema(Offered),
+	input: offered,
 	call: (given, _context, signal) => {
-		const input = decodeInput(given);
+		const input = decodeInput(meant(given));
 		if (Option.isNone(input)) return Promise.resolve({ error: invalidInput(given) });
 		return run(
 			Effect.gen(function* () {

@@ -156,15 +156,6 @@ export const statesSql = (instances: readonly string[]): Sql =>
 		JSON.stringify(instances)
 	);
 
-/** One partition's sync state. */
-export const stateSql = (sync: string, instance: string, partition: string): Sql =>
-	sql(
-		`SELECT ${STORED_STATE} FROM sys_sync WHERE sync = $1 AND instance = $2 AND partition = $3`,
-		sync,
-		instance,
-		partition
-	);
-
 /** The cursors and id maps of partitions the configuration dropped, released; their rows stay as they are. */
 export const droppedCommit = (
 	sync: string,

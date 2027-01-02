@@ -35,6 +35,10 @@ baseline rebase). Shared by `ApprovalPanel` and `RecordShell`'s footer.
 	const fuselage = $derived(fuselage_of(ctx));
 	const ids = $props.id();
 	const held = $derived(heldRows(request).length);
+	/** Sent back, and still to be approved: whoever asked can no longer answer (the engine's `UNANSWERABLE` moves). */
+	const unanswerable = $derived(
+		request.status === 'ChangesRequested' && request.moves.some((m) => m.decision === 'approve')
+	);
 	const rejectImpact = $derived(describeRejectionImpact(request));
 	const childTotal = $derived(
 		rejectImpact.childCounts.create +
@@ -142,12 +146,15 @@ baseline rebase). Shared by `ApprovalPanel` and `RecordShell`'s footer.
 	<div
 		class={inline
 			? inlineActive !== null || currentNotice !== null
-				? 'flex w-full flex-col gap-2 border-t pt-2 text-sm'
+				? 'flex w-full basis-full flex-col gap-2 border-t pt-2 text-sm'
 				: 'inline-flex flex-wrap items-center gap-2'
 			: 'flex flex-col gap-2'}
 		data-view="approval-controls"
 	>
 		{#if request.moves.length > 0}
+			{#if unanswerable}<p class="text-caption" role="status" data-view="approval-unanswerable">
+					{msg(fuselage, 'approval.unanswerable')}
+				</p>{/if}
 			<!-- no partial decision: the request is decided whole -->
 			{#if held > 1}<p class="text-caption" data-view="approval-applies-all">
 					{msg(fuselage, 'approval.appliesAll', { n: held, rows: label(fuselage, request.model) })}

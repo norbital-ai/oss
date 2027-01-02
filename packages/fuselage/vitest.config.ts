@@ -109,7 +109,7 @@ const BROWSER_DEPS = [
 	'tailwind-variants'
 ].map((name) => (name === '@iconify/svelte' ? name : `@norbital-ai/ui > ${name}`));
 
-// One Node project (unit and PGlite files alike, a minute's hang guard) and the browser project
+// One Node project (a minute's hang guard) and the browser project
 // (https://vitest.dev/guide/browser/): one headless Chromium browser shared by its files.
 // Agent web browsing uses its separate Obscura fleet. Each project is self-contained
 // (`extends: false`): none inherits the root's plugins or test options.
@@ -131,7 +131,7 @@ export default defineConfig({
 				plugins: [svelte()],
 				resolve: {
 					conditions: ['svelte', 'browser'],
-					// fuselage-cli's test kit and guest runner, which the suite imports from source, read this source
+					// fuselage-cli's test databases and guest bundler, which the suite imports from source, read this source
 					alias: SOURCE
 				},
 				test: {
@@ -173,7 +173,8 @@ export default defineConfig({
 					exclude: ['build/**', '.norbital/**'],
 					setupFiles: ['tests/support/offline.ts', 'tests/support/desktop.ts'],
 					sequence: { groupOrder: 1 },
-					isolate: false,
+					// a document per file: files that share one (`isolate: false`) share its listeners and loaded modules, so a
+					// sheet opened in one file keeps the viewport bound for the next
 					browser: {
 						enabled: true,
 						commands: { guardBrowser },

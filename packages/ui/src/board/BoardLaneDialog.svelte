@@ -98,8 +98,10 @@
 </script>
 
 <div class="flex min-h-0 flex-1 flex-col bg-surface-lane">
-	<Dialog.Header class="flex-row items-center gap-3 border-b px-4 py-2 pr-12">
-		<Dialog.Title class="flex min-w-0 items-center gap-1.5">
+	<Dialog.Header
+		class="flex-row items-center justify-between gap-3 border-b px-4 py-2 pr-12 pointer-coarse:pr-14"
+	>
+		<Dialog.Title class="flex min-w-0 flex-1 items-center gap-1.5">
 			{#if dot}<span class={['size-2 shrink-0 rounded-full', dot]} aria-hidden="true"></span>{/if}
 			<span class="truncate">{label}</span>
 			{#if count !== null && searched === '' && view.where === undefined}<span

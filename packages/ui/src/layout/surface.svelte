@@ -29,8 +29,10 @@ spacing — eliminating raw Tailwind border/radius/dark: utility soup in tenant 
 		radius?: SurfaceRadius;
 		/** Hairline semantic border (default `true`). */
 		bordered?: boolean;
-		/** Subtle hover highlight for clickable/interactive surfaces (default `false`). */
+		/** Subtle hover and active press feedback for clickable/interactive surfaces (default `false`). */
 		interactive?: boolean;
+		/** Smoothly animate height when card contents expand, collapse or swap in place (default `false`). */
+		auto_height?: boolean;
 		/** Underlying HTML element (default `'div'`). */
 		as?: 'div' | 'section' | 'article' | 'aside' | 'li' | 'header' | 'footer';
 		/** Inner surface content. */
@@ -63,6 +65,7 @@ spacing — eliminating raw Tailwind border/radius/dark: utility soup in tenant 
 </script>
 
 <script lang="ts">
+	import { bind_auto_height } from '../behaviors/auto-height.svelte.js';
 	import { cn } from '../primitives/utils.js';
 
 	let {
@@ -71,6 +74,7 @@ spacing — eliminating raw Tailwind border/radius/dark: utility soup in tenant 
 		radius = 'control',
 		bordered = true,
 		interactive = false,
+		auto_height = false,
 		as = 'div',
 		class: className,
 		children,
@@ -81,15 +85,26 @@ spacing — eliminating raw Tailwind border/radius/dark: utility soup in tenant 
 <svelte:element
 	this={as}
 	data-surface={tone}
+	data-auto-height={auto_height || undefined}
 	class={cn(
 		TONE[tone],
 		PADDING[padding],
 		RADIUS[radius],
 		bordered && 'border border-border',
-		interactive && 'transition-colors hover:bg-surface-hover',
+		interactive &&
+			'transition-[background-color,border-color,transform] duration-100 ease-out [@media(hover:hover)_and_(pointer:fine)]:hover:bg-surface-hover active:scale-[0.99] active:bg-accent/70',
 		className
 	)}
 	{...rest}
 >
-	{@render children?.()}
+	{#if auto_height}
+		<!-- Animate inside the surface's padding so borders and bottom padding stay crisp during reveals. -->
+		<div data-auto-height-track class="min-w-0" {@attach bind_auto_height()}>
+			<div data-auto-height-inner class="min-w-0">
+				{@render children?.()}
+			</div>
+		</div>
+	{:else}
+		{@render children?.()}
+	{/if}
 </svelte:element>

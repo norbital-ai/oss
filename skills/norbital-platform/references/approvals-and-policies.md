@@ -1,56 +1,71 @@
-# Teams, policies and approvals
+# Policies, teams and approvals
 
 Access control is source. Exact shapes: `Parameters<typeof import('@norbital-ai/fuselage').policy>[0]`, `ApprovalFlow`.
 
-## Source homes & grants
+## Policies and teams
 
-- `policy({ audience, extends?, description, grants, tools? })` (filename = name; reserved names `'admin'` and `'$*'`). `audience` partitions principals into five audiences: `'member'`, `'external'`, `'visitor'`, `'kiosk'`, or `'system'`. Acyclic `extends` composes roles cleanly instead of stacking multiple policies onto a team: parents share the audience, and a `'system'` policy may also extend `'member'` ones, so an automation holds what the members who start it hold without a copied grant list. Teams are `sys_team` rows an administrator edits (`name`, optional `parent`, and at most one `'member'` or `'kiosk'` policy in `policies`); source declares none and holds a team only as an `Id<'sys_team'>` read from a row. Parent graph scopes `actor.team_tree` without inheriting policies or approval rights. Changing policies/routes requires a release; a team's policy changes with its row, on the next request.
-- Policies grant only declared model queries/verbs (`fuselage check` refuses others, and `access/blind-write-policy` refuses `update`/`delete` grants without at least one query of that model). `queries: { default: …, <name>: … }` takes nested `{ where?, history?, <relation>?: { where? } }` trees (`{}` = all rows). Model-level shorthands: `read: true | ReadGrant` (for `queries: { default: {} | grant }`) and `crud: true` (for `{ queries: { default: {} }, create: {}, update: {}, delete: {} }`, explicit keys override; requires model to declare `create`, `update`, and `delete`). Policies filter rows, never shape — a narrower audience gets a narrower query. Holding a query also lets one use any query of the model that shows no more than it.
-- `history: true` grants history under the root `where` (losing row access loses history). `create`/`update` take `{ fields?, <relation>?, where?, refuse?, verdict? }` (`{}` = all declared fields); `update.moves` grants state transitions (an `import` or upsert that updates a row and changes its state needs it too; one that keeps the row it finds asks nothing); `delete` takes `{ where?, refuse?, verdict? }`; `erase: {}` (only on a model that declares `erase`, never part of `crud`) removes or anonymises the rows the policy reads, never routed to approval. Declarative write/delete `where` evaluates natively (`after` on `create`, `before` on `update`/`delete`) without booting a guest isolate when no `verdict` is declared, refusing mismatches with `refuse` (catalogue key, default `'forbidden'`).
-- **Surface-owned admission (no `policy.capabilities`):** every surface declares which policies may reach it, and `fuselage check` + TypeScript prove every page, representation, automation, sync, and write effect matches its admitting policies:
-  - Member apps: `+app.ts` `policies: 'admin' | NonEmpty<MemberPolicyName>` (with optional stricter per-page `pages.<p>.policies`); external apps: `audience: 'external', policies: NonEmpty<ExternalPolicyName>`; public / mixed portals: `audience: { public: NonEmpty<VisitorPolicyName>, external?: NonEmpty<ExternalPolicyName>, challenge? }`; kiosks: `shell: 'kiosk', policies: NonEmpty<KioskPolicyName>, launchers?: NonEmpty<MemberPolicyName>`.
-  - Automations: `policies: NonEmpty<SystemPolicyName>` (what the run executes with) and optional `starters` (manual starts by person/agent; `'visitor'` starters allowed on `mode: 'call'` only). Remote read syncs: `policies: NonEmpty<SystemPolicyName>` and optional `starters`.
-  - Personal connections: custom `scope: 'personal'` integrations declare `policies?: NonEmpty<MemberPolicyName>`; built-in personal channels opt in via `+workspace.ts` `personal_connections: [{ type, policies }]`. Host tools live on top-level `policy.tools` (`member` and `system` policies only). An MCP server's connection names the policies that may use it, and personal MCP servers (`personal_mcp`) are gated by `AgentSettings.personal_mcp`. Administrators can inspect every policy's grants, inheritance, surface reach, and effective rate limits read-only at `/workspace/organization/policies`, and simulate any UI policy 1:1 with Admin Policy Preview.
-- **Typed pages & narrowing (`@norbital-ai/fuselage/page`):** pages take `AppPageContext<'<app>', '<page>'>`, representations take `ModelPageContext<'<m>'>` and `ModelRecordView<'<m>'>` (`view.for(narrowedCtx)` monotonically unlocks fields). Bare `PageContext` carries zero data grants; `AdminPageContext` (`PageContext<never>`) carries universal bypass + `audit`/`logs`/admin `settings`. Narrow a union `PageContext<P>` with `ctx.match({ ... })` (exhaustive, pairwise-disjoint, explicit `'admin'` token), `ctx.for(...roles)`, `ctx.with(req)`, or `ctx.panels({ ... })`; open records via `ctx.open(model, id, carry?)`.
-- Authority is per access point on the root model's policies (including nested layers). Unreadable rows do not exist; hidden fields cannot be filtered, sorted or aggregated. Staff read each other's `sys_user` `directory` query (id, name), and external members their own and their party's; `sys_file` listers grant `meta`. Automations hold only their `policies`; effects run as their writer.
+- `policy({ audience, extends?, description, grants, tools? })`, named by its file (`'admin'` and `'$*'` are reserved). `audience` is `'member'`, `'external'`, `'visitor'`, `'kiosk'` or `'system'`.
+- Compose roles with an acyclic `extends` between policies of one audience. A policy holds the grants of those it extends beside its own, and its writes reach the rows it reads through them: one policy may read, and another extend it and write. A `'system'` policy may also extend `'member'` ones, so an automation holds what its starters hold without a copied list. `tools` belong to `'member'` and `'system'` policies.
+- Teams are `sys_team` rows an administrator edits: `name`, an optional `parent`, and at most one `'member'` or `'kiosk'` policy. Source holds a team only as an id read from a row. A parent scopes `actor.team_tree` and lends neither policy nor approval rights.
+- A changed policy or route needs a release. A team's policy changes with its row, on the next request.
 
-## Admission & limits
+## Grants
 
-1. Write `fields` trees check natively before guest code (`forbidden` if outside).
-2. Declarative `where` predicates on `create`/`update`/`delete` evaluate natively (short-circuiting to `allow` when no `verdict` is declared, or refusing with `refuse ?? 'forbidden'` without booting a guest isolate). Each remaining admitting policy's `verdict` inspects `{ before, set, after, changed }` (workspace reads through `ctx.query`, prefetched before mapping, no writes/I/O).
-3. Admitting policies' verdicts combine commutatively: any `ctx.allow()` executes; else the least restrictive `ctx.approve(...)` flow some team can approve (`compareFlows`: fewest total signatures, then fewest steps, then canonical order) commits provisionally; refusals use `yield* ctx.refuse('<catalogue key>', { row?, field?, values? })`.
-4. Provisional commits validate normally: `with` rows are held/rolled back with the root; `on_approved` rows commit atomically on final approval (if that fails, request stays pending).
+- A policy grants only declared queries and verbs. An `update` or `delete` grant needs at least one query of the same model (`access/blind-write-policy`). A write reaches the rows `default` shows its policy, its own or extended, and those of its other queries only where it has no `default`. Scope writes as well as reads, to rows those queries show (`access/disjoint-write-scope`) and fields not locked there (`access/locked-write-field`).
+- `queries: { <name>: { where?, history?, <relation>?: { where? } } }`, with `{}` for every row. Short forms: `read: true` or `read: { … }` for the `default` query, and `crud: true` for every row of `default` with create, update and delete. Explicit keys override.
+- Policies filter rows, never shape: a narrower audience gets a narrower query. Holding a query also lets one use any query of the model that shows no more than it.
+- `history: true` grants history under the root `where`. Losing the row loses its history.
+- `create` and `update` take `{ fields?, <relation>?, where?, refuse?, verdict? }`. `update.moves` grants state transitions, also to an `import` that updates a row and moves its state. `delete` takes `{ where?, refuse?, verdict? }`. `erase: {}` is never part of `crud` and never held for approval. Without `fields` a grant admits every declared field, those added later included: name `fields` to narrow it.
+- A write's `where` tests the row as proposed on `create`, and as stored on `update` and `delete`. It refuses a mismatch with `refuse`, a message key. Prefer it to a `verdict`.
+- Authority comes from the root model's policies, nested layers included. An unreadable row does not exist. A hidden field cannot be filtered, sorted or aggregated.
+- Staff read each other's `sys_user` `directory` query (id, name), external members their own and their party's. A list of `sys_file` needs `meta`.
 
-`+workspace.ts` `limits: { <policy>: { … } }` throttle holders (`act`, `read`, `upload`, `convert`, `agent`, visitor `register`, envoy; `{ rate, per: 'ip' }` for public policies only). Defaults: members `act 600/min`, `read 3000/min`, `upload 120/min`, `convert 30/min`, `agent 100/h`; visitors/IP `act 120/h`, `read 600/min`, `upload 20/h`, `register 20/h`. Exceeded → `429 rate_limited` + `Retry-After`. Never throttles automation bodies.
+## Who reaches a surface
 
-## Approval flows & requests
+Each surface names the policies that may reach it, and the check proves that everything on it fits them.
 
-- `ctx.approve({ steps: [...], superseded_by?: [<sys_team id>], distinct_approvers?: boolean })`. Each step is a gate, or a list of them:
-  - a gate naming `{ name, teams?: [<sys_team id>], users?: [<sys_user id>], required?: number }` (default `required: 1` for M-of-N quorums),
-  - a policy gate `{ name, policy: '<policy>', no_approver?: '<message key>', required?: number }` that resolves every `sys_team` holding `policy` internally when the request opens or resubmits (refusing with `no_approver` if no team holds it; use `teams_holding(ctx, '<policy>')` from `@norbital-ai/fuselage` when a verdict needs to query and filter policy-holding teams before passing `teams: [...]`), or
-  - a list, `{ name, all: [{ name?, teams?, users?, policy?, no_approver?, required? }, ...] }`, where every gate must meet its `required` quorum before the step completes.
-    Set `distinct_approvers: true` so no user may sign more than one gate or step. Branch in code; no runtime route models or second decision engine. Approval is a separate lock, never a business state named `approved`.
-- Flows snapshot on open (releases never rewrite open flows) and re-evaluate on resubmit (changed steps restart at step 1). Steps run in order; eligible team members or users decide each gate.
-- A resubmit is judged as the write was, whichever record the save touches: every record the write named, one batch per verb, each from its checkpoint to what is now proposed. Refused with `approval_split`: verbs that now ask for different flows, and a save that also writes a record outside the request needing its own approval.
-- Held writes return `pending_approval` (`request_id`, `records`). Submitters cannot review their own requests (even if admin or on the team). Resubmitting keeps the request pending even if policy now allows directly.
+- Member app: `policies: 'admin'` or a list, with stricter `pages.<page>.policies` where needed. External app: `audience: 'external', policies`. Public app: `audience: { public, external?, challenge? }`. Kiosk: `shell: 'kiosk', policies, launchers?`.
+- Automation: `policies`, what the run holds, and `starters`, who may start it by hand. A `'visitor'` starter needs `mode: 'call'`. A remote sync takes the same two.
+- Personal connection: `policies` on a custom integration, `personal_connections` in `+workspace.ts` for a built-in one. An MCP server's connection names its policies.
+- A page takes `AppPageContext<'<app>', '<page>'>`, a representation `ModelPageContext<'<model>'>` and `ModelRecordView<'<model>'>`. A bare `PageContext` reads nothing. Narrow a union of policies with `ctx.match`, `ctx.for`, `ctx.with` or `ctx.panels`, and a record view with `view.for(ctx)`.
 
-| State            | Decision                              | Result                            |
-| ---------------- | ------------------------------------- | --------------------------------- |
-| Pending          | `approve` (step approver)             | next step, or Approved after last |
-| Pending          | `reject` (reason required)            | Rejected; checkpoint restored     |
-| Pending          | `request_changes` (reason required)   | ChangesRequested; data stays      |
-| ChangesRequested | requester Save                        | resubmits same request            |
-| Open             | superseder approves (reason required) | Superseded; data stays            |
-| Open             | requester `withdraw` (page only)      | Withdrawn; checkpoint restored    |
+## How a write is admitted
 
-- `ctx.approvals.decide(id, { revision, decision, reason? })` (members on pages only; automations/effects never decide; use the viewed approval revision and its `moves`. On conflict show the updated proposal for a fresh decision). Its answer's `skipped` names each held record or field the decision left as it is (its model is gone, or a rollback could not restore it), and why; a rollback it cannot finish is refused and the request stays held. A pending step with no active eligible approver besides the requester surfaces as `stalled: true` in `ApprovalView` and the approval panel so an administrator can add an approver to the team or close the request. Finished requests stay (`ctx.approvals.list({ all: true })`). On a page, `const requests = $derived(ctx.approvals.list({ model }))` is a live read (`.current`, `.loading`, `.error`) that follows every request's moves: no refresh counter.
-- Held deletes commit only the request (rows remain with `$approval.pending_delete`); final approval re-runs transform with `ctx.approving` and deletes rows + `with`/`on_approved` atomically. Rollback writes `restored` revisions. Rows a held import `prune`s go at once, as a line a held update removes does; rejection puts them back.
+1. The grant's `fields` tree, then its `where`, both before any of the workspace's code.
+2. Each remaining policy's `verdict` sees `{ before, set, after, changed }` and may read through `ctx.query`, never write. It judges the change as submitted, before the model's `transform`: work out a derived figure in the verdict, never expect it in `after`.
+3. Any `ctx.allow()` executes the write. Otherwise the least restrictive `ctx.approve(…)` that some team can decide holds it. Otherwise it is refused, with `yield* ctx.refuse('<message key>', { row?, field?, values? })`.
+4. A held write validates as any other. Its `with` rows are held with it. Its `on_approved` rows commit with the final approval; if they fail, the request stays pending.
 
-## Lock, effects & verification
+`limits` in `+workspace.ts` throttle a policy's holders: `{ <policy>: { act, read, upload, convert, agent, register, … } }`, with `{ rate, per: 'ip' }` for public policies. Defaults: members `act 600/min`, `read 3000/min`, `upload 120/min`, `convert 30/min`, `agent 100/h`; visitors by IP `act 120/h`, `read 600/min`, `upload 20/h`, `register 20/h`. Automation bodies are never throttled.
 
-- A request holds every row its write (or transaction) made, and each record of its model written only under (one transaction changes the lines of two orders: both orders). While open, held records and owned children accept changes only from current approvers (`Pending`) or requester (`ChangesRequested`); all others fail `locked` (admins, automations, syncs, agent, cascades, restore). Outbound sync waits for approval.
-- Held rows carry `$approval: { request_id, status, step, steps, requester, pending_delete? }` (`status` is `Pending` or `ChangesRequested`, `requester` a name; a step is `{ name, teams, users, required }` or `{ name, all: [gates] }`); reuse native approval panel and `RecordShell`.
-- Held writes commit provisionally to the model's table, so a plain read includes in-flight rows and edits — intentional for tables, boards and review views showing `$approval` badges. Pass `as_of: 'approved'` on any calculation, total, aggregate, report, export, pricing lookup or closing run over an approvable model so unapproved changes are excluded.
-- `approval_request` is the readable model of every request: `model`, `record`, `action`, `requester`, `status` (`Pending`, `ChangesRequested`, `Approved`, `Rejected`, `Superseded`, `Withdrawn`), the step it waits on and who decides it. Query it like any model; only the engine writes it.
-- A held write's verb `effect` runs once, when its approval stands, with the changes as approved. Every move of a request (asked, resubmitted, a step approved, changes requested, rejected, withdrawn, superseded) is a write to its `approval_request` row: an automation with `on: [{ model: 'approval_request', changed: ['status'], where: { model: { eq: '<model>' } } }]` under a policy that reads `approval_request` reacts to it, and reads the row for `$records` (the ids of every row of `model` the request holds, `record` one of them: a write of several rows is one request, and the ids stay after an approved delete), `status`, `step` and `closed_by`. Use `ctx.notify` for custom notices.
-- Member/team preview clears admin bypass; test all 3 verdicts, affiliation/hierarchy, field refusals, locks on every path, rollback, resubmit and releases during pending requests.
+## Approval flows
+
+- `ctx.approve({ steps, superseded_by?, distinct_approvers? })`. Steps run in order. A step is one gate, or `{ name, all: [gate, …] }` where every gate must meet its quorum.
+- A gate names `{ name, teams?, users?, required? }` by id, or `{ name, policy, no_approver?, required? }` for every team that holds the policy; `no_approver` is the refusal when none does. `required` defaults to 1. To filter those teams first, read them with `teams_holding(ctx, '<policy>')`.
+- `distinct_approvers: true` stops one person from signing twice. Branch in code: no route tables and no second decision engine. An approval is a lock, never a business state.
+- An open request keeps the flow it opened with, whatever is released later. A resubmit judges again what the request holds, restarts at the first step and clears prior signatures. It stays pending even if the policy now allows the write. A save that would need two different flows, or that also needs approval for a record outside the request, is refused with `approval_split`.
+- A held write answers `pending_approval` with its `request_id`. Nobody decides their own request, an administrator included.
+
+| State            | Decision                             | Result                         |
+| ---------------- | ------------------------------------ | ------------------------------ |
+| Pending          | `approve` by the step's approver     | next step, or Approved         |
+| Pending          | `reject`, with a reason              | Rejected, checkpoint restored  |
+| Pending          | `request_changes`, with a reason     | ChangesRequested, data stays   |
+| ChangesRequested | the requester saves                  | Pending again, at step one     |
+| Pending          | a superseder approves, with a reason | Superseded, data stays         |
+| Open             | the requester's `withdraw`           | Withdrawn, checkpoint restored |
+
+- `request_changes` needs a requester who can save the record again: an active member, an envoy's correspondent, or an API key not revoked. A request of an automation or a visitor, or of a member who has left, cannot be sent back. One sent back before they left is decided as if it were `Pending`. `moves` leaves out what is refused.
+- A rejection or a withdrawal restores the checkpoint or is refused, saying what blocks it, and everything stays held. It is refused when the history no longer has the old revision, or when a rule of the model refuses the old value, such as a unique one another record took since.
+- `ctx.approvals.decide(id, { revision, decision, reason? })` takes each of these from a page, or from Norbius once the member confirms. Automations, effects and envoys never decide. Use the revision the person reviewed and offer only its `moves`; on a conflict show the updated proposal. `skipped` in the answer names what the decision left as it is, and why.
+- A step with no active approver but the requester shows as `stalled: true`: add an approver to the team, or close the request.
+- A held delete removes nothing until the final approval. The rows a held import prunes go at once, and a rejection puts them back.
+
+## While a request is open
+
+- It locks every row its write made, and their owned children. Nobody may change them directly while it is `Pending` (approvers use `request_changes` first), and only the requester may change them while it is `ChangesRequested`. Everyone else is refused as `locked`: administrators, automations, cascades and restores included. Outbound syncs wait; an inbound one still writes, and the checkpoint follows it.
+- A held row carries `$approval`. Reuse the native approval panel and `RecordShell`. A plain read includes held rows. A request shows someone who is no party to it only the held rows they may read.
+- Once a request closes, its requester and everyone who decided a step still see every row it held and the changes they acted on, also where a row is gone or no longer theirs to read. These come from the request and from its own revisions in the record's history, never from the row as it is now. A row without that history (a key that is no uuid, or revisions past the retention) is listed without its changes.
+- `approval_request` is a readable model that only the engine writes. To react to a request, trigger an automation on its `status` and read its `$records`.
+- A held write's `effect` runs once, when its approval stands, with the changes as approved.
+- Exercise all three verdicts, a field refusal, the locks on every path, a rejection, a resubmit, and a release while a request is open. Preview as a policy, since an administrator bypasses every gate.

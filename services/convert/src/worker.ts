@@ -16,9 +16,24 @@ const env = process.env,
 					model
 				})
 			: undefined;
+const readStdin = (): Effect.Effect<string, Error> =>
+	Effect.tryPromise({
+		try: async () => {
+			const chunks: Buffer[] = [];
+			for await (const chunk of process.stdin)
+				chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+			return Buffer.concat(chunks).toString('utf8');
+		},
+		catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause)))
+	});
+
 await Effect.runPromise(
-	Schema.decodeUnknownEffect(WorkerJob)(process.argv[2]).pipe(
-		Effect.mapError((failure) => new Error(failure.message)),
+	readStdin().pipe(
+		Effect.flatMap((payload) =>
+			Schema.decodeUnknownEffect(WorkerJob)(payload).pipe(
+				Effect.mapError((failure) => new Error(failure.message))
+			)
+		),
 		Effect.flatMap(readTo(ingester(transcribe ? { transcribe } : {})))
 	)
 ).catch((failure: unknown) => {

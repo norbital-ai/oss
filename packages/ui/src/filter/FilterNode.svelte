@@ -318,7 +318,7 @@
 	{#if r.leaf === 'rel'}
 		{@const target = r.targets[0]}
 		{#if target !== undefined}
-			<div class="w-48">
+			<div class="w-full max-w-48 min-w-0">
 				<Picker
 					{ctx}
 					of={target}
@@ -342,7 +342,7 @@
 			/>
 		{:else}
 			<div
-				class="literal-value"
+				class="literal-value min-w-0 max-w-full"
 				style:width={k.kind === 'enum'
 					? 'auto'
 					: k.kind === 'text'
@@ -520,7 +520,7 @@
 						options={compareOptions}
 					/>
 					{#if m.q !== 'count' && (aggregateKind?.kind === 'date' || aggregateKind?.kind === 'instant')}
-						<div class="w-48">
+						<div class="w-full max-w-48 min-w-0">
 							<Editor
 								{ctx}
 								kind={{ ...aggregateKind, optional: true }}
@@ -533,6 +533,8 @@
 					{:else}<input
 							class={cn(CONTROL, 'w-24')}
 							type="number"
+							inputmode={m.q === 'count' ? 'numeric' : 'decimal'}
+							enterkeyhint="done"
 							min={m.q === 'count' ? 0 : undefined}
 							step={m.q === 'count' ? 1 : 'any'}
 							value={m.n ?? ''}
@@ -616,6 +618,8 @@
 				<input
 					class={cn(CONTROL, 'w-24')}
 					type="number"
+					inputmode="decimal"
+					enterkeyhint="done"
 					min="0.1"
 					step="0.1"
 					aria-label={msg(fuselage, 'view.radius')}
@@ -650,8 +654,12 @@
 							{@const matching = matchingVariables}
 							<input
 								bind:this={varInputEl}
-								class={cn(CONTROL, 'w-40')}
+								class={cn(CONTROL, 'w-full max-w-40 min-w-0')}
 								type="text"
+								enterkeyhint="done"
+								autocapitalize="none"
+								autocorrect="off"
+								spellcheck={false}
 								role="combobox"
 								aria-autocomplete="list"
 								aria-expanded="true"
@@ -730,8 +738,8 @@
 							</ul>
 						{:else if varState.mode === 'editing' && c.arg !== null && 'var' in c.arg}
 							{@const error = varError(r, c.op, varState.draft, variables)}
-							<div class="flex min-w-48 flex-col gap-0.5" data-variable-editor>
-								<div class="w-64">
+							<div class="flex w-full max-w-64 min-w-0 flex-col gap-0.5" data-variable-editor>
+								<div class="w-full max-w-64 min-w-0">
 									<CodeEditor
 										language="javascript"
 										wrap
@@ -762,12 +770,13 @@
 								data-variable={named}
 								><button
 									type="button"
-									class="font-mono"
+									class="hit-expand [--hit-target:0px] font-mono"
 									aria-label={msg(fuselage, 'view.editVariable')}
 									onclick={() => (varState = { mode: 'editing', draft: text })}>@{named}</button
 								>
 								<button
 									type="button"
+									class="hit-expand [--hit-target:0px] inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
 									aria-label={msg(fuselage, 'view.removeValue')}
 									onclick={() => setArg(null)}>×</button
 								></span
@@ -818,8 +827,9 @@
 							/>
 						{:else if c.op === 'like'}
 							<input
-								class={cn(CONTROL, 'w-48')}
+								class={cn(CONTROL, 'w-full max-w-48 min-w-0')}
 								type="text"
+								enterkeyhint="done"
 								aria-label={msg(fuselage, 'view.text')}
 								value={c.arg !== null && 'lit' in c.arg ? String(c.arg.lit ?? '') : ''}
 								oninput={(e) =>
@@ -846,6 +856,7 @@
 											>{String(item)}
 											<button
 												type="button"
+												class="hit-expand [--hit-target:0px] inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
 												aria-label={msg(fuselage, 'view.removeValue')}
 												onclick={() => setList(list.filter((_, j) => j !== i))}>×</button
 											></span
@@ -894,7 +905,11 @@
 							</button>
 						{/snippet}
 					</Popover.Trigger>
-					<Popover.Content align="end" class="w-48 p-2" aria-label={msg(fuselage, 'view.operand')}>
+					<Popover.Content
+						align="end"
+						class="w-48 max-w-[calc(100vw-1rem)] p-2"
+						aria-label={msg(fuselage, 'view.operand')}
+					>
 						<Combobox
 							variant="ghost"
 							class="w-auto"

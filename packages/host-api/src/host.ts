@@ -266,6 +266,13 @@ export type HostPorts = {
 	 * counted. Work that answers a person never waits here. Absent: every run starts at once.
 	 */
 	readonly units?: { next(): Promise<void> };
+	/**
+	 * Who writes into an event stream `ActiveWorkspace.handle` answered while it is silent, so that nothing on the way
+	 * takes it for dead. `'host'`: this host does, every stream it holds, and the release sets no timer for one.
+	 * Absent: the release writes a comment line every 25 s. An integration's status stream (`WorkspaceLinks.admin`)
+	 * is always the release's.
+	 */
+	readonly pings?: 'host';
 	/** Told each live delta a committed write captured, for a host whose other nodes serve the environment too. */
 	readonly on_delta?: (captured: readonly Json[]) => void;
 };

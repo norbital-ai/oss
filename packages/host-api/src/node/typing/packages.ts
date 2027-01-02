@@ -17,7 +17,6 @@ import {
 } from 'node:fs/promises';
 import { dirname, join, posix, relative } from 'node:path';
 import { Effect, Predicate, Schema } from 'effect';
-import { parseSync } from 'rolldown/utils';
 import { typingFailed, type TypingError } from './process.ts';
 
 /** An installed `node_modules`, filed: the folder of each package it holds, and all folders those lead to. */
@@ -47,7 +46,7 @@ const RESOLVED = [
 	'imports'
 ];
 /** Svelte's own `declare module '*.svelte'`, which would stand in for every component; its lines stay, as blank ones. */
-const ANY_COMPONENT = /declare module '\*\.svelte' \{[\s\S]*?\n\}/;
+const ANY_COMPONENT = /declare module '\*\.svelte' \{[\s\S]*?(?:\n\}|$)/;
 /** What source names: a module, a type package or a file. */
 const NAMED_IN = /\b(?:from|import|require|module|types\s*=|path\s*=)[\s(]*["'`]([^"'`\n]+)/g;
 const PACKAGE = /^(?:@[\w.~-]+\/)?[\w~-][\w.~-]*/;
@@ -97,22 +96,22 @@ const under = (path: string) => {
 	const [first = '', ...rest] = posix.normalize(path).split('/');
 	return rest.length === 0 ? '' : first;
 };
-/** Text and comments of a declaration file, which has no regular expressions to take for either. */
+/**
+ * Text and comments of a declaration file, which has no regular expressions to take for either. One that never ends runs
+ * to the end of the file: it is looked for once.
+ */
 const TOKEN =
-	/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\[^])*`|\/\*[^]*?\*\/|\/\/[^\n]*/g;
-const withoutComments = (rel: string, text: string) => {
-	const kept = (comment: string) => (/^\/\/\/\s*<reference\s/.test(comment) ? comment : ' ');
-	if (/\.d\.[mc]?ts$/.test(rel))
-		return text.replace(TOKEN, (token) => (token.startsWith('/') ? kept(token) : token));
-	if (rel.endsWith('.svelte')) return text;
-	return parseSync(rel, text)
-		.comments.toReversed()
-		.reduce(
-			(said, { start, end }) =>
-				`${said.slice(0, start)}${kept(said.slice(start, end))}${said.slice(end)}`,
-			text
-		);
-};
+	/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\[^])*`|\/\*[^]*?(?:\*\/|$)|\/\/[^\n]*/g;
+/**
+ * Other source keeps its comments: a package one of them names leads there too, which costs a link. Nothing parses it
+ * here, since a parser ends its process on source nested deep enough, and this one is every workspace's.
+ */
+const withoutComments = (rel: string, text: string) =>
+	/\.d\.[mc]?ts$/.test(rel)
+		? text.replace(TOKEN, (token) =>
+				token.startsWith('/') && !/^\/\/\/\s*<reference\s/.test(token) ? ' ' : token
+			)
+		: text;
 /** What a source file names beside `known`. Comments hold examples, looked at only where they could matter. */
 const namesIn = (rel: string, text: string, known: ReadonlySet<string>) => {
 	const found = (of: string) =>
@@ -161,7 +160,8 @@ const read = async (name: string, dir: string) => {
 			} else if (name === 'svelte' && rel.startsWith('types/'))
 				kept = text.replace(ANY_COMPONENT, (said) => said.replace(/[^\n]/g, ''));
 			files.set(rel, kept === text ? undefined : kept);
-			hash.update(`\0${kept}`);
+			// its length tells where it ends: whoever files a folder first files it for every workspace
+			hash.update(`\0${kept.length}\0${kept}`);
 			if (!rel.endsWith('.json'))
 				for (const other of namesIn(rel, kept, said)) {
 					if (other.startsWith('.')) next.push(under(posix.join(posix.dirname(rel), other)));

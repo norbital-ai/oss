@@ -1,12 +1,14 @@
 // The conversation one batch of an inference holds with its model: turns that work with tools, then a few that may only
 // finish, until an answer passes the output's check, the model refuses or the budget is spent.
+import { isJsonList, isJsonObject } from '@norbital-ai/store';
 import {
 	type AiMessage,
 	FacilityFailure,
 	type PortFailure,
 	textOf,
 	type ToolBehavior,
-	type TypingPort
+	type TypingPort,
+	json_of_text
 } from '@norbital-ai/host-api';
 import { Clock, Effect, Option, Result, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
@@ -24,7 +26,7 @@ import {
 	SUBMIT
 } from './infer-offer.ts';
 import type { InferOutput } from './infer-output.ts';
-import { given, isList, isObj } from './json.ts';
+import { given } from './json.ts';
 import { runJs } from './run-js.ts';
 import type { ToolCall } from './schema.ts';
 import { model_step, run_calls, type ModelCarry } from './step.ts';
@@ -134,17 +136,16 @@ const decodeSubmission = Schema.decodeUnknownOption(
 const decodeRefusal = Schema.decodeUnknownOption(
 	Schema.Struct({ message: Schema.Trim.check(Schema.isNonEmpty()) })
 );
-const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 
 /** The JSON value a `run_js` call returned, without the `Warnings:` and `Logs:` sections of its text; none for an error. */
 const returned = (result: Json): Json | undefined => {
-	if (isObj(result) && typeof result['error'] === 'string') return undefined;
+	if (isJsonObject(result) && typeof result['error'] === 'string') return undefined;
 	if (typeof result !== 'string') return result;
 	const head =
 		(result.split('\n\nLogs:\n', 1)[0] ?? '').split('\n\nWarnings:\n', 1)[0]?.trim() ?? '';
 	return head === '' || head.startsWith('Logs:\n')
 		? undefined
-		: Option.getOrElse(decodeJsonText(head), () => head);
+		: Option.getOrElse(json_of_text(head), () => head);
 };
 
 /** What one tool call did: its result, and the inference's end when it submitted or refused. */
@@ -313,9 +314,9 @@ const SKIPPED: Called = {
 	result: { skipped: 'An earlier call submitted this step; no later operation ran.' }
 };
 const reportsFailure = (result: Json): boolean => {
-	if (!isObj(result)) return false;
+	if (!isJsonObject(result)) return false;
 	const { error, errors, refused } = result;
-	return typeof error === 'string' || (isList(errors) && errors.length > 0) || refused === true;
+	return typeof error === 'string' || (isJsonList(errors) && errors.length > 0) || refused === true;
 };
 /** One call answered in the transcript, in order; those after a submission are recorded as skipped. */
 const answerCall = (batch: Batch, working: boolean) =>
@@ -378,9 +379,9 @@ const written = Effect.fnUntraced(function* (
 		return { ok: true, value: textOf(content) };
 	}
 	const value =
-		typeof content === 'string' ? Option.getOrUndefined(decodeJsonText(content)) : content;
+		typeof content === 'string' ? Option.getOrUndefined(json_of_text(content)) : content;
 	const refusing =
-		isObj(value) && typeof value['$refuse'] === 'string' ? value['$refuse'].trim() : '';
+		isJsonObject(value) && typeof value['$refuse'] === 'string' ? value['$refuse'].trim() : '';
 	if (refusing !== '') return yield* invalid(refusing);
 	const answer = value === undefined ? undefined : yield* settle(batch, value);
 	if (answer?.ok !== true && ++strikes.unusable > FAILURES)

@@ -2,7 +2,12 @@
 import { Cause, Effect, Option, Queue, Schema, Stream } from 'effect';
 import { ActRefused, ProtocolFailed } from '../decl/errors.ts';
 import type { Json } from '../decl/values.ts';
-import { type ImportStartInput, type InstanceStatus, McpLinkTools } from '@norbital-ai/host-api';
+import {
+	type ImportStartInput,
+	type InstanceStatus,
+	McpLinkTools,
+	json_of_text
+} from '@norbital-ai/host-api';
 import { decode_status } from '../protocol/instance-status.ts';
 import { InstanceMessage, IntegrationOffer, WireError } from '../protocol/schema.ts';
 import { browserTransport } from '../protocol/client.ts';
@@ -36,7 +41,6 @@ const decodeIntegrationThreads = Schema.decodeUnknownEffect(
 );
 const decodeInstanceMessages = Schema.decodeUnknownEffect(Schema.Array(InstanceMessage));
 const decodeMcpTools = Schema.decodeUnknownEffect(McpLinkTools);
-const decodeJsonString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 /** The list's path: a canonical path keeps no trailing slash. */
 const list = (options: Options) => (options.base ?? BASE).slice(0, -1);
 /** One integration route's `value`, its refusal as `ActRefused`. */
@@ -169,7 +173,7 @@ export function integration_client(instance: string, options: Options = {}) {
 					Effect.flatMap((source) =>
 						Effect.sync(() => {
 							source.onmessage = (event: MessageEvent<unknown>) => {
-								const parsed = decodeJsonString(event.data);
+								const parsed = json_of_text(event.data);
 								const decoded = Option.isSome(parsed) ? decode_status(parsed.value) : null;
 								if (decoded !== null && decoded.instance === instance)
 									Queue.offerUnsafe(queue, decoded);
@@ -213,7 +217,7 @@ export function integration_clients(options: Options = {}) {
 	const open = () => {
 		const opened = new EventSource(`${list(options)}?stream=1`);
 		opened.onmessage = (event: MessageEvent<unknown>) => {
-			const parsed = decodeJsonString(event.data);
+			const parsed = json_of_text(event.data);
 			const status = Option.isSome(parsed) ? decode_status(parsed.value) : null;
 			if (status === null) {
 				const error = new ProtocolFailed({

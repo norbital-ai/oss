@@ -1,4 +1,4 @@
-// The PGlite database adapter (fuselage dev, the test kit, local hosts). In process, so a "round trip" is a call; there is no wire to bound.
+// The PGlite database adapter (fuselage dev, test databases, local hosts). In process, so a "round trip" is a call; there is no wire to bound.
 // Every call is a complete SQL batch in one PGlite transaction, the only way to hold its connection exclusively.
 // The 20 s wall requests rollback between native statements. A running WASM statement cannot be forcibly cancelled;
 // interruption waits for its native transaction to settle before the database can be released.
@@ -6,8 +6,8 @@ import { parse as protocolResults, PGlite, protocol, type Extensions } from '@el
 import { btree_gist } from '@electric-sql/pglite/contrib/btree_gist';
 import { vector } from '@electric-sql/pglite-pgvector';
 import { Context, Duration, Effect, Layer, Option, Predicate, Schema, type Scope } from 'effect';
-import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { readdir, readFile, rm, stat, utimes } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -28,6 +28,7 @@ import {
 	parse,
 	PARSED_OIDS
 } from '../../wire.ts';
+import { write_whole } from '../write-whole.ts';
 
 /** Native driver calls only: each release creates its own Effect adapter and database failures. */
 export type PgliteClient = {
@@ -93,7 +94,7 @@ const namedRunner = (
 		let name = names.get(s.text);
 		if (name === undefined) {
 			if (names.size >= NAMED || (names.size > 0 && held + s.text.length > NAMED_TEXT)) {
-				// only its own: the session may hold others' (the test kit's)
+				// only its own: the session may hold others' (a test database's)
 				await execProtocol(
 					Buffer.concat([
 						...[...names.values()].map((old) => serialize.close({ type: 'S', name: old })),
@@ -192,7 +193,7 @@ const pristineFile = async () => {
 };
 /** A dump no process has read for this long belongs to a PGlite build no checkout uses any more. */
 const DUMP_IDLE_MILLIS = 7 * 86_400_000;
-// The machine's dump, else initdb once and keep it (written whole, then renamed, so no process reads half of one). A
+// The machine's dump, else initdb once and keep it. A
 // read marks the dump used; a new one removes the dumps idle past `DUMP_IDLE_MILLIS`, so builds that come and go
 // (every relink is another key) do not pile up.
 const isMissing = (error: unknown): boolean =>
@@ -212,12 +213,10 @@ const dump = Effect.gen(function* () {
 		return new Blob([new Uint8Array(kept.value)]);
 	}
 	const blob = yield* initdb;
+	const bytes = yield* Effect.tryPromise({ try: () => blob.arrayBuffer(), catch: db_error });
+	yield* write_whole(file, new Uint8Array(bytes)).pipe(Effect.mapError(db_error));
 	yield* Effect.tryPromise({
 		try: async () => {
-			const temporary = `${file}.${randomUUID()}`;
-			await mkdir(dirname(file), { recursive: true });
-			await writeFile(temporary, new Uint8Array(await blob.arrayBuffer()));
-			await rename(temporary, file);
 			for (const name of await readdir(dirname(file))) {
 				const other = join(dirname(file), name),
 					// another process may remove it first

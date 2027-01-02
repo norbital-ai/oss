@@ -48,6 +48,8 @@ export type DateFieldOptions = {
 	readonly zone?: () => string;
 	/** Disabled state. */
 	readonly disabled?: () => boolean;
+	/** Read-only state (allows focus and arrow navigation across segments without editing). */
+	readonly readonly?: () => boolean;
 	/** Minimum allowed date value. */
 	readonly min?: () => DateValue | undefined;
 	/** Maximum allowed date value. */
@@ -67,6 +69,8 @@ export type TimeFieldOptions = {
 	readonly granularity?: () => 'hour' | 'minute';
 	/** Disabled state. */
 	readonly disabled?: () => boolean;
+	/** Read-only state (allows focus and arrow navigation across segments without editing). */
+	readonly readonly?: () => boolean;
 };
 
 /** Return value of `create_time_field`. */
@@ -141,6 +145,21 @@ const PLACEHOLDERS: Record<EditableDatePart, string> = {
 };
 
 const pad = (n: number, len = 2) => String(n).padStart(len, '0');
+
+let cachedPlaintextEditable: 'plaintext-only' | 'true' | null = null;
+function plaintextContentEditable(): 'plaintext-only' | 'true' {
+	if (cachedPlaintextEditable !== null) return cachedPlaintextEditable;
+	if (typeof document === 'undefined') return 'plaintext-only';
+	try {
+		const probe = document.createElement('span');
+		probe.contentEditable = 'plaintext-only';
+		cachedPlaintextEditable =
+			probe.contentEditable === 'plaintext-only' ? 'plaintext-only' : 'true';
+	} catch {
+		cachedPlaintextEditable = 'true';
+	}
+	return cachedPlaintextEditable;
+}
 
 function dateTemplate(
 	locale: string,
@@ -243,6 +262,7 @@ export function create_date_field(options: DateFieldOptions) {
 	const locale = $derived(options.locale?.() ?? 'en-US');
 	const zone = $derived(options.zone?.() ?? getLocalTimeZone());
 	const disabled = $derived(options.disabled?.() ?? false);
+	const readonly = $derived(options.readonly?.() ?? false);
 	let current = $state<DateValue | undefined>(untrack(() => options.value()));
 	let lastExternal = untrack(() => options.value());
 	$effect(() => {
@@ -333,6 +353,37 @@ export function create_date_field(options: DateFieldOptions) {
 		})
 	);
 
+	function clearPart(part: EditableDatePart): void {
+		if (typing?.part === part && typing.buf.length > 0) {
+			const next = typing.buf.slice(0, -1);
+			typing = next === '' ? null : { part, buf: next };
+			return;
+		}
+		const nextDraft = { ...draft };
+		delete nextDraft[part];
+		draft = nextDraft;
+		if (current !== undefined) commit(undefined);
+	}
+
+	function typeDigit(part: EditableDatePart, digit: string): void {
+		const base = current ?? defaultBase(granularity, zone);
+		const bounds = segmentBounds(part, base);
+		const nextBuf = typing?.part === part ? typing.buf + digit : digit;
+		const parsed = Number(nextBuf);
+
+		// Commit immediately once full digit count is reached, or if appending another digit would always exceed max
+		const reachedMaxDigits = nextBuf.length >= bounds.digits;
+		const cannotTakeMore =
+			nextBuf.length < bounds.digits && parsed * 10 > bounds.max && parsed >= bounds.min;
+
+		if (reachedMaxDigits || cannotTakeMore) {
+			typing = null;
+			applyPart(part, parsed, true);
+		} else {
+			typing = { part, buf: nextBuf };
+		}
+	}
+
 	function handleKeydown(part: EditableDatePart, event: KeyboardEvent): void {
 		if (disabled) return;
 		if (event.key === 'ArrowLeft') {
@@ -347,6 +398,7 @@ export function create_date_field(options: DateFieldOptions) {
 			moveSegment(part, 1);
 			return;
 		}
+		if (readonly) return;
 		if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
 			event.preventDefault();
 			flushBuffer();
@@ -365,35 +417,25 @@ export function create_date_field(options: DateFieldOptions) {
 		}
 		if (event.key === 'Backspace' || event.key === 'Delete') {
 			event.preventDefault();
-			if (typing?.part === part && typing.buf.length > 0) {
-				const next = typing.buf.slice(0, -1);
-				typing = next === '' ? null : { part, buf: next };
-				return;
-			}
-			const nextDraft = { ...draft };
-			delete nextDraft[part];
-			draft = nextDraft;
-			if (current !== undefined) commit(undefined);
+			clearPart(part);
 			return;
 		}
 		if (/^\d$/.test(event.key)) {
 			event.preventDefault();
-			const base = current ?? defaultBase(granularity, zone);
-			const bounds = segmentBounds(part, base);
-			const nextBuf = typing?.part === part ? typing.buf + event.key : event.key;
-			const parsed = Number(nextBuf);
+			typeDigit(part, event.key);
+		}
+	}
 
-			// Commit immediately once full digit count is reached, or if appending another digit would always exceed max
-			const reachedMaxDigits = nextBuf.length >= bounds.digits;
-			const cannotTakeMore =
-				nextBuf.length < bounds.digits && parsed * 10 > bounds.max && parsed >= bounds.min;
-
-			if (reachedMaxDigits || cannotTakeMore) {
-				typing = null;
-				applyPart(part, parsed, true);
-			} else {
-				typing = { part, buf: nextBuf };
-			}
+	function handleBeforeInput(part: EditableDatePart, event: InputEvent): void {
+		event.preventDefault();
+		if (disabled || readonly) return;
+		if (event.inputType === 'deleteContentBackward' || event.inputType === 'deleteContentForward') {
+			clearPart(part);
+			return;
+		}
+		if (event.data) {
+			const digits = event.data.replace(/\D/g, '');
+			for (const ch of digits) typeDigit(part, ch);
 		}
 	}
 
@@ -423,7 +465,12 @@ export function create_date_field(options: DateFieldOptions) {
 			const numeric = current !== undefined ? readDatePart(current, part) : draft[part];
 			return {
 				role: 'spinbutton' as const,
-				tabindex: disabled ? undefined : 0,
+				tabindex: disabled ? -1 : 0,
+				contenteditable: disabled || readonly ? undefined : plaintextContentEditable(),
+				inputmode: 'numeric' as const,
+				autocorrect: 'off' as const,
+				autocapitalize: 'off' as const,
+				spellcheck: false,
 				'data-segment': part,
 				'aria-label': part,
 				'aria-valuemin': bounds.min,
@@ -431,6 +478,8 @@ export function create_date_field(options: DateFieldOptions) {
 				'aria-valuenow': numeric,
 				'aria-valuetext': seg.placeholder ? 'Empty' : seg.value,
 				'aria-disabled': disabled ? (true as const) : undefined,
+				'aria-readonly': readonly ? (true as const) : undefined,
+				onbeforeinput: (e: InputEvent) => handleBeforeInput(part, e),
 				onkeydown: (e: KeyboardEvent) => handleKeydown(part, e),
 				onblur: () => {
 					if (typing?.part === part) flushBuffer();
@@ -452,6 +501,7 @@ export function create_time_field(options: TimeFieldOptions) {
 
 	const granularity = $derived(options.granularity?.() ?? 'minute');
 	const disabled = $derived(options.disabled?.() ?? false);
+	const readonly = $derived(options.readonly?.() ?? false);
 	let current = $state<Time | undefined>(untrack(() => options.value()));
 	let lastExternal = untrack(() => options.value());
 	$effect(() => {
@@ -536,6 +586,30 @@ export function create_time_field(options: TimeFieldOptions) {
 		return out;
 	});
 
+	function clearPart(part: EditableTimePart): void {
+		if (typing?.part === part && typing.buf.length > 0) {
+			const next = typing.buf.slice(0, -1);
+			typing = next === '' ? null : { part, buf: next };
+			return;
+		}
+		const nextDraft = { ...draft };
+		delete nextDraft[part];
+		draft = nextDraft;
+		if (current !== undefined) commit(undefined);
+	}
+
+	function typeDigit(part: EditableTimePart, digit: string): void {
+		const max = part === 'hour' ? 23 : 59;
+		const nextBuf = typing?.part === part ? typing.buf + digit : digit;
+		const parsed = Number(nextBuf);
+		if (nextBuf.length >= 2 || parsed * 10 > max) {
+			typing = null;
+			applyPart(part, parsed, true);
+		} else {
+			typing = { part, buf: nextBuf };
+		}
+	}
+
 	function handleKeydown(part: EditableTimePart, event: KeyboardEvent): void {
 		if (disabled) return;
 		if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
@@ -546,6 +620,7 @@ export function create_time_field(options: TimeFieldOptions) {
 			if (nextPart !== undefined) nodes.get(nextPart)?.focus();
 			return;
 		}
+		if (readonly) return;
 		if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
 			event.preventDefault();
 			flushBuffer();
@@ -556,28 +631,25 @@ export function create_time_field(options: TimeFieldOptions) {
 		}
 		if (event.key === 'Backspace' || event.key === 'Delete') {
 			event.preventDefault();
-			if (typing?.part === part && typing.buf.length > 0) {
-				const next = typing.buf.slice(0, -1);
-				typing = next === '' ? null : { part, buf: next };
-				return;
-			}
-			const nextDraft = { ...draft };
-			delete nextDraft[part];
-			draft = nextDraft;
-			if (current !== undefined) commit(undefined);
+			clearPart(part);
 			return;
 		}
 		if (/^\d$/.test(event.key)) {
 			event.preventDefault();
-			const max = part === 'hour' ? 23 : 59;
-			const nextBuf = typing?.part === part ? typing.buf + event.key : event.key;
-			const parsed = Number(nextBuf);
-			if (nextBuf.length >= 2 || parsed * 10 > max) {
-				typing = null;
-				applyPart(part, parsed, true);
-			} else {
-				typing = { part, buf: nextBuf };
-			}
+			typeDigit(part, event.key);
+		}
+	}
+
+	function handleBeforeInput(part: EditableTimePart, event: InputEvent): void {
+		event.preventDefault();
+		if (disabled || readonly) return;
+		if (event.inputType === 'deleteContentBackward' || event.inputType === 'deleteContentForward') {
+			clearPart(part);
+			return;
+		}
+		if (event.data) {
+			const digits = event.data.replace(/\D/g, '');
+			for (const ch of digits) typeDigit(part, ch);
 		}
 	}
 
@@ -607,7 +679,12 @@ export function create_time_field(options: TimeFieldOptions) {
 				current !== undefined ? (part === 'hour' ? current.hour : current.minute) : draft[part];
 			return {
 				role: 'spinbutton' as const,
-				tabindex: disabled ? undefined : 0,
+				tabindex: disabled ? -1 : 0,
+				contenteditable: disabled || readonly ? undefined : plaintextContentEditable(),
+				inputmode: 'numeric' as const,
+				autocorrect: 'off' as const,
+				autocapitalize: 'off' as const,
+				spellcheck: false,
 				'data-segment': part,
 				'aria-label': part,
 				'aria-valuemin': 0,
@@ -615,6 +692,8 @@ export function create_time_field(options: TimeFieldOptions) {
 				'aria-valuenow': numeric,
 				'aria-valuetext': seg.placeholder ? 'Empty' : seg.value,
 				'aria-disabled': disabled ? (true as const) : undefined,
+				'aria-readonly': readonly ? (true as const) : undefined,
+				onbeforeinput: (e: InputEvent) => handleBeforeInput(part, e),
 				onkeydown: (e: KeyboardEvent) => handleKeydown(part, e),
 				onblur: () => {
 					if (typing?.part === part) flushBuffer();
@@ -845,7 +924,8 @@ export function create_calendar(options: CalendarOptions) {
 						selectDay(date);
 					}
 				},
-				onpointerenter: () => {
+				onpointerenter: (event?: PointerEvent) => {
+					if (event?.pointerType === 'touch') return;
 					if (mode === 'range' && pendingRange !== null && !off) {
 						pendingRange = { start: pendingRange.start, hovered: date };
 					}

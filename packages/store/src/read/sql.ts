@@ -1108,22 +1108,6 @@ export const pred: (
 		case 'in': {
 			const f = yield* fieldOf(b, c, p.field, lv);
 			const args = p.args;
-			if (!argument_list(args) && args._tag === 'Member') {
-				// the earlier member's rows are the composed statement's CTE `"m:<member>"`, already under its own scope;
-				// `field` may be a path through the member's relation arms (`employment_id.company_id`); a many arm's rows
-				// each give theirs (a lax jsonpath walks into the arrays)
-				const x = yield* col(b, c, a, p.field, lv),
-					m = b.alias(),
-					v = b.alias();
-				const path = lit(
-					`$${args.field
-						.split('.')
-						.map((part) => `."${part}"`)
-						.join('')}`
-				);
-				const hit = `(${x} = ANY(ARRAY(SELECT (${v} #>> '{}')::${f.pg} FROM ${q(args.member)} ${m}, jsonb_path_query(${m}.j::jsonb, ${path}) ${v} WHERE jsonb_typeof(${v}) <> 'null')))`;
-				return p.negated ? `(NOT COALESCE(${hit}, false))` : hit;
-			}
 			const raw = argument_list(args) ? args : yield* b.operand(args);
 			const list = yield* listParam(raw, { name: f.name, pg: f.pg, email: f.email === true });
 			const column = yield* col(b, c, a, p.field, lv);
@@ -2032,6 +2016,7 @@ export const compile = Effect.fn('Store.compile')(function* (
 		// `search.semantic`'s platform embedding, cosine, probed by an embedded text or by a readable record's own vector
 		if (c.model.semantic === undefined)
 			return yield* invalid(`'${c.name}' declares no search.semantic`);
+		yield* exposedAll(c, c.model.semantic.fields, lv, 'search.semantic');
 		b.touch(c.model.name, EMBEDDING_COLUMN);
 		const x = `${a}.${q(EMBEDDING_COLUMN)}`,
 			s = b.alias();
@@ -2125,6 +2110,7 @@ export const compile = Effect.fn('Store.compile')(function* (
 			// then fuse both rankings by reciprocal rank (k = 60); one page, no cursor.
 			if (c.model.semantic === undefined)
 				return yield* invalid(`'${c.name}' declares no search.semantic`);
+			yield* exposedAll(c, c.model.semantic.fields, lv, 'search.semantic');
 			if (ir.page._tag === 'Limit' && ir.page.after !== undefined)
 				return yield* invalid('a /semantic search reads one page');
 			b.touch(c.model.name, EMBEDDING_COLUMN);

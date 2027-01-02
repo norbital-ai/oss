@@ -1,6 +1,6 @@
 // What `read_file` shows of an ingest: its lines or the lines that hold a text, its data's summary, a page or an image.
-import { Effect, Option, Schema } from 'effect';
-import { FacilityFailure } from '@norbital-ai/host-api';
+import { Effect, Option } from 'effect';
+import { FacilityFailure, json_of_text } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
 import {
 	dataSummary,
@@ -14,7 +14,7 @@ import {
 import type { readFileTool } from './definitions.ts';
 import { sourceFile } from './files.ts';
 import { err, ok } from './helpers.ts';
-import { storedFilesSql } from './ingest-view.sql.ts';
+import { attachmentsSql } from '../../integrations/outbound.sql.ts';
 import type { Ingest } from './ingests.ts';
 import { pageOf } from './page.ts';
 import { showPicture } from './picture.ts';
@@ -46,7 +46,7 @@ const storedOf = Effect.fnUntraced(function* (x: ToolContext, entry: Ingest) {
 			`The ingest of ${name} failed: ${reason ?? 'its files are not stored'}.`
 		);
 	}
-	const rows = yield* x.engine.db.rows(StoredFile, storedFilesSql(entry.files.map((f) => f.id)));
+	const rows = yield* x.engine.db.rows(StoredFile, attachmentsSql(entry.files.map((f) => f.id)));
 	const byId = new Map(rows.map((f) => [f.id, f])),
 		main = byId.get(entry.id);
 	if (main === undefined)
@@ -101,11 +101,11 @@ const summaryOf = (
 	source: string | undefined,
 	written: string | undefined
 ) => {
-	const json = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))(text);
+	const json = json_of_text(text);
 	if (Option.isNone(json))
 		return err(`The ingest ${output} is no longer readable: ingest the file again.`);
 	const summary = dataSummary(json.value),
-		run = `run_js { files: [{ id: '${file.id}' }] }`,
+		run = `run_js { code, input: { files: [{ id: '${file.id}' }] } }`,
 		pictures = images === 0 ? '' : `; its images: read_file { id: ${output}, image: n }`;
 	return ok({
 		output,
@@ -181,7 +181,9 @@ export const readIngest = Effect.fn('AgentTool.readIngest')(function* (
 			x.mode === 'agent' && x.engine.convert?.transform !== undefined && ingest.entry === undefined;
 	if (main.mime === 'application/json')
 		return i.find
-			? err(`${o} is data, not lines: find it with run_js { files: [{ id: '${main.id}' }] }.`)
+			? err(
+					`${o} is data, not lines: find it with run_js { code, input: { files: [{ id: '${main.id}' }] } }.`
+				)
 			: summaryOf(
 					o,
 					name,

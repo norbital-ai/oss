@@ -7,7 +7,7 @@ import { memberTeams } from '../identity/teams.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { Effect, Result, Schema } from 'effect';
 import { copiedSql, db_error, DbError, type RawDb, type Sql } from '@norbital-ai/host-api';
-import { LIMITS, type Outcome, type RowData } from '../contracts.ts';
+import { LIMITS, type Outcome, type Refused, type RowData } from '../contracts.ts';
 import { canonical, literal, read_content, sha256 } from '@norbital-ai/store';
 import { TenantDb, type SqlReadCaptureService, type TenantDbShape } from '../db/tenant-db.ts';
 import { RATE_LIMITED } from '../../protocol/wire.ts';
@@ -273,6 +273,24 @@ export function rate(
 
 // ── SQLSTATE → outcome: the schema area's map, plus `fus_assert`'s codes ──
 type Decided = { outcome: Outcome; record: boolean; replay: boolean };
+/**
+ * Why a held record does not change, from the lock's `<state> <names>`: nobody changes one that is `Pending`, and its
+ * approvers are named, who may request changes; once they did, its requester alone may make them.
+ */
+const held_by = (told: string): Pick<Refused, 'message' | 'values'> => {
+	const at = told.indexOf(' '),
+		names = told.slice(at + 1),
+		who = names.replaceAll('\n', ' or ');
+	return told.slice(0, at) === 'Pending'
+		? {
+				message: `Under approval: nobody may change it until it is decided. ${who || 'Its approvers'} may request changes.`,
+				...(names === '' ? {} : { values: { approvers: names } })
+			}
+		: {
+				message: `Under approval: changes were requested, and only ${who || 'its requester'} may make them.`,
+				...(names === '' ? {} : { values: { who: names } })
+			};
+};
 export function decided(e: unknown, constraints: ReadonlyMap<string, RuleMeta>): Decided {
 	if (!(e instanceof DbError)) throw e;
 	if (e.sqlstate === 'BA001') {
@@ -295,20 +313,15 @@ export function decided(e: unknown, constraints: ReadonlyMap<string, RuleMeta>):
 				outcome: { kind: 'refused', code, message: RATE_LIMITED },
 				...afterRollback('rate_limited')
 			};
-		// the approval lock (lock.ts): `<request id> <why>`, or for `held_by` who may change the record, a name a line
+		// the approval lock (lock.ts): `<request id> <why>`, or for `held_by` `<request id> <state> <names>`, a name a line
 		if (code === 'under_approval' || code === 'held_by') {
 			const at = detail.indexOf(' '),
-				told = detail.slice(at + 1),
-				who = code === 'held_by' ? told : '';
+				told = detail.slice(at + 1);
 			return {
 				outcome: {
 					kind: 'refused',
 					code: 'locked',
-					message:
-						code === 'under_approval'
-							? told
-							: `Under approval: ${who.replaceAll('\n', ' or ') || 'its approvers or requester'} may change it.`,
-					...(who === '' ? {} : { values: { who } }),
+					...(code === 'held_by' ? held_by(told) : { message: told }),
 					data: { request_id: detail.slice(0, at) }
 				},
 				...afterRollback('refused')
@@ -562,7 +575,7 @@ export function makeReadGuards(sourceEpoch: string) {
 		consume(consumed: number): void {
 			for (const [key, entry] of published) if (entry.generation <= consumed) published.delete(key);
 		},
-		/** Clears retained read guards at a batched scan checkpoint boundary so `MAX_GUARDS` stays O(1) per batch. */
+		/** Clears retained read guards at a batched scan checkpoint boundary so `LIMITS.readGuards` bounds one batch. */
 		reset(): void {
 			published = new Map();
 			inconsistent = false;

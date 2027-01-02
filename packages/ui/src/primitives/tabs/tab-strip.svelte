@@ -50,7 +50,11 @@ switch a view the caller renders. Its type follows the enclosing `Tabs` level, o
 	import { cn, ui_text } from '../utils.js';
 	import { TAB_LEVEL, tabLevel, tabVariant } from './level.js';
 	import { TAB_ICON, TAB_LIST, TAB_TRIGGER, TAB_TYPE } from './style.js';
-	import { create_overflow, create_roving_focus } from '../../behaviors/index.js';
+	import {
+		bind_active_indicator,
+		create_overflow,
+		create_roving_focus
+	} from '../../behaviors/index.js';
 	import OverflowTrigger from './overflow-trigger.svelte';
 
 	let { items, value, on_value_change, label, level, class: className }: TabStripProps = $props();
@@ -96,12 +100,30 @@ switch a view the caller renders. Its type follows the enclosing `Tabs` level, o
 <svelte:element
 	this={links ? 'nav' : 'div'}
 	{@attach strip.list}
+	{@attach bind_active_indicator({
+		active: () => value,
+		selector: ':scope > [data-state="active"]',
+		disabled: () => variant === 'chips' || strip.active_in_hidden
+	})}
 	role={links ? undefined : 'tablist'}
 	aria-label={label}
 	class={listClass}
 	data-tabs-variant={variant}
 	onkeydown={links ? undefined : roving.root_attrs().onkeydown}
 >
+	{#if variant !== 'chips'}
+		<span
+			aria-hidden="true"
+			data-active-indicator
+			class={cn(
+				'pointer-events-none absolute top-0 left-0 z-0 opacity-0',
+				variant === 'default' &&
+					'rounded-inset bg-surface-active inset-ring-1 inset-ring-border-active shadow-active',
+				variant === 'underline' &&
+					"after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:bg-foreground after:content-['']"
+			)}
+		></span>
+	{/if}
 	{#each strip.visible as item (item.name)}
 		{#if item.href !== undefined}
 			<a
@@ -128,20 +150,20 @@ switch a view the caller renders. Its type follows the enclosing `Tabs` level, o
 	{#if strip.has_overflow}
 		<Popover.Root bind:open={strip.more_open}>
 			<OverflowTrigger active={strip.active_in_hidden} label={overflowLabel} class={trigger} />
-			<Popover.Content align="end" class="flex w-56 flex-col gap-0.5 p-1">
+			<Popover.Content align="end" class="flex w-56 max-w-[calc(100vw-1rem)] flex-col gap-0.5 p-1">
 				{#each strip.hidden as item (item.name)}
 					{#if item.href !== undefined}
 						<a
 							href={item.href}
 							aria-current={item.name === value ? 'page' : undefined}
-							class="flex h-7 items-center gap-1.5 rounded-sm px-2 text-left text-xs font-medium hover:bg-muted aria-[current=page]:bg-muted"
+							class="flex h-7 items-center gap-1.5 rounded-sm px-2 text-left text-xs font-medium pointer-coarse:h-auto pointer-coarse:min-h-9 hover:bg-muted active:bg-accent/70 aria-[current=page]:bg-muted"
 							onclick={() => (strip.more_open = false)}>{@render content(item)}</a
 						>
 					{:else}
 						<button
 							type="button"
 							aria-current={item.name === value ? 'page' : undefined}
-							class="flex h-7 items-center gap-1.5 rounded-sm px-2 text-left text-xs font-medium hover:bg-muted aria-[current=page]:bg-muted"
+							class="flex h-7 items-center gap-1.5 rounded-sm px-2 text-left text-xs font-medium pointer-coarse:h-auto pointer-coarse:min-h-9 hover:bg-muted active:bg-accent/70 aria-[current=page]:bg-muted"
 							onclick={() => {
 								on_value_change?.(item.name);
 								strip.more_open = false;
@@ -159,7 +181,9 @@ switch a view the caller renders. Its type follows the enclosing `Tabs` level, o
 	>
 		{#each items as item (item.name)}<span class={trigger}>{@render content(item)}</span>{/each}
 		<span class={trigger}
-			><Icon name="lucide:ellipsis" class={TAB_ICON} /><span>{overflowLabel}</span></span
+			><Icon name="lucide:ellipsis" class={TAB_ICON} /><span class="max-w-[10rem] truncate"
+				>{overflowLabel}</span
+			></span
 		>
 	</div>
 </svelte:element>

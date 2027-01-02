@@ -1,6 +1,6 @@
 // Nothing Fuselage hands a workspace or a Norbius script infers as `any` or `unknown`: what a model declares, every
 // surface answers. `LooseAt` names the paths that do not; each surface below must name none.
-import type { BigDecimal, Effect } from 'effect';
+import type { BigDecimal } from 'effect';
 import type { BoardProps, FormProps, RecordOf, TableProps } from '@norbital-ai/ui';
 import type { QueryAnswer, QueryRow } from '../../src/decl/ctx.ts';
 import type {
@@ -21,7 +21,6 @@ import type {
 	WriteCtx
 } from '../../src/index.ts';
 import type { PageContext } from '../../src/page/index.ts';
-import type { TestEngine } from '../../src/tooling/test-engine.ts';
 import './registry.ts';
 
 type Leaf =
@@ -103,14 +102,3 @@ typed<{
 typed<Given<Summary>>();
 typed<Given<NonNullable<NonNullable<TableProps<'orders'>['actions']>[number]['run']>>>();
 typed<Given<NonNullable<BoardProps<'orders'>['on_open']>>>();
-
-// ── the test kit ──
-type Kit = TestEngine['Service'];
-declare const who: Effect.Success<ReturnType<Kit['as']>>;
-declare const order: Row<'orders'>['id'];
-const render = () => who.run('render', { order }),
-	revisions = () => who.history('orders', order),
-	stored = () => who.query.orders({ name: 'default' });
-typed<Effect.Success<ReturnType<typeof render>>>();
-typed<Effect.Success<ReturnType<typeof revisions>>>();
-typed<Effect.Success<ReturnType<typeof stored>>>();

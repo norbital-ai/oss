@@ -28,14 +28,8 @@ import type { AutomationSpecOf, PageName } from './runtime/names.ts';
 
 // ── 1. Principal Audiences & Reserved Names ──
 
-export const POLICY_AUDIENCES = ['member', 'external', 'visitor', 'kiosk', 'system'] as const;
-/** Principal audience a policy belongs to (`member`, `external`, `visitor`, `kiosk`, or `system`). */
-export type PolicyAudience = (typeof POLICY_AUDIENCES)[number];
-
-/** Built-in principal names reserved by the platform (never authored as `+*.policy.ts`). */
-export const RESERVED_POLICY_NAMES = ['admin'] as const;
-export const isReservedPolicyName = (name: string): boolean =>
-	name === 'admin' || name.startsWith('$');
+/** Principal audience a policy belongs to. */
+export type PolicyAudience = 'member' | 'external' | 'visitor' | 'kiosk' | 'system';
 
 /** Reserved administrator token used in `ctx.match` and `ctx.for('admin')`. */
 export type AdminToken = 'admin';
@@ -210,13 +204,6 @@ export type SharedQueries<P, M> = [PolicyName] extends [never]
 						: never;
 				}[QueryName<M>];
 
-/** Conjunctive query union: queries readable by ANY policy in `Ps` (for kiosks, public apps, automations, syncs). */
-export type UnionQueries<Ps, M> = [PolicyName] extends [never]
-	? QueryName<M>
-	: Ps extends unknown
-		? EffectiveQueriesOf<Ps, M>
-		: never;
-
 /** Models readable by every policy in `P` (via at least one shared query). */
 export type ReadableModels<P> = [PolicyName] extends [never]
 	? ReadableName
@@ -382,46 +369,6 @@ export type SharedWriteColumns<P, M, V extends 'create' | 'update'> = [PolicyNam
 						: never;
 				}[LayerColumn<M, V, M>];
 
-type StateTargetsFromEdge<EdgeStr> = EdgeStr extends `${string}->${infer To}` ? To : never;
-
-type SinglePolicyMoveTargets<P, M, F extends string> =
-	ModelGrantOf<P, M> extends infer G
-		? G extends { readonly update: { readonly moves: 'all' } }
-			? Columns<M>[F & keyof Columns<M>] extends { readonly states: infer S }
-				? keyof S & string
-				: never
-			: G extends {
-						readonly update: { readonly moves: { readonly [K in F]: readonly (infer E)[] } };
-				  }
-				? StateTargetsFromEdge<E>
-				: never
-		: never;
-
-/** Target state values allowed by EVERY policy in `P` on state field `F` of model `M`. */
-export type SharedStateTargets<P, M, F extends string> = [PolicyName] extends [never]
-	? Columns<M>[F & keyof Columns<M>] extends { readonly states: infer S }
-		? keyof S & string
-		: never
-	: [P] extends [never]
-		? Columns<M>[F & keyof Columns<M>] extends { readonly states: infer S }
-			? keyof S & string
-			: never
-		: NoneToken extends P
-			? never
-			: Columns<M>[F & keyof Columns<M>] extends { readonly states: infer S }
-				? {
-						[St in keyof S & string]: (
-							P extends unknown
-								? St extends SinglePolicyMoveTargets<P, M, F>
-									? true
-									: false
-								: never
-						) extends true
-							? St
-							: never;
-					}[keyof S & string]
-				: never;
-
 // ── 6. Surface Admission Lookups (`apps`, `pages`, `automations`, `syncs`, `representations`) ──
 
 type AppLiteralOf<A> = A extends keyof AppsMap ? AppsMap[A] : never;
@@ -545,17 +492,6 @@ export type ReadersOf<M extends ModelName> = [PolicyName] extends [never]
 				: [EffectiveQueriesOf<P, M>] extends [never]
 					? never
 					: P;
-		}[PolicyName];
-
-/** Policies that can create model `M` (used for `RecordView` `mode: 'create'`). */
-export type CreatorsOf<M extends ModelName> = [PolicyName] extends [never]
-	? never
-	: {
-			[P in PolicyName]: PolicyAudienceOf<P> extends 'system'
-				? never
-				: HasVerbDirect<P, M, 'create'> extends true
-					? P
-					: never;
 		}[PolicyName];
 
 /** Policies that can invoke verb `V` on model `M` (used for `EffectCtx<M, V>`). */
@@ -963,7 +899,11 @@ type RawReadWhere<RawGrant> = RawGrant extends { readonly read: { readonly where
 		: never;
 
 /** Pure-TS structural checks on one model's grant inside `policy()`. */
-export type ValidateModelGrant<M extends ModelName, RawGrant> =
+export type ValidateModelGrant<
+	M extends ModelName,
+	RawGrant,
+	Ext extends readonly PolicyName[] = readonly []
+> =
 	// 1. `create.fields` must include all required create fields; `create.where` cannot forbid initial state
 	(RawGrant extends { readonly create: infer C }
 		? {
@@ -995,22 +935,24 @@ export type ValidateModelGrant<M extends ModelName, RawGrant> =
 						: unknown);
 			}
 		: unknown) &
-		// 2. `update.where` non-disjoint with `read.where`; `update.moves` reachable; non-state fields not locked in all states
+		// 2. `update.where` non-disjoint with `read.where`, where no extended policy shows the model's rows too; `update.moves` reachable; non-state fields not locked in all states
 		(RawGrant extends { readonly update: infer U }
 			? {
 					readonly update: (U extends { readonly where: infer UW }
 						? [RawReadWhere<RawGrant>] extends [never]
 							? unknown
-							: {
-									readonly where: {
-										readonly [F in keyof Columns<M> & string]?: ScopedFieldCheck<
-											M,
-											F,
-											RawReadWhere<RawGrant>,
-											F extends keyof UW ? UW[F] : unknown
-										>;
-									};
-								}
+							: M extends InheritedModelsRead<Ext>
+								? unknown
+								: {
+										readonly where: {
+											readonly [F in keyof Columns<M> & string]?: ScopedFieldCheck<
+												M,
+												F,
+												RawReadWhere<RawGrant>,
+												F extends keyof UW ? UW[F] : unknown
+											>;
+										};
+									}
 						: unknown) &
 						(U extends { readonly moves: infer Mv }
 							? Mv extends 'all'

@@ -4,6 +4,8 @@
 //   section(data-page|data-slide|data-speaker data-start data-end)
 // Every block element opens on its own line (a leaf closes on the same line), so the engine windows by line; a
 // `<table>` or `<section>` runs from its opening line to its closing one.
+import { chargeByteBudget, PICTURES_BYTES } from './budget.kernel.ts';
+
 export type Cell = { header: boolean; colspan: number; rowspan: number; blocks: Block[] };
 export type Block =
 	| { t: 'h'; level: number; html: string }
@@ -39,13 +41,32 @@ const EXT: Record<string, string> = {
 };
 export class Images {
 	readonly list: Image[] = [];
-	/** Stores the bytes as the next `image-n.<ext>` and returns the name to reference. */
+	private held = 0;
+	private readonly most: number;
+	constructor(most = PICTURES_BYTES) {
+		this.most = most;
+	}
+	/** Whether a picture of `bytes` fits in the answer beside those it has. */
+	fits(bytes: number) {
+		return chargeByteBudget(this.held, bytes, this.most).ok;
+	}
+	/** Stores the bytes as the next `image-n.<ext>` and returns the name to reference; undefined leaves out one that does not fit. */
 	add(bytes: Uint8Array, mime: string) {
+		if (!this.fits(bytes.byteLength)) return undefined;
+		this.held += bytes.byteLength;
 		const name = `image-${this.list.length + 1}.${EXT[mime] ?? 'bin'}`;
 		this.list.push({ name, mime, bytes: Buffer.from(bytes).toString('base64') });
 		return name;
 	}
 }
+/** A picture where it stands, or the words that it was left out. */
+export const picture = (src: string | undefined, alt: string): Block =>
+	src === undefined
+		? {
+				t: 'p',
+				html: `[picture left out: one answer carries ${PICTURES_BYTES / 1024 / 1024} MiB of pictures]`
+			}
+		: { t: 'img', src, alt };
 
 const one = (html: string) => html.replace(/\s*\n\s*/g, ' ');
 const seconds = (s: number) => String(Math.round(s * 10) / 10);
@@ -63,11 +84,7 @@ export function write(blocks: Block[]): string {
 			case 'p':
 				return leaf('<p>', b.html, '</p>');
 			case 'pre':
-				lines.push(
-					'<pre>',
-					...escape(b.text.replace(/\r\n?/g, '\n').replace(/\n$/, '')).split('\n'),
-					'</pre>'
-				);
+				lines.push('<pre>', escape(b.text.replace(/\r\n?/g, '\n').replace(/\n$/, '')), '</pre>');
 				return;
 			case 'turn': {
 				const t = Math.floor(b.start);

@@ -86,6 +86,7 @@ const currentRequest = (): ApprovalRequestState => ({
 	step,
 	requester: 'member:req',
 	user: 'req',
+	requester_active: true,
 	route: {
 		steps: [...STEPS],
 		superseded_by: ['exec'],
@@ -150,7 +151,14 @@ export function approveAs(who: MemberId, previewed: boolean) {
 			invariantBroken = true;
 			return;
 		}
-		const outcome = transition({ status, step }, STEPS.length, 'approve', rolesOf(req, auth), 'ok');
+		const outcome = transition(
+			{ status, step },
+			STEPS.length,
+			'approve',
+			rolesOf(req, auth),
+			'ok',
+			true
+		);
 		if ('refused' in outcome) {
 			invariantBroken = true;
 			return;
@@ -185,7 +193,8 @@ export function supersedeAs(who: MemberId, previewed: boolean) {
 		STEPS.length,
 		'supersede',
 		rolesOf(req, auth),
-		'override'
+		'override',
+		true
 	);
 	if ('refused' in outcome) {
 		invariantBroken = true;
@@ -202,7 +211,7 @@ export function requestChangesOrWithdraw(move: 'request_changes' | 'withdraw', p
 		invariantBroken = true;
 		return;
 	}
-	const outcome = transition({ status, step }, STEPS.length, move, roles, 'reason');
+	const outcome = transition({ status, step }, STEPS.length, move, roles, 'reason', true);
 	if (!('refused' in outcome)) {
 		status = outcome.next.status;
 	}

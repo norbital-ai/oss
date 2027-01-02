@@ -58,6 +58,11 @@ import type {
 } from './names.ts';
 
 // ── runs ──
+/** Which run, call invocation, or agent conversation triggered a downstream run. */
+export type TriggerBy =
+	| { readonly automation: string; readonly run: Id<'sys_run'> }
+	| { readonly automation: string; readonly invocation: string }
+	| { readonly conversation: string };
 /**
  * Who or what triggered an automation run (`sys_run.trigger`, `ctx.trigger`). It never grants authority: every run
  * executes as the reserved system identity holding its automation's `policies`. A `person` started it by hand (Run now,
@@ -67,11 +72,6 @@ import type {
  * someone not signed in caused the run (a public page or form, a public chat), however many runs lie between: it waits
  * behind everyone else's due runs.
  */
-/** Which run, call invocation, or agent conversation triggered a downstream run. */
-export type TriggerBy =
-	| { readonly automation: string; readonly run: Id<'sys_run'> }
-	| { readonly automation: string; readonly invocation: string }
-	| { readonly conversation: string };
 export type RunTrigger =
 	| {
 			readonly kind: 'person';
@@ -327,8 +327,9 @@ type SendPayload<N> = [Silent<IntegrationOf<N>>] extends [never]
  * mailbox is a type error, and a member's personal instance refuses at run time. The returned `sys_message` id is queue admission, not
  * provider acceptance: keep it on the business record. An unpaired account keeps the message queued without spending
  * attempts, and pairing releases the queue, after a host restart too; order holds per account and conversation. Read
- * the message's status and `sent_at` under an explicit query grant before recording delivery or a Sent timestamp. A
- * provider timeout leaves the send `uncertain`; it is repeated only where the provider dedupes (`idempotent_sends`), and
+ * the message's status and `sent_at` under an explicit query grant before recording delivery or a Sent timestamp. One the
+ * provider turns away for its rate limit or a connection that is down is sent again, up to eight tries. A provider
+ * timeout leaves the send `uncertain`; it is repeated only where the provider dedupes (`idempotent_sends`), and
  * a retried run may repeat its committed sends. A confirmed send joins the conversation, so a reply continues it. The
  * payload is `SendInput<'<integration>'>` of the instance's definition.
  * @example
@@ -405,15 +406,15 @@ type FileFieldOf<C> = {
 type FileOwner = { [C in ModelName]: `${C}.${FileFieldOf<C>}` }[ModelName] | AutomationName;
 /**
  * `ctx.files` (automations, model effects and Norbius's scripts; file sync bodies get `get`, exports `image` too): stored files by
- * reference, bytes only on request. A page uploads with `upload` and links with `file_url`.
+ * reference, as a row holds it or written out, bytes only on request. A page uploads with `upload` and links with `file_url`.
  */
 export type Files = {
-	meta: Call<[ref: FileRef], FileMeta>;
+	meta: Call<[ref: FileText], FileMeta>;
 	/** At most `max` bytes (default and ceiling 4MiB). */
-	get: Call<[ref: FileRef, options?: { max?: Size }], Uint8Array>;
-	url: Call<[ref: FileRef], string>;
-	image: Call<[ref: FileRef], ImageFacts> &
-		Call<[ref: FileRef, derive: { jpeg: { max_edge: number } }], FileRef>;
+	get: Call<[ref: FileText, options?: { max?: Size }], Uint8Array>;
+	url: Call<[ref: FileText], string>;
+	image: Call<[ref: FileText], ImageFacts> &
+		Call<[ref: FileText, derive: { jpeg: { max_edge: number } }], FileRef>;
 	put: Call<[bytes: Uint8Array, options: { name: string; mime: string; for: FileOwner }], FileRef>;
 };
 
@@ -476,7 +477,7 @@ export type Convert = {
 	 * parser fails `unsupported`; a host without the ingest port, `Unavailable`. It reads through the same host port as the
 	 * agent's `read_file`, never OCR, and shares its cache: the same bytes are parsed once.
 	 */
-	ingest: Call<[file: FileRef, options?: IngestOptions], Ingest>;
+	ingest: Call<[file: FileText, options?: IngestOptions], Ingest>;
 };
 /**
  * How `ctx.convert.ingest` reads (a PDF's `pictures`, one `page` of it, or how audio is heard: one of them), and `for`,

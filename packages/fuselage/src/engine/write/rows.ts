@@ -380,62 +380,37 @@ export function transformBridge(
 		fingerprints: recorded.fingerprints,
 		cross: (calls) =>
 			Effect.gen(function* () {
-				type ReadCall = Extract<Parameters<Bridge['cross']>[0][number], { _tag: 'read' }>;
-				const groups = new Map<string, { reads: { index: number; read: ReadCall['read'] }[] }>();
-				const answers = calls.map((call): CrossAnswer => ({
-					ok: false,
-					error: {
-						kind: 'fuselage',
-						code: 'unsupported',
-						message: `a write callback cannot ${call._tag}`
-					}
-				}));
-				for (const [index, call] of calls.entries()) {
-					if (call._tag !== 'read') continue;
-					for (const table of readTargets(reader.catalog, call.read)) tables.add(table);
-					const cte =
-						call.read.kind === 'read' || call.read.kind === 'get' ? call.read.cte : undefined;
-					const scope = cte === undefined ? index : cte.split(':', 1)[0];
-					const key = canonical(scope ?? index);
-					let group = groups.get(key);
-					if (group === undefined) {
-						group = { reads: [] };
-						groups.set(key, group);
-					}
-					group.reads.push({ index, read: call.read });
-				}
-				yield* Effect.forEach(
-					[...groups.values()],
-					(group) =>
-						reader
-							.run(
-								group.reads.map(({ read }) => read),
-								{ as: 'workspace' },
-								bindings
-							)
-							.pipe(
-								Effect.provideService(ReadDeps, tables),
-								Effect.map((values) => {
-									for (const [position, { index }] of group.reads.entries())
-										answers[index] = { ok: true, value: values[position] ?? null };
-								}),
-								Effect.catch((error) =>
-									Effect.sync(() => {
-										for (const { index } of group.reads)
-											answers[index] = {
-												ok: false,
-												error: {
-													kind: 'fuselage',
-													code: error instanceof FuselageError ? error.code : 'internal',
-													message: error.message
-												}
-											};
+				for (const call of calls)
+					if (call._tag === 'read')
+						for (const table of readTargets(reader.catalog, call.read)) tables.add(table);
+				return yield* Effect.forEach(
+					calls,
+					(call): Effect.Effect<CrossAnswer> =>
+						call._tag !== 'read'
+							? Effect.succeed({
+									ok: false,
+									error: {
+										kind: 'fuselage',
+										code: 'unsupported',
+										message: `a write callback cannot ${call._tag}`
+									}
+								})
+							: reader.run([call.read], { as: 'workspace' }, bindings).pipe(
+									Effect.provideService(ReadDeps, tables),
+									Effect.match({
+										onSuccess: ([value]) => ({ ok: true, value: value ?? null }),
+										onFailure: (error) => ({
+											ok: false,
+											error: {
+												kind: 'fuselage',
+												code: error instanceof FuselageError ? error.code : 'internal',
+												message: error.message
+											}
+										})
 									})
-								)
-							),
+								),
 					{ concurrency: 'unbounded' }
 				);
-				return answers;
 			})
 	};
 }

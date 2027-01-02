@@ -1,4 +1,5 @@
 // Callable identities and the public atomic write boundary.
+import { isJsonList } from '@norbital-ai/store';
 import { Effect, Predicate, Result, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
@@ -29,7 +30,6 @@ export function parse_callable(
 	);
 }
 
-const isList = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
 const MapOptions = Schema.Struct({
 	key: Schema.optionalKey(Schema.String)
 });
@@ -77,13 +77,13 @@ export function writeFields(
 		Object.entries<Json>(value).map(([field, actions]) => {
 			const relation = catalog_of(manifest).models.get(model)?.many.get(field);
 			if (relation === undefined) return [field, actions];
-			if (isList(actions) !== (mode === 'create'))
+			if (isJsonList(actions) !== (mode === 'create'))
 				throw FuselageError.make(
 					'invalid_input',
 					'decode',
 					`${model}.${field} takes ${mode === 'create' ? 'a list of new children or existing rows' : 'explicit child actions'}.`
 				);
-			if (isList(actions))
+			if (isJsonList(actions))
 				return [
 					field,
 					actions.map((row) =>
@@ -105,7 +105,7 @@ export function writeFields(
 							);
 						return [
 							verb,
-							isList(rows)
+							isJsonList(rows)
 								? rows.map((row) => {
 										if (verb === 'delete' || verb === 'link' || verb === 'unlink')
 											return writeTarget(manifest, relation.child, row);
@@ -162,7 +162,7 @@ export const decode_acts = Effect.fn('Callables.decodeActs')(function* (
 		const normalized = yield* Effect.try({
 			try: (): Json => {
 				if (callable.verb === 'import')
-					return Predicate.isObject(input) && isList(input['rows'])
+					return Predicate.isObject(input) && isJsonList(input['rows'])
 						? {
 								...input,
 								rows: input['rows'].map((row) =>
@@ -180,11 +180,11 @@ export const decode_acts = Effect.fn('Callables.decodeActs')(function* (
 					};
 					return {
 						...input,
-						target: isList(rows) ? rows.map(target) : target(rows)
+						target: isJsonList(rows) ? rows.map(target) : target(rows)
 					};
 				}
 				// A lone row where a list belongs would plan no write and still commit: refuse it so the caller can fix it.
-				if (!isList(input))
+				if (!isJsonList(input))
 					throw FuselageError.make(
 						'invalid_input',
 						'decode',

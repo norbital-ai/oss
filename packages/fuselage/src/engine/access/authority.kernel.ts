@@ -301,22 +301,3 @@ export function evalPolicyMatch<K extends string>(
 	}
 	return 'revoked';
 }
-
-export type PreviewSessionResult =
-	| { readonly allowed: false; readonly effectiveAdmin: false; readonly policy: null }
-	| { readonly allowed: true; readonly effectiveAdmin: boolean; readonly policy: string | null };
-
-/**
- * Pure Admin Policy Preview transition kernel:
- * - Non-admins can neither enter nor exit preview (`allowed: false`).
- * - Entering preview (`targetPolicy !== null`) deterministically sets `effectiveAdmin = false`.
- * - Exiting preview (`targetPolicy === null`) unconditionally restores `effectiveAdmin = true` for `realAdmin`.
- */
-export function resolvePreviewSession(
-	realAdmin: boolean,
-	targetPolicy: string | null
-): PreviewSessionResult {
-	if (!realAdmin) return { allowed: false, effectiveAdmin: false, policy: null };
-	if (targetPolicy === null) return { allowed: true, effectiveAdmin: true, policy: null };
-	return { allowed: true, effectiveAdmin: false, policy: targetPolicy };
-}

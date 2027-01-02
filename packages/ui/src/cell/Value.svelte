@@ -197,7 +197,7 @@
 				>{:else if rest.length > 0}
 				<Popover.Root>
 					<Popover.Trigger
-						class="bg-muted text-muted-foreground hover:text-foreground shrink-0 rounded-full px-1.5 text-xs leading-5 tabular-nums @max-sm:min-h-6"
+						class="hit-expand bg-muted text-muted-foreground hover:text-foreground active:bg-accent shrink-0 rounded-full px-1.5 text-xs leading-5 tabular-nums [--hit-target:0px]"
 						aria-label={text('table.moreLinks', 'Show all {n} linked', {
 							n: ref.items.length
 						})}
@@ -207,11 +207,12 @@
 					>
 					<Popover.Content
 						align="start"
-						class="flex max-h-72 w-60 flex-col gap-0.5 overflow-auto p-1.5 text-xs"
+						class="flex max-h-72 w-[min(15rem,calc(100vw-1rem))] flex-col gap-0.5 overflow-auto p-1.5 text-xs"
 						data-ref-list
 					>
 						{#each ref.items as it (it.id)}
-							<span class="hover:bg-accent flex min-w-0 rounded-sm px-2 py-1.5"
+							<span
+								class="hover:bg-accent active:bg-accent flex min-w-0 items-center rounded-sm px-2 py-1.5 pointer-coarse:min-h-9"
 								>{@render link(ref.of, it.id, it.text)}</span
 							>
 						{/each}

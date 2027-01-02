@@ -1,4 +1,5 @@
 // Native controls share the page transport without choosing an unrelated result type or exposing native reads to authors.
+import { isJsonList, isJsonObject } from '@norbital-ai/store';
 import { Array as Arr, Effect, Result, Schema, SchemaGetter } from 'effect';
 import { FieldSpec, type Value } from '@norbital-ai/store/kind';
 import type { Json } from '@norbital-ai/store';
@@ -67,9 +68,6 @@ const Page = <S extends Schema.Top>(row: S) =>
 	});
 const Buckets = Page(Values);
 const Pages = Schema.Record(Schema.String, Page(Row));
-const isObject = (value: Json | undefined): value is Readonly<Record<string, Json>> =>
-	value !== undefined && value !== null && typeof value === 'object' && !Array.isArray(value);
-const isList = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
 const refused = (message: string): never => {
 	throw new ReadFailed({ code: 'protocol', message });
 };
@@ -148,14 +146,14 @@ export function view_client(
 					? Object.keys(defaults.fields)
 					: defaults.list_fields;
 		const prepared =
-			required === undefined || !isObject(original)
+			required === undefined || !isJsonObject(original)
 				? request
 				: {
 						...request,
 						[model]: {
 							...original,
 							query: original['query'] ?? view,
-							...(isList(original['fields'])
+							...(isJsonList(original['fields'])
 								? {
 										fields: [...new Set<Json>([...original['fields'], ...required])]
 									}
@@ -165,7 +163,7 @@ export function view_client(
 		const schema = Schema.suspend(() => {
 			if (defaults === undefined || required === undefined)
 				return refused(`The query '${view}' of '${model}' is not granted for this model view.`);
-			if (Object.keys(prepared).length !== 1 || !isObject(original))
+			if (Object.keys(prepared).length !== 1 || !isJsonObject(original))
 				return refused('A model view must read exactly its own model root.');
 			const name = original['query'] ?? view;
 			if (typeof name !== 'string') return refused('The model view query is not named.');
@@ -245,7 +243,7 @@ export function view_client(
 	function aggregate(model: string, args: Value): Query<typeof Values.Type | typeof Buckets.Type>;
 	function aggregate(model: string, args: Value) {
 		const wire = args;
-		const grouped = isObject(wire) && Object.hasOwn(wire, 'by');
+		const grouped = isJsonObject(wire) && Object.hasOwn(wire, 'by');
 		return grouped
 			? native(
 					{ m: 'aggregate', a: [model, wire] },

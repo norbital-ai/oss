@@ -1,4 +1,4 @@
-// `ctx.query` where it runs: a model's read is made when the model is first named, in a guest, a page and the test kit alike.
+// `ctx.query` where it runs: a model's read is made when the model is first named, in a guest and a page alike.
 /** An object of one read per model name. The host answers a name that is no model's, as it does an unknown field. */
 export function by_model<Reads extends object = { readonly [model: string]: unknown }>(
 	read: (model: string) => unknown

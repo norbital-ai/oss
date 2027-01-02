@@ -1,8 +1,7 @@
 // Direct-import formal verification of production `policy.kernel.ts`.
-// Proves order-independence and fail-closed fault absorption of `resolveVerdictJoin`, strict non-admin containment
-// of `admitMove`, and non-widening write scoping in `writePredicates` (lent & non-writing queries excluded).
+// Proves order-independence and fail-closed fault absorption of `resolveVerdictJoin`, and non-widening write scoping in
+// `writePredicates` (lent & non-writing queries excluded).
 import {
-	admitMove,
 	grantedArms,
 	readPredicates,
 	resolveVerdictJoin,
@@ -46,7 +45,6 @@ const WIDE_PRED: Pred = { t: 'const', value: true };
 let arm1: ArmKind = 'refuse';
 let arm2: ArmKind = 'refuse';
 let isAdmin = false;
-let grantEdge = false;
 let hasDefaultRead = true;
 
 const authorityOf = (): Authority => ({
@@ -88,7 +86,7 @@ const authorityOf = (): Authority => ({
 			update: [{ policy: 'writer', columns: { order: ['status'] }, check: false }],
 			delete: [],
 			erase: [],
-			moves: { status: grantEdge ? ['draft->approved'] : [] }
+			moves: {}
 		}
 	},
 	automations: [],
@@ -102,9 +100,8 @@ export function setArms(a: ArmKind, b: ArmKind) {
 	arm2 = b;
 }
 
-export function setAuthorityFlags(admin: boolean, edge: boolean, defRead: boolean) {
+export function setAuthorityFlags(admin: boolean, defRead: boolean) {
 	isAdmin = admin;
-	grantEdge = edge;
 	hasDefaultRead = defRead;
 }
 
@@ -134,15 +131,6 @@ export function heldFlowPreferredOverUnheldFlow() {
 		const res = joinOf([arm1, arm2]);
 		return res.kind === 'approve' && res.flow.held === true;
 	}
-	return true;
-}
-
-export function nonAdminCannotBypassUngrantedMove() {
-	const auth = authorityOf();
-	const allowed = admitMove(auth, 'order', 'status', 'draft', 'approved');
-	const ungranted = admitMove(auth, 'order', 'status', 'draft', 'paid');
-	if (!isAdmin && ungranted) return false;
-	if (!isAdmin && !grantEdge && allowed) return false;
 	return true;
 }
 

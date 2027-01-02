@@ -831,11 +831,6 @@ it('the Assistant tab sets what system agents may read and spend, and saves it w
 				ai_monthly_cap: null,
 				ai_monthly_spent: 0
 			}),
-		save_alerts: (next: {
-			readonly automation_failed: boolean;
-			readonly integration_failed: boolean;
-			readonly ai_spend_threshold_pct: number | null;
-		}) => Effect.succeed(next),
 		agent: {
 			...nativeApi.agent,
 			models: () =>

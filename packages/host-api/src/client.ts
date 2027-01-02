@@ -37,26 +37,40 @@ export type ClientPage = {
 	readonly headers: { readonly [name: string]: string };
 };
 
+const decoded = (path: string): string | undefined =>
+	Result.getOrUndefined(Result.try(() => decodeURIComponent(path)));
+/**
+ * Whether a file, or a folder on the way to it, is named with a leading dot. Tools keep settings and keys there (`.env`,
+ * `.npmrc`, `.git/config`) and no page asks for one: none is served, and a build copies none of `assets/`.
+ */
+const hidden = (path: string): boolean => /(?:^|\/)\./.test(path);
+
 /**
  * The file at the request `path` under `root`, never outside it: the joined path is normalized, so a `..` that leaves
  * `root` shows in its prefix. A path that does not decode, or holds a backslash, a NUL or a trailing `/`, names none.
  */
 const under = Effect.fn('HostApi.clientPath')(function* (root: string, path: string) {
-	const rel = Result.getOrUndefined(Result.try(() => decodeURIComponent(path)));
-	const { join } = yield* Path.Path;
+	const rel = decoded(path);
+	const { join, sep } = yield* Path.Path;
 	const file =
 		rel === undefined || /[\\\0]/.test(rel) || rel.endsWith('/') ? undefined : join(root, rel);
-	if (file === undefined || !file.startsWith(`${root}/`)) return undefined;
+	if (file === undefined || !file.startsWith(`${root}${sep}`)) return undefined;
 	const fs = yield* FileSystem.FileSystem;
-	return (yield* fs.exists(file)) && (yield* fs.stat(file)).type === 'File' ? file : undefined;
+	if (!(yield* fs.exists(file)) || (yield* fs.stat(file)).type !== 'File') return undefined;
+	const realRoot = yield* fs.realPath(root);
+	const realFile = yield* fs.realPath(file);
+	if (!realFile.startsWith(`${realRoot}${sep}`)) return undefined;
+	const canonicalRel = realFile.slice(realRoot.length + sep.length).replaceAll(sep, '/');
+	return hidden(canonicalRel) ? undefined : file;
 });
 /**
  * `path` of the pages of the artifact at `dir`: a file of its client build, else (under `/assets/`) of its workspace
- * assets, else the document; `undefined` when the artifact carries no client pages. `/assets/*` is cached for good;
- * everything else, the document first, revalidates.
+ * assets, else the document; `undefined`, a host's 404, when the artifact carries no client pages and for any name with a
+ * leading dot, there or not. `/assets/*` is cached for good; everything else, the document first, revalidates.
  */
 export const client_page = Effect.fn('HostApi.client_page')(function* (dir: string, path: string) {
 	if (path === FUSELAGE || path.startsWith(`${FUSELAGE}/`)) return undefined;
+	if (hidden(decoded(path) ?? '')) return undefined;
 	const fs = yield* FileSystem.FileSystem;
 	const { extname, join } = yield* Path.Path;
 	const client = join(dir, 'client'),

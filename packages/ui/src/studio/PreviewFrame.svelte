@@ -17,6 +17,7 @@
 		create_resize_box,
 		create_toggle_group,
 		PersistedState,
+		supports_top_layer,
 		watch
 	} from '../behaviors/index.js';
 	import type { Snippet } from 'svelte';
@@ -191,8 +192,10 @@
 	let expandButton = $state<HTMLButtonElement | HTMLAnchorElement | null>(null);
 	// The top layer keeps this same iframe alive while the native dialog owns focus and dismissal.
 	$effect(() => {
-		if (expanded && previewShell !== null && !previewShell.matches(':popover-open')) {
-			previewShell.showPopover();
+		if (expanded && previewShell !== null) {
+			if (supports_top_layer() && !previewShell.matches(':popover-open')) {
+				previewShell.showPopover();
+			}
 			previewShell.focus();
 		}
 	});
@@ -225,7 +228,7 @@
 	// Svelte Flow's dotted canvas: a 1px dot every 20px on the page's own background
 	const GRID =
 		'radial-gradient(circle, color-mix(in oklab, var(--color-muted-foreground) 45%, transparent) 1px, transparent 1px)';
-	const HANDLE = 'absolute touch-none bg-border/0 transition-colors hover:bg-primary/30';
+	const HANDLE = 'hit-expand absolute touch-none bg-border/0 transition-colors hover:bg-primary/30';
 	const activePreset = $derived(
 		PRESETS.find((preset) => size.width === preset.size.width && size.height === preset.size.height)
 			?.name
@@ -254,12 +257,12 @@
 			<div
 				{...props}
 				bind:this={previewShell}
-				popover={expanded ? 'manual' : undefined}
+				popover={expanded && supports_top_layer() ? 'manual' : undefined}
 				role={expanded ? 'dialog' : undefined}
 				aria-modal={expanded ? true : undefined}
 				data-preview-expanded={expanded || undefined}
 				class={expanded
-					? 'preview-frame fixed inset-4 z-50 m-0 flex min-h-0 min-w-0 max-w-none flex-col overflow-hidden rounded-lg border border-border bg-popover p-0 shadow-deep'
+					? 'preview-frame fixed inset-4 z-50 m-0 flex min-h-0 min-w-0 max-w-none flex-col overflow-hidden rounded-lg border border-border bg-popover p-0 shadow-deep max-sm:inset-0 max-sm:rounded-none max-sm:border-0 max-sm:pt-[env(safe-area-inset-top,0px)] max-sm:pb-[var(--safe-bottom,0px)]'
 					: 'preview-frame flex min-h-0 min-w-0 flex-1 flex-col'}
 			>
 				<Dialog.Title class="sr-only">{t(title)}</Dialog.Title>
@@ -313,7 +316,7 @@
 										<button
 											{...deviceToggle.item_attrs(preset.name)}
 											{@attach deviceToggle.item(preset.name)}
-											class="grid size-6 place-items-center rounded {on
+											class="hit-expand grid size-6 place-items-center rounded {on
 												? 'bg-background text-foreground'
 												: 'hover:text-foreground'}"
 											aria-label={t(preset.name)}
@@ -327,13 +330,15 @@
 							{#if details !== undefined}
 								<Popover.Root>
 									<Popover.Trigger
-										class="grid size-7 shrink-0 place-items-center rounded-md hover:bg-accent hover:text-foreground"
+										class="hit-expand grid size-7 shrink-0 place-items-center rounded-md hover:bg-accent hover:text-foreground active:bg-accent"
 										aria-label={t('Details')}
 										title={t('Details')}
 									>
 										<Icon name="lucide:info" class="size-3.5" />
 									</Popover.Trigger>
-									<Popover.Content align="end" class="w-72 p-3 text-micro text-muted-foreground"
+									<Popover.Content
+										align="end"
+										class="w-[min(18rem,calc(100vw-1rem))] p-3 text-micro text-muted-foreground"
 										>{@render details()}</Popover.Content
 									>
 								</Popover.Root>
@@ -341,20 +346,22 @@
 							{#if menu !== undefined}
 								<Popover.Root bind:open={menuOpen}>
 									<Popover.Trigger
-										class="grid size-7 shrink-0 place-items-center rounded-md hover:bg-accent hover:text-foreground"
+										class="hit-expand grid size-7 shrink-0 place-items-center rounded-md hover:bg-accent hover:text-foreground active:bg-accent"
 										aria-label={t('More')}
 										title={t('More')}
 									>
 										<Icon name="lucide:ellipsis" class="size-3.5" />
 									</Popover.Trigger>
-									<Popover.Content align="end" class="grid w-56 gap-0.5 p-1"
+									<Popover.Content
+										align="end"
+										class="grid w-[min(14rem,calc(100vw-1rem))] gap-0.5 p-1"
 										>{@render menu(() => (menuOpen = false))}</Popover.Content
 									>
 								</Popover.Root>
 							{/if}
 							<Button
 								variant="ghost"
-								class="size-7 shrink-0 p-0"
+								class="hit-expand size-7 shrink-0 p-0"
 								aria-label={t('Reload')}
 								title={t('Reload')}
 								onclick={() => reloads++}
@@ -365,7 +372,7 @@
 						<Button
 							bind:ref={expandButton}
 							variant="ghost"
-							class="size-7 shrink-0 p-0"
+							class="hit-expand size-7 shrink-0 p-0"
 							aria-label={t(expanded ? 'Collapse preview' : 'Expand preview')}
 							title={t(expanded ? 'Collapse preview' : 'Expand preview')}
 							onclick={() => (expanded = !expanded)}
@@ -375,7 +382,7 @@
 						{#if on_close !== undefined}
 							<Button
 								variant="ghost"
-								class="size-7 shrink-0 p-0"
+								class="hit-expand size-7 shrink-0 p-0"
 								aria-label={t('Close preview')}
 								title={t('Close preview')}
 								onclick={on_close}

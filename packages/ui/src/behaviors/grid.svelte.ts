@@ -4,6 +4,7 @@
 // - `create_inline_edit`: in-place cell/title editing (Enter/F2/type-to-edit, Escape revert, Tab advance)
 import type { Attachment } from 'svelte/attachments';
 import { announce } from './announce.svelte.js';
+import { is_composing, pointer_kind_of } from './platform.svelte.js';
 import { sheetCells, sheetText } from './sheet.kernel.js';
 
 /** Zero-based `(row, col)` coordinate in a 2D grid. */
@@ -319,6 +320,62 @@ export function create_cell_range(options: CellRangeOptions) {
 		);
 	}
 
+	function cellFromPoint(x: number, y: number): GridCell | null {
+		if (typeof document === 'undefined' || typeof document.elementFromPoint !== 'function') {
+			return null;
+		}
+		const hit = document.elementFromPoint(x, y)?.closest('[data-cell-row][data-cell-col]');
+		if (!(hit instanceof HTMLElement)) return null;
+		const row = Number.parseInt(hit.dataset['cellRow'] ?? '', 10);
+		const col = Number.parseInt(hit.dataset['cellCol'] ?? '', 10);
+		if (!Number.isInteger(row) || !Number.isInteger(col)) return null;
+		return { row, col };
+	}
+
+	function beginPaint(
+		event: PointerEvent,
+		initialCell?: GridCell,
+		captureTarget?: HTMLElement | null
+	): void {
+		stopPaint?.();
+		const activePointerId = event.pointerId;
+		painting = true;
+		if (initialCell !== undefined) start(initialCell);
+		if (captureTarget !== undefined && captureTarget !== null) {
+			try {
+				captureTarget.setPointerCapture?.(activePointerId);
+			} catch {
+				// fuselage-check:allow empty-catch -- setPointerCapture throws on synthetic pointer events without an active pointer
+			}
+		}
+		const move = (m: PointerEvent) => {
+			if (m.pointerId !== activePointerId) return;
+			const targetCell = cellFromPoint(m.clientX, m.clientY);
+			if (targetCell !== null) extend(targetCell);
+		};
+		const end = (e?: PointerEvent) => {
+			if (e !== undefined && e.pointerId !== activePointerId) return;
+			stopPaint = null;
+			painting = false;
+			window.removeEventListener('pointermove', move);
+			window.removeEventListener('pointerup', end);
+			window.removeEventListener('pointercancel', end);
+			if (captureTarget !== undefined && captureTarget !== null) {
+				try {
+					if (captureTarget.hasPointerCapture?.(activePointerId)) {
+						captureTarget.releasePointerCapture(activePointerId);
+					}
+				} catch {
+					// fuselage-check:allow empty-catch -- releasePointerCapture throws on synthetic DOMs or already-released pointer ids
+				}
+			}
+		};
+		stopPaint = () => end();
+		window.addEventListener('pointermove', move);
+		window.addEventListener('pointerup', end);
+		window.addEventListener('pointercancel', end);
+	}
+
 	return {
 		get range() {
 			return range;
@@ -338,31 +395,43 @@ export function create_cell_range(options: CellRangeOptions) {
 		to_text(read: (cell: GridCell) => string): string {
 			return bounds === null ? '' : cells_to_text(bounds, read);
 		},
+		/** Attributes for a dedicated touch-safe range/fill drag handle (`touch-action: none` + elementFromPoint hit-testing). */
+		handle_attrs(anchorCell?: GridCell) {
+			return {
+				style: 'touch-action:none;',
+				onpointerdown: (event: PointerEvent) => {
+					if (event.button !== 0) return;
+					if (event.isPrimary === false && event.pointerType !== '') return;
+					event.preventDefault();
+					event.stopPropagation();
+					const target = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+					beginPaint(event, anchorCell, target);
+				}
+			};
+		},
 		cell_attrs(cell: GridCell) {
 			const selected = contains(cell);
 			return {
 				'aria-selected': selected,
 				'data-in-range': selected ? '' : undefined,
+				'data-cell-row': cell.row,
+				'data-cell-col': cell.col,
 				onpointerdown: (event: PointerEvent) => {
 					if (event.button !== 0) return;
+					if (event.isPrimary === false && event.pointerType !== '') return;
 					if (event.shiftKey) {
 						extend(cell);
 						return;
 					}
-					stopPaint?.();
-					painting = true;
-					start(cell);
-					const up = () => {
-						stopPaint = null;
-						painting = false;
-						window.removeEventListener('pointerup', up);
-						window.removeEventListener('pointercancel', up);
-					};
-					stopPaint = up;
-					window.addEventListener('pointerup', up);
-					window.addEventListener('pointercancel', up);
+					// On touch, select the tapped cell without hijacking single-finger grid scrolling; use `handle_attrs()` to drag-extend.
+					if (event.pointerType === 'touch') {
+						start(cell);
+						return;
+					}
+					beginPaint(event, cell);
 				},
-				onpointerenter: () => {
+				onpointerenter: (event?: PointerEvent) => {
+					if (event?.pointerType === 'touch') return;
 					if (painting) extend(cell);
 				}
 			};
@@ -458,7 +527,11 @@ export function create_inline_edit(options: InlineEditOptions) {
 	}
 
 	const input: Attachment<HTMLInputElement | HTMLTextAreaElement> = (el) => {
-		el.focus({ preventScroll: true });
+		const coarse = pointer_kind_of().precision === 'coarse';
+		el.focus({ preventScroll: !coarse });
+		if (coarse && typeof el.scrollIntoView === 'function') {
+			el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+		}
 		if (session?.selectAll) el.select();
 		else el.setSelectionRange(el.value.length, el.value.length);
 	};
@@ -488,7 +561,7 @@ export function create_inline_edit(options: InlineEditOptions) {
 					begin(id, 'double-click', undefined, target);
 				},
 				onkeydown: (event: KeyboardEvent) => {
-					if (session?.id === id || event.isComposing) return;
+					if (session?.id === id || is_composing(event)) return;
 					const target = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
 					if (event.key === 'F2' || event.key === 'Enter') {
 						event.preventDefault();
@@ -521,7 +594,7 @@ export function create_inline_edit(options: InlineEditOptions) {
 					}
 				},
 				onkeydown: (event: KeyboardEvent) => {
-					if (event.isComposing) return;
+					if (is_composing(event)) return;
 					if (
 						event.key === 'Enter' &&
 						!(event.currentTarget instanceof HTMLTextAreaElement && event.shiftKey)

@@ -2,16 +2,15 @@
 // settings, parts of `ctx` and skills carrying it out takes, and one note then tells of each what the model would
 // otherwise spend its first steps on (`briefing`). Where System 1 does not answer in time the turn goes on without the
 // note, and the model looks things up itself.
-import type { DecisionRequest, DecisionResult } from '@norbital-ai/host-api';
+import type { AiRequest, DecisionRequest, DecisionResult } from '@norbital-ai/host-api';
 import { Effect, FiberSet } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import { decide } from '../decision.ts';
 import { Ai } from '../ports.ts';
 import { messages, outputText } from './context.ts';
 import { clip, type MessageRow } from './schema.ts';
-import { AUTHORING_SKILLS } from './skills.ts';
 import { MODEL, PART, SETTINGS, SKILL } from './tools/facts.ts';
-import type { Catalogue, CatalogueIndex } from './tools/types.ts';
+import type { Catalogue, CatalogueIndex, ToolContext } from './tools/types.ts';
 import { systemRow } from './turn-io.ts';
 import { Turn, type Served } from './turn-state.ts';
 
@@ -121,12 +120,32 @@ const pickedOf = (decision: DecisionResult, index: CatalogueIndex): readonly str
 const tells = (key: string, changes: boolean) =>
 	changes && key.startsWith(MODEL) ? [key, `write:${key}`] : [key];
 
+/** What the look-up notes of `rows` told. */
+const toldIn = (rows: readonly MessageRow[]): ReadonlySet<string> =>
+	new Set(rows.flatMap(({ meta }) => (meta?.tag === 'note' ? (meta.told ?? []) : [])));
+/** Kept beside the keys of a note whose request is for building. */
+const BUILDS = 'builds';
+/** Whether a skill's header says it teaches changing source. */
+const teachesSource = (skill: ToolContext['skills'][string] | undefined): boolean =>
+	/^authoring: true$/m.test(skill?.text.split(/^---$/m)[1] ?? '');
+/**
+ * How hard the model thinks in a conversation of these `rows`: a little, and as hard as it does by itself (unsaid) from
+ * the first request for building on, or where no System 1 tells one. The effort stands before everything a provider
+ * caches, so each call of the conversation sends the same.
+ */
+export const effortOf = (
+	ai: Ai['Service'] | undefined,
+	rows: readonly MessageRow[]
+): AiRequest['reasoning_effort'] =>
+	ai === undefined || !Ai.hasSystem1(ai) || toldIn(rows).has(BUILDS) ? undefined : 'low';
+
 const HEADING = '[Looked up for this request]';
 /** The look-up note's row for the newest input, or none: nothing new to look up, or nothing it needs. */
 export const lookUp = Effect.fn('Agents.lookUp')(function* (
 	{ rows }: Served,
 	shown: readonly MessageRow[],
-	{ index: lines, parts, briefing, warm }: Catalogue
+	{ index: lines, parts, briefing, warm }: Catalogue,
+	skills: ToolContext['skills']
 ) {
 	const { agent, state } = yield* Turn;
 	const { ai } = agent.config,
@@ -135,8 +154,8 @@ export const lookUp = Effect.fn('Agents.lookUp')(function* (
 			...lines,
 			...Object.fromEntries(Object.entries(parts).map(([name, use]) => [`${PART}${name}`, use]))
 		};
-	if (state.mode === 'compact' || inputs === state.lookedUp.inputs) return [];
-	state.lookedUp = { inputs };
+	if (state.mode === 'compact' || inputs === state.lookedUp) return [];
+	state.lookedUp = inputs;
 	yield* FiberSet.run(agent.detached, warm.pipe(Effect.ignoreCause({ log: 'Warn' })));
 	const [asked, before] = [
 		shown.filter((row) => inputs.includes(row.id)),
@@ -160,18 +179,22 @@ export const lookUp = Effect.fn('Agents.lookUp')(function* (
 	);
 	if (decision === undefined) return [];
 	const changes = oddsOf(decision, CHANGES) >= 0.5,
-		told = new Set(shown.flatMap(({ meta }) => (meta?.tag === 'note' ? (meta.told ?? []) : []))),
-		keys = pickedOf(decision, index).filter(
-			(key) => !tells(key, changes).every((one) => told.has(one))
-		);
-	// building takes the thought the model gives it by itself, and so does going on with it; other work takes little
-	if (![...told, ...keys].some((key) => key.startsWith(SKILL) && AUTHORING_SKILLS.has(nameOf(key))))
-		state.lookedUp = { inputs, effort: 'low' };
+		told = toldIn(shown),
+		picked = pickedOf(decision, index),
+		likeliest = picked.find((key) => key.startsWith(SKILL)),
+		builds =
+			likeliest !== undefined &&
+			teachesSource(skills[nameOf(likeliest)]) &&
+			!toldIn(rows).has(BUILDS);
+	// (the skill a first request for building calls for is told with it, also where a note told it beside a likelier one)
+	const keys = picked.filter(
+		(key) => (builds && key === likeliest) || !tells(key, changes).every((one) => told.has(one))
+	);
 	if (keys.length === 0) return [];
 	return [
 		yield* systemRow([HEADING, ...(yield* briefing(keys, changes))].join('\n'), {
 			tag: 'note',
-			told: keys.flatMap((key) => tells(key, changes))
+			told: [...keys.flatMap((key) => tells(key, changes)), ...(builds ? [BUILDS] : [])]
 		})
 	];
 });

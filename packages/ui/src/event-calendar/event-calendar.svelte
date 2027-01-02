@@ -1,6 +1,6 @@
 <!--
 @component
-Events on a day, week, month or horizontal resource timeline grid: timed boxes, all-day bars, month pills; dragging creates, moves and resizes. Supports callback-driven `events` or model-bound `of` mode with automatic Fuselage queries, grants, locks, inline quick-edit popover, and Undo toasts. In a narrow container the month is a grid of days with a dot per event over the chosen day's events in full, and the week is a strip of days over the chosen day. Under touch a finger scrolls: a tap opens an event or creates in a slot.
+Events on a day, week, month or horizontal resource timeline grid: timed boxes, all-day bars, month pills; dragging creates, moves and resizes. Supports callback-driven `events` or model-bound `of` mode with automatic Fuselage queries, grants, locks, an edit dialog, and Undo toasts. In a narrow container the month is a grid of days with a dot per event over the chosen day's events in full, the week is a strip of days over the chosen day, and the timeline is a list per resource. Under touch a finger scrolls: a tap opens an event or creates in a slot.
 -->
 <script lang="ts" module>
 	import type { Json, UiContext } from '../client/contract.js';
@@ -61,7 +61,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 		/** The events shown; after a create or move, pass the updated list back. */
 		readonly events: readonly CalendarEvent[];
 	};
-	/** Model-bound props for `EventCalendar`, wired directly to Fuselage queries, grants, locks, inline quick-edit, and Undo toasts. */
+	/** Model-bound props for `EventCalendar`, wired directly to Fuselage queries, grants, locks, an edit dialog, and Undo toasts. */
 	export type EventCalendarModelProps = EventCalendarSharedProps & {
 		/** Model name whose records populate the calendar. */
 		readonly of: string;
@@ -107,10 +107,9 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 	import { MediaQuery } from 'svelte/reactivity';
 	import { onMount } from 'svelte';
 	import { actOutcome, notify, outcomeText } from '../actions/outcome.js';
-	import { approvalOf, lockText } from '../approval/row.js';
+	import { approvalOf, frozen, lockText } from '../approval/row.js';
 	import {
 		bind_drag,
-		create_dismiss,
 		create_radio_group,
 		register_shortcut_scope,
 		virtual_list,
@@ -120,11 +119,14 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 	import { fork } from '../effect/index.js';
 	import { and } from '../filter/scope.js';
 	import { zoneOf } from '../kinds/context.js';
-	import { dateText, dateValue } from '../kinds/date-input.svelte';
+	import DateInput, { dateText, dateValue } from '../kinds/date-input.svelte';
 	import type { Kind, Value } from '../kinds/kind.js';
 	import { recordText } from '../kinds/record-text.js';
 	import type { Row, Values } from '../model/types.js';
 	import { Button } from '../primitives/button/index.js';
+	import Combobox from '../primitives/combobox/combobox.svelte';
+	import * as Dialog from '../primitives/dialog/index.js';
+	import PortalConfig from '../primitives/portal-config.svelte';
 	import TabStrip from '../primitives/tabs/tab-strip.svelte';
 	import { cn, ui_text } from '../primitives/utils.js';
 	import { page_of, request_json } from '../read/request.js';
@@ -368,15 +370,12 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 						}
 					}
 				}
-				const held = approvalOf(source);
-				if (
-					editable &&
-					held !== null &&
-					(held.pending_delete === true || held.status === 'Pending')
-				) {
+				if (editable && frozen(source)) {
 					editable = false;
 					lockedReason =
-						fuselage !== undefined ? lockText(fuselage, held) : t('calendarHeldForApproval');
+						fuselage !== undefined
+							? lockText(fuselage, approvalOf(source))
+							: t('calendarHeldForApproval');
 				}
 
 				const allDay = allDayField !== undefined ? row[allDayField] === true : isDateOnly;
@@ -440,14 +439,8 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 		  };
 
 	let eventDialog = $state<EventDialogState>({ _tag: 'closed' });
-	const dialogDismiss = create_dismiss({
-		open: () => eventDialog._tag !== 'closed',
-		escape: true,
-		outside: true,
-		on_dismiss: () => {
-			eventDialog = { _tag: 'closed' };
-		}
-	});
+	let dialogHost = $state<HTMLElement | null>(null);
+	let timelineResourceFilter = $state<string | null>(null);
 
 	function targetOfRow(row: Row): { readonly id: string; readonly revision?: number } {
 		const rev = row['revision'];
@@ -464,6 +457,18 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 			Result.try(() => (isDateOnly ? parseDate(text) : parseDateTime(text))),
 			() => undefined
 		);
+	}
+	function dialogDateForInput(text: string): string | null {
+		if (text.trim() === '') return null;
+		const parsed = inputValue(text);
+		if (parsed === undefined) return null;
+		return dateText(isDateOnly ? 'date' : 'instant', parsed, zone);
+	}
+	function inputDateToDialog(next: string | null): string {
+		if (next === null || next === '') return '';
+		const parsed = dateValue(isDateOnly ? 'date' : 'instant', next, zone);
+		if (parsed === undefined) return '';
+		return isDateOnly ? parsed.toString().slice(0, 10) : inputText(toCalendarDateTime(parsed));
 	}
 
 	function revertEventMove(
@@ -779,6 +784,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 			});
 	});
 	const barRows = $derived(Math.min(6, Math.max(0, ...bars.map((b) => b.row + 1))));
+	const barStep = $derived(touch.current ? 34 : 22);
 
 	type DragAction = { mode: 'create' } | { mode: 'move' | 'resize'; placed: PlacedEvent };
 	type Drag = DragAction & {
@@ -958,42 +964,49 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 >
 	<header
 		class={cn(
-			'flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b px-4',
+			'flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b px-3 sm:px-4',
 			views.length > 1 ? 'pt-2.5' : 'py-2.5'
 		)}
 	>
-		<div class={cn('flex min-w-0 flex-wrap items-center gap-1', views.length > 1 && 'pb-2.5')}>
+		<div
+			class={cn('flex min-w-0 flex-1 flex-nowrap items-center gap-1', views.length > 1 && 'pb-2.5')}
+		>
 			<Button
 				variant="ghost"
 				size="icon"
+				class="shrink-0"
 				aria-label={t('previous')}
 				onclick={() => go(step(shown, at, -1))}
 				><Icon icon="lucide:chevron-left" class="size-4" /></Button
 			>
-			<Button variant="ghost" class="px-2.5 text-xs" onclick={() => go(toCalendarDate(now))}
-				>{t('today')}</Button
+			<Button
+				variant="ghost"
+				class="shrink-0 px-2 text-xs sm:px-2.5"
+				onclick={() => go(toCalendarDate(now))}>{t('today')}</Button
 			>
 			<Button
 				variant="ghost"
 				size="icon"
+				class="shrink-0"
 				aria-label={t('next')}
 				onclick={() => go(step(shown, at, 1))}
 				><Icon icon="lucide:chevron-right" class="size-4" /></Button
 			>
-			<span class="ml-2 text-sm font-semibold select-none">{title}</span>
+			<span class="ml-1 min-w-0 truncate text-sm font-semibold select-none sm:ml-2">{title}</span>
 			{#if readonly}
 				<span
 					data-calendar-readonly
-					class="border-border bg-muted/60 text-muted-foreground ml-2 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-medium"
+					class="border-border bg-muted/60 text-muted-foreground ml-1.5 inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-medium sm:ml-2"
 				>
 					<Icon icon="lucide:lock" class="size-3" />
-					{t('readOnly')}
+					<span class="hidden sm:inline">{t('readOnly')}</span>
 				</span>
 			{/if}
-			{#if actions}<div class="ml-2">{@render actions()}</div>{/if}
+			{#if actions}<div class="ml-1.5 shrink-0 sm:ml-2">{@render actions()}</div>{/if}
 		</div>
 		{#if views.length > 1}
 			<TabStrip
+				level={2}
 				class="w-auto max-w-full self-end border-b-0"
 				label={t('calendarView')}
 				value={shown}
@@ -1013,69 +1026,55 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 		{@const weekEnd = week_start.add({ days: 7 })}
 		{@const weekStartMs = week_start.toDate('UTC').getTime()}
 		{@const weekSpanMs = 7 * 86_400_000}
-		<div class="min-h-0 flex-1 overflow-auto" data-calendar-timeline>
-			<div class="min-w-[680px]">
-				<div
-					class="bg-surface-table-header border-border sticky top-0 z-20 grid grid-cols-[11rem_1fr] border-b text-xs font-medium text-muted-foreground"
-				>
-					<div class="border-border border-r px-3 py-2">{t('calendarResource')}</div>
-					<div class="grid grid-cols-7">
-						{#each week as d (d.toString())}
-							<div
-								class={cn(
-									'border-border border-l px-2 py-1.5 text-center',
-									isSameDay(d, now) && 'bg-brand/10 text-brand-text'
-								)}
-							>
-								<div>{dayText(d, { weekday: 'short' })}</div>
-								<div class="text-micro font-normal opacity-80">{d.day}</div>
-							</div>
-						{/each}
+		{#if compact}
+			{@const visibleResources =
+				timelineResourceFilter !== null &&
+				timelineResources.some((r) => r.id === timelineResourceFilter)
+					? timelineResources.filter((r) => r.id === timelineResourceFilter)
+					: timelineResources}
+			<div
+				class="flex min-h-0 flex-1 flex-col overflow-auto overscroll-contain"
+				data-calendar-timeline
+				data-calendar-timeline-compact
+			>
+				{#if timelineResources.length > 1}
+					<div class="border-border bg-card sticky top-0 z-10 border-b px-3 py-2">
+						<Combobox
+							aria-label={t('calendarResource')}
+							placeholder={t('calendarResource')}
+							clearable
+							options={timelineResources.map((r) => ({
+								value: r.id,
+								label: r.label,
+								...(r.sublabel === undefined ? {} : { description: r.sublabel })
+							}))}
+							value={timelineResourceFilter}
+							on_change={(next) => (timelineResourceFilter = next)}
+						/>
 					</div>
-				</div>
-				{#each timelineResources as res (res.id)}
-					{@const rowEvents = placed.filter(
-						(p) =>
-							(p.event.resource ?? 'unassigned') === res.id &&
-							p.end.compare(week_start) > 0 &&
-							p.start.compare(weekEnd) < 0
-					)}
-					<div
-						class="border-border grid grid-cols-[11rem_1fr] border-b last:border-b-0"
-						data-timeline-row={res.id}
-					>
-						<div class="border-border flex flex-col justify-center border-r px-3 py-2">
-							<span class="truncate text-xs font-medium">{res.label}</span>
-							{#if res.sublabel}
-								<span class="text-muted-foreground truncate text-micro">{res.sublabel}</span>
-							{/if}
-						</div>
-						<div class="relative min-h-12">
-							<div class="pointer-events-none absolute inset-0 grid grid-cols-7">
-								{#each week as d (d.toString())}
-									<div
-										class={cn(
-											'border-border border-l',
-											isWeekend(d) && 'bg-surface-weekend',
-											isSameDay(d, now) && !isWeekend(d) && 'bg-brand/10'
-										)}
-									></div>
-								{/each}
+				{/if}
+				<div class="divide-border divide-y">
+					{#each visibleResources as res (res.id)}
+						{@const rowEvents = placed.filter(
+							(p) =>
+								(p.event.resource ?? 'unassigned') === res.id &&
+								p.end.compare(week_start) > 0 &&
+								p.start.compare(weekEnd) < 0
+						)}
+						<section class="flex flex-col gap-1.5 px-3 py-2.5" data-timeline-row={res.id}>
+							<div class="flex min-w-0 items-baseline justify-between gap-2">
+								<span class="truncate text-xs font-semibold">{res.label}</span>
+								{#if res.sublabel}
+									<span class="text-muted-foreground truncate text-micro">{res.sublabel}</span>
+								{/if}
 							</div>
-							<div class="relative flex flex-col gap-1 py-1.5">
-								{#each rowEvents as p (p.event.id)}
-									{@const e = p.event}
-									{@const leftPct = Math.max(
-										0,
-										((p.start.toDate('UTC').getTime() - weekStartMs) / weekSpanMs) * 100
-									)}
-									{@const rightPct = Math.min(
-										100,
-										((p.end.toDate('UTC').getTime() - weekStartMs) / weekSpanMs) * 100
-									)}
-									{@const widthPct = Math.max(4, rightPct - leftPct)}
-									{@const editable = canMoveEvents && e.editable !== false}
-									<div class="relative h-6">
+							{#if rowEvents.length === 0}
+								<p class="text-muted-foreground text-xs">{t('noResults')}</p>
+							{:else}
+								<div class="flex flex-col gap-1">
+									{#each rowEvents as p (p.event.id)}
+										{@const e = p.event}
+										{@const editable = canMoveEvents && e.editable !== false}
 										<button
 											type="button"
 											data-event={e.id}
@@ -1083,28 +1082,133 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 											title={editable ? e.title : (e.locked_reason ?? t('calendarLocked'))}
 											onclick={() => handleEventClick(p)}
 											class={cn(
-												'absolute top-0 flex h-6 items-center gap-1 overflow-hidden rounded border px-2 text-left text-xs transition-colors',
+												'flex min-h-9 w-full min-w-0 items-center gap-2 rounded border px-2.5 py-1.5 text-left text-xs transition-colors active:bg-accent/60',
 												editable
 													? 'bg-card border-border hover:border-brand/60 cursor-pointer'
 													: 'border-muted-foreground/35 bg-muted/25 text-muted-foreground cursor-default border-dashed'
 											)}
-											style:left="{leftPct}%"
-											style:width="{widthPct}%"
 											style:border-left="3px solid {e.color ?? 'var(--color-brand)'}"
 										>
-											<span class="truncate font-medium">{e.title}</span>
+											<span class="min-w-0 flex-1">
+												<span class="block truncate font-medium text-foreground">{e.title}</span>
+												<span class="text-muted-foreground block truncate text-micro tabular-nums">
+													{dayText(toCalendarDate(p.start), { weekday: 'short', day: 'numeric' })}
+													{#if isTimed(p)}
+														· {clock(p.start)} – {clock(p.end)}
+													{/if}
+												</span>
+											</span>
 											{#if !editable}
-												<Icon icon="lucide:lock" class="ml-auto size-2.5 shrink-0 opacity-70" />
+												<Icon icon="lucide:lock" class="size-3 shrink-0 opacity-70" />
 											{/if}
 										</button>
-									</div>
-								{/each}
-							</div>
+									{/each}
+								</div>
+							{/if}
+						</section>
+					{/each}
+				</div>
+			</div>
+		{:else}
+			<div class="min-h-0 flex-1 overflow-auto overscroll-contain" data-calendar-timeline>
+				<div class="min-w-[680px]">
+					<div
+						class="bg-surface-table-header border-border sticky top-0 z-20 grid grid-cols-[7rem_1fr] border-b text-xs font-medium text-muted-foreground sm:grid-cols-[11rem_1fr]"
+					>
+						<div
+							class="bg-surface-table-header border-border sticky left-0 z-30 border-r px-3 py-2"
+						>
+							{t('calendarResource')}
+						</div>
+						<div class="grid grid-cols-7">
+							{#each week as d (d.toString())}
+								<div
+									class={cn(
+										'border-border border-l px-2 py-1.5 text-center',
+										isSameDay(d, now) && 'bg-brand/10 text-brand-text'
+									)}
+								>
+									<div>{dayText(d, { weekday: 'short' })}</div>
+									<div class="text-micro font-normal opacity-80">{d.day}</div>
+								</div>
+							{/each}
 						</div>
 					</div>
-				{/each}
+					{#each timelineResources as res (res.id)}
+						{@const rowEvents = placed.filter(
+							(p) =>
+								(p.event.resource ?? 'unassigned') === res.id &&
+								p.end.compare(week_start) > 0 &&
+								p.start.compare(weekEnd) < 0
+						)}
+						<div
+							class="border-border grid grid-cols-[7rem_1fr] border-b last:border-b-0 sm:grid-cols-[11rem_1fr]"
+							data-timeline-row={res.id}
+						>
+							<div
+								class="bg-card border-border sticky left-0 z-10 flex flex-col justify-center border-r px-3 py-2"
+							>
+								<span class="truncate text-xs font-medium">{res.label}</span>
+								{#if res.sublabel}
+									<span class="text-muted-foreground truncate text-micro">{res.sublabel}</span>
+								{/if}
+							</div>
+							<div class="relative min-h-12">
+								<div class="pointer-events-none absolute inset-0 grid grid-cols-7">
+									{#each week as d (d.toString())}
+										<div
+											class={cn(
+												'border-border border-l',
+												isWeekend(d) && 'bg-surface-weekend',
+												isSameDay(d, now) && !isWeekend(d) && 'bg-brand/10'
+											)}
+										></div>
+									{/each}
+								</div>
+								<div class="relative flex flex-col gap-1 py-1.5">
+									{#each rowEvents as p (p.event.id)}
+										{@const e = p.event}
+										{@const leftPct = Math.max(
+											0,
+											((p.start.toDate('UTC').getTime() - weekStartMs) / weekSpanMs) * 100
+										)}
+										{@const rightPct = Math.min(
+											100,
+											((p.end.toDate('UTC').getTime() - weekStartMs) / weekSpanMs) * 100
+										)}
+										{@const widthPct = Math.max(4, rightPct - leftPct)}
+										{@const editable = canMoveEvents && e.editable !== false}
+										<div class="relative h-6 pointer-coarse:h-8">
+											<button
+												type="button"
+												data-event={e.id}
+												data-event-locked={!editable || undefined}
+												title={editable ? e.title : (e.locked_reason ?? t('calendarLocked'))}
+												onclick={() => handleEventClick(p)}
+												class={cn(
+													'absolute top-0 flex h-6 items-center gap-1 overflow-hidden rounded border px-2 text-left text-xs transition-colors [--hit-target:0px] pointer-coarse:h-8',
+													editable
+														? 'bg-card border-border hover:border-brand/60 cursor-pointer'
+														: 'border-muted-foreground/35 bg-muted/25 text-muted-foreground cursor-default border-dashed'
+												)}
+												style:left="{leftPct}%"
+												style:width="{widthPct}%"
+												style:border-left="3px solid {e.color ?? 'var(--color-brand)'}"
+											>
+												<span class="truncate font-medium">{e.title}</span>
+												{#if !editable}
+													<Icon icon="lucide:lock" class="ml-auto size-2.5 shrink-0 opacity-70" />
+												{/if}
+											</button>
+										</div>
+									{/each}
+								</div>
+							</div>
+						</div>
+					{/each}
+				</div>
 			</div>
-		</div>
+		{/if}
 	{:else if shown === 'month' && compact}
 		<div
 			class="min-h-0 flex-1 overflow-auto overscroll-contain [overflow-anchor:none]"
@@ -1146,7 +1250,29 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 					</button>
 				{/each}
 			</div>
-			<ul class="mt-1 divide-y border-t" data-calendar-agenda>
+			<div class="mt-1 flex items-center justify-between gap-2 border-t px-4 py-1.5">
+				<span class="min-w-0 truncate text-xs font-semibold text-muted-foreground">
+					{dayText(at, { weekday: 'short', month: 'short', day: 'numeric' })}
+				</span>
+				{#if canCreateSlots}
+					<Button
+						type="button"
+						variant="ghost"
+						class="h-7 shrink-0 gap-1 px-2 text-xs pointer-coarse:min-h-9"
+						aria-label={t('calendarNewEvent')}
+						data-calendar-compact-add
+						onclick={() => {
+							const slotStart = toCalendarDateTime(at).add({ hours: 9 }).toDate(zone);
+							const slotEnd = toCalendarDateTime(at).add({ hours: 10 }).toDate(zone);
+							handleSlotCreate({ start: slotStart, end: slotEnd });
+						}}
+					>
+						<Icon icon="lucide:plus" class="size-3.5 shrink-0" />
+						<span>{t('add')}</span>
+					</Button>
+				{/if}
+			</div>
+			<ul class="divide-y border-t" data-calendar-agenda>
 				{#if agendaWin.on}
 					<li
 						aria-hidden="true"
@@ -1201,7 +1327,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 					<button
 						type="button"
 						class={cn(
-							'grid size-6.5 place-items-center self-start rounded-full text-xs font-semibold hover:bg-accent',
+							'grid size-6.5 place-items-center self-start rounded-full text-xs font-semibold [--hit-target:0px] hover:bg-accent',
 							isSameDay(d, now) && 'bg-brand text-brand-foreground hover:bg-brand'
 						)}
 						onclick={() => {
@@ -1213,7 +1339,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 						{@const e = p.event}
 						<button
 							type="button"
-							class="flex min-w-0 items-center gap-1 rounded-full bg-surface-event-chip px-1.5 py-0.5 text-left text-foreground hover:brightness-95"
+							class="flex min-w-0 items-center gap-1 rounded-full bg-surface-event-chip px-1.5 py-0.5 text-left text-foreground [--hit-target:0px] hover:brightness-95"
 							onclick={() => handleEventClick(p)}
 							data-event={e.id}
 						>
@@ -1226,7 +1352,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 					{/each}
 					{#if list.length > MAX_PILLS}<button
 							type="button"
-							class="rounded-sm px-1.5 text-left text-tiny font-medium text-muted-foreground hover:bg-accent"
+							class="rounded-sm px-1.5 text-left text-tiny font-medium text-muted-foreground [--hit-target:0px] hover:bg-accent"
 							onclick={() => {
 								go(d);
 								pick('day');
@@ -1301,14 +1427,14 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 							{/each}
 						</div>{/if}
 					{#if barRows > 0}
-						<div class="relative ml-14 border-t" style:height="{barRows * 22 + 4}px">
+						<div class="relative ml-14 border-t" style:height="{barRows * barStep + 4}px">
 							{#each bars.filter((b) => b.row < barRows) as b (b.p.event.id)}
 								{@const e = b.p.event}
 								{@const barEditable = canMoveEvents && e.editable !== false}
 								<button
 									type="button"
 									class={cn(
-										'absolute flex h-5 items-center gap-1 rounded-full bg-surface-event-chip px-2 text-left text-foreground',
+										'absolute flex h-5 items-center gap-1 rounded-full bg-surface-event-chip px-2 text-left text-foreground [--hit-target:0px] pointer-coarse:h-8',
 										!barEditable &&
 											'border border-dashed border-muted-foreground/45 text-muted-foreground'
 									)}
@@ -1319,7 +1445,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 										: (e.locked_reason ?? t('calendarLockedCannotEdit'))}
 									style:left="calc({b.from} * 100% / {n} + 2px)"
 									style:width="calc({b.span} * 100% / {n} - 4px)"
-									style:top="{b.row * 22 + 2}px"
+									style:top="{b.row * barStep + 2}px"
 									onclick={() => handleEventClick(b.p)}
 								>
 									<span
@@ -1384,7 +1510,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 								{@const editable = canMoveEvents && e.editable !== false}
 								<div
 									class={cn(
-										'absolute overflow-hidden rounded-md border bg-card text-left transition-colors hover:border-input',
+										'absolute overflow-hidden rounded-md border bg-card text-left transition-colors hover:border-input [--hit-target:0px]',
 										editable
 											? 'cursor-grab active:cursor-grabbing'
 											: 'border-muted-foreground/35 bg-muted/25 text-muted-foreground cursor-default border-dashed',
@@ -1394,7 +1520,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 											'opacity-40'
 									)}
 									style:top="{top}px"
-									style:height="{Math.max(12, px(p.end) - top)}px"
+									style:height="{Math.max(touch.current ? 24 : 12, px(p.end) - top)}px"
 									style:left="calc(({col} + {l.lane / l.of}) * 100% / {n} + 2px)"
 									style:width="calc(100% / {n * l.of} - 4px)"
 									role="button"
@@ -1460,195 +1586,198 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 		</div>
 	{/if}
 
-	{#if modelProps !== null && eventDialog._tag !== 'closed'}
-		{@const dialog = eventDialog}
-		{@const canSubmit = dialog._tag === 'create' ? canCreateSlots : dialog.editable}
-		{@const isConditionalAction =
-			dialog._tag === 'create' ? createGrant === 'conditional' : updateGrant === 'conditional'}
-		<div
-			{@attach dialogDismiss.surface}
-			role="dialog"
-			aria-label={dialog._tag === 'create' ? t('calendarNewEvent') : t('calendarEditEvent')}
-			data-event-popover={dialog._tag}
-			class="bg-popover text-popover-foreground border-border absolute top-14 right-4 z-40 w-80 max-w-[calc(100%-2rem)] rounded-lg border p-3.5 shadow-deep"
-		>
-			<form
-				class="flex flex-col gap-2.5"
-				onsubmit={(e) => {
-					e.preventDefault();
-					submitEventDialog();
-				}}
-			>
-				<div class="flex items-center justify-between gap-2">
-					<h3 class="text-xs font-semibold">
-						{dialog._tag === 'create' ? t('calendarNewEvent') : t('calendarEditEvent')}
-					</h3>
-					<Button
-						type="button"
-						variant="ghost"
-						size="icon"
-						class="size-6"
-						aria-label={t('close')}
-						data-event-popover-close
-						onclick={() => (eventDialog = { _tag: 'closed' })}
+	{#if modelProps !== null}
+		<div bind:this={dialogHost} class="contents">
+			{#if dialogHost !== null}
+				<PortalConfig to={dialogHost}>
+					<Dialog.Root
+						open={eventDialog._tag !== 'closed'}
+						on_open_change={(open) => {
+							if (!open) eventDialog = { _tag: 'closed' };
+						}}
 					>
-						<Icon icon="lucide:x" class="size-3.5" />
-					</Button>
-				</div>
+						{#if eventDialog._tag !== 'closed'}
+							{@const dialog = eventDialog}
+							{@const canSubmit = dialog._tag === 'create' ? canCreateSlots : dialog.editable}
+							{@const isConditionalAction =
+								dialog._tag === 'create'
+									? createGrant === 'conditional'
+									: updateGrant === 'conditional'}
+							<Dialog.Content class="max-w-md gap-3 p-4 sm:p-5" data-event-popover={dialog._tag}>
+								<Dialog.Header>
+									<Dialog.Title class="text-sm font-semibold">
+										{dialog._tag === 'create' ? t('calendarNewEvent') : t('calendarEditEvent')}
+									</Dialog.Title>
+								</Dialog.Header>
 
-				{#if dialog._tag === 'edit' && !dialog.editable && dialog.locked_reason !== null}
-					<p
-						class="text-muted-foreground flex items-center gap-1 text-micro"
-						data-event-popover-locked
-					>
-						<Icon icon="lucide:lock" class="size-3 shrink-0" />
-						<span>{dialog.locked_reason}</span>
-					</p>
-				{/if}
+								<form
+									class="flex flex-col gap-3"
+									onsubmit={(e) => {
+										e.preventDefault();
+										submitEventDialog();
+									}}
+								>
+									{#if dialog._tag === 'edit' && !dialog.editable && dialog.locked_reason !== null}
+										<p
+											class="text-muted-foreground flex items-center gap-1 text-micro"
+											data-event-popover-locked
+										>
+											<Icon icon="lucide:lock" class="size-3 shrink-0" />
+											<span>{dialog.locked_reason}</span>
+										</p>
+									{/if}
 
-				{#if titleField !== undefined}
-					<label class="flex flex-col gap-1 text-xs">
-						<span class="text-muted-foreground">{t('calendarTitle')}</span>
-						<input
-							type="text"
-							value={dialog.title}
-							disabled={!canSubmit ||
-								!canWriteField(titleField, dialog._tag) ||
-								dialog.phase === 'saving'}
-							oninput={(e) => {
-								if (eventDialog._tag !== 'closed') {
-									eventDialog = { ...eventDialog, title: e.currentTarget.value };
-								}
-							}}
-							data-event-popover-title
-							class="bg-background border-input h-8 rounded-md border px-2 text-xs outline-none focus:border-brand disabled:opacity-60"
-						/>
-					</label>
-				{/if}
+									{#if titleField !== undefined}
+										<label class="flex flex-col gap-1 text-xs">
+											<span class="text-muted-foreground">{t('calendarTitle')}</span>
+											<input
+												type="text"
+												value={dialog.title}
+												disabled={!canSubmit ||
+													!canWriteField(titleField, dialog._tag) ||
+													dialog.phase === 'saving'}
+												oninput={(e) => {
+													if (eventDialog._tag !== 'closed') {
+														eventDialog = { ...eventDialog, title: e.currentTarget.value };
+													}
+												}}
+												data-event-popover-title
+												class="bg-surface-input border-border-control h-8 rounded-control border px-2.5 text-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-60"
+											/>
+										</label>
+									{/if}
 
-				<div class="grid grid-cols-1 gap-2">
-					<label class="flex flex-col gap-1 text-xs">
-						<span class="text-muted-foreground">{t('calendarStart')}</span>
-						<input
-							type={isDateOnly ? 'date' : 'datetime-local'}
-							value={dialog.start}
-							disabled={!canSubmit || dialog.phase === 'saving'}
-							oninput={(e) => {
-								if (eventDialog._tag !== 'closed') {
-									eventDialog = { ...eventDialog, start: e.currentTarget.value };
-								}
-							}}
-							data-event-popover-start
-							class="bg-background border-input h-8 rounded-md border px-2 font-mono text-xs outline-none focus:border-brand disabled:opacity-60"
-						/>
-					</label>
-					<label class="flex flex-col gap-1 text-xs">
-						<span class="text-muted-foreground">{t('calendarEnd')}</span>
-						<input
-							type={isDateOnly ? 'date' : 'datetime-local'}
-							value={dialog.end}
-							disabled={!canSubmit || dialog.phase === 'saving'}
-							oninput={(e) => {
-								if (eventDialog._tag !== 'closed') {
-									eventDialog = { ...eventDialog, end: e.currentTarget.value };
-								}
-							}}
-							data-event-popover-end
-							class="bg-background border-input h-8 rounded-md border px-2 font-mono text-xs outline-none focus:border-brand disabled:opacity-60"
-						/>
-					</label>
-				</div>
+									<div class="grid grid-cols-1 gap-2.5">
+										<div class="flex flex-col gap-1 text-xs">
+											<span class="text-muted-foreground">{t('calendarStart')}</span>
+											<input type="hidden" value={dialog.start} data-event-popover-start />
+											<DateInput
+												{ctx}
+												of={isDateOnly ? 'date' : 'instant'}
+												value={dialogDateForInput(dialog.start)}
+												disabled={!canSubmit || dialog.phase === 'saving'}
+												on_change={(next) => {
+													if (eventDialog._tag !== 'closed') {
+														eventDialog = { ...eventDialog, start: inputDateToDialog(next) };
+													}
+												}}
+											/>
+										</div>
+										<div class="flex flex-col gap-1 text-xs">
+											<span class="text-muted-foreground">{t('calendarEnd')}</span>
+											<input type="hidden" value={dialog.end} data-event-popover-end />
+											<DateInput
+												{ctx}
+												of={isDateOnly ? 'date' : 'instant'}
+												value={dialogDateForInput(dialog.end)}
+												disabled={!canSubmit || dialog.phase === 'saving'}
+												on_change={(next) => {
+													if (eventDialog._tag !== 'closed') {
+														eventDialog = { ...eventDialog, end: inputDateToDialog(next) };
+													}
+												}}
+											/>
+										</div>
+									</div>
 
-				{#if resourceField !== undefined}
-					<label class="flex flex-col gap-1 text-xs">
-						<span class="text-muted-foreground">{t('calendarResource')}</span>
-						{#if timelineResources.length > 0}
-							<select
-								value={dialog.resource}
-								disabled={!canSubmit ||
-									!canWriteField(resourceField, dialog._tag) ||
-									dialog.phase === 'saving'}
-								onchange={(e) => {
-									if (eventDialog._tag !== 'closed') {
-										eventDialog = { ...eventDialog, resource: e.currentTarget.value };
-									}
-								}}
-								data-event-popover-resource
-								class="bg-background border-input h-8 rounded-md border px-2 text-xs outline-none focus:border-brand disabled:opacity-60"
-							>
-								<option value="">{t('calendarUnassigned')}</option>
-								{#each timelineResources as res (res.id)}
-									<option value={res.id}>{res.label}</option>
-								{/each}
-							</select>
-						{:else}
-							<input
-								type="text"
-								value={dialog.resource}
-								disabled={!canSubmit ||
-									!canWriteField(resourceField, dialog._tag) ||
-									dialog.phase === 'saving'}
-								oninput={(e) => {
-									if (eventDialog._tag !== 'closed') {
-										eventDialog = { ...eventDialog, resource: e.currentTarget.value };
-									}
-								}}
-								data-event-popover-resource
-								class="bg-background border-input h-8 rounded-md border px-2 text-xs outline-none focus:border-brand disabled:opacity-60"
-							/>
+									{#if resourceField !== undefined}
+										<div class="flex flex-col gap-1 text-xs" data-event-popover-resource>
+											<span class="text-muted-foreground">{t('calendarResource')}</span>
+											{#if timelineResources.length > 0}
+												<Combobox
+													aria-label={t('calendarResource')}
+													placeholder={t('calendarUnassigned')}
+													clearable
+													disabled={!canSubmit ||
+														!canWriteField(resourceField, dialog._tag) ||
+														dialog.phase === 'saving'}
+													options={timelineResources.map((res) => ({
+														value: res.id,
+														label: res.label,
+														...(res.sublabel === undefined ? {} : { description: res.sublabel })
+													}))}
+													value={dialog.resource || null}
+													on_change={(next) => {
+														if (eventDialog._tag !== 'closed') {
+															eventDialog = { ...eventDialog, resource: next ?? '' };
+														}
+													}}
+												/>
+											{:else}
+												<input
+													type="text"
+													aria-label={t('calendarResource')}
+													value={dialog.resource}
+													disabled={!canSubmit ||
+														!canWriteField(resourceField, dialog._tag) ||
+														dialog.phase === 'saving'}
+													oninput={(e) => {
+														if (eventDialog._tag !== 'closed') {
+															eventDialog = { ...eventDialog, resource: e.currentTarget.value };
+														}
+													}}
+													class="bg-surface-input border-border-control h-8 rounded-control border px-2.5 text-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-60"
+												/>
+											{/if}
+										</div>
+									{/if}
+
+									{#if dialog.error !== null}
+										<p role="alert" class="text-destructive text-xs" data-event-popover-error>
+											{dialog.error}
+										</p>
+									{/if}
+
+									<Dialog.Footer
+										class="mt-1 flex-row items-center justify-between gap-2 max-sm:flex-row max-sm:items-center max-sm:[&>*]:w-auto sm:justify-between"
+									>
+										{#if dialog._tag === 'edit'}
+											<Button
+												type="button"
+												variant="ghost"
+												class="px-2 text-xs"
+												data-event-popover-open
+												onclick={() => {
+													const id = dialog.id;
+													const modelName = modelProps.of;
+													eventDialog = { _tag: 'closed' };
+													open_record(modelName, id);
+												}}
+											>
+												{t('calendarOpenRecord')}
+											</Button>
+										{:else}
+											<span class="hidden sm:block"></span>
+										{/if}
+										<div class="ml-auto flex items-center gap-1.5">
+											<Button
+												type="button"
+												variant="ghost"
+												class="px-2.5 text-xs"
+												data-event-popover-cancel
+												onclick={() => (eventDialog = { _tag: 'closed' })}
+											>
+												{t('cancel')}
+											</Button>
+											{#if canSubmit}
+												<Button
+													type="submit"
+													variant="default"
+													class={cn('px-3 text-xs', isConditionalAction && 'border border-dashed')}
+													disabled={dialog.phase === 'saving'}
+													data-event-popover-save
+												>
+													{dialog.phase === 'saving' ? t('saving') : t('save')}
+												</Button>
+											{/if}
+										</div>
+									</Dialog.Footer>
+								</form>
+							</Dialog.Content>
 						{/if}
-					</label>
-				{/if}
-
-				{#if dialog.error !== null}
-					<p role="alert" class="text-destructive text-xs" data-event-popover-error>
-						{dialog.error}
-					</p>
-				{/if}
-
-				<div class="mt-1 flex items-center justify-between gap-2">
-					{#if dialog._tag === 'edit'}
-						<Button
-							type="button"
-							variant="ghost"
-							class="h-7 px-2 text-xs"
-							data-event-popover-open
-							onclick={() => {
-								const id = dialog.id;
-								const modelName = modelProps.of;
-								eventDialog = { _tag: 'closed' };
-								open_record(modelName, id);
-							}}
-						>
-							{t('calendarOpenRecord')}
-						</Button>
-					{:else}
-						<span></span>
-					{/if}
-					<div class="flex items-center gap-1.5">
-						<Button
-							type="button"
-							variant="ghost"
-							class="h-7 px-2 text-xs"
-							data-event-popover-cancel
-							onclick={() => (eventDialog = { _tag: 'closed' })}
-						>
-							{t('cancel')}
-						</Button>
-						{#if canSubmit}
-							<Button
-								type="submit"
-								variant="default"
-								class={cn('h-7 px-2.5 text-xs', isConditionalAction && 'border border-dashed')}
-								disabled={dialog.phase === 'saving'}
-								data-event-popover-save
-							>
-								{dialog.phase === 'saving' ? t('saving') : t('save')}
-							</Button>
-						{/if}
-					</div>
-				</div>
-			</form>
+					</Dialog.Root>
+				</PortalConfig>
+			{/if}
 		</div>
 	{/if}
 </div>

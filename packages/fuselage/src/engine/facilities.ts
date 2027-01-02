@@ -25,8 +25,9 @@ import {
 } from './contracts.ts';
 import type { EngineManifest } from './manifest.ts';
 import { TenantDb, type TenantDbShape } from './db/tenant-db.ts';
-import { Ai, Browser, Convert, Files, Geo, Images, WebRead } from './ports.ts';
-import { Decisions, Facilities, Manifest, type FacilityCall } from './services.ts';
+import { decide } from './decision.ts';
+import { Ai, Browser, Convert, Files, Geo, Images, Logs, WebRead } from './ports.ts';
+import { Facilities, Manifest, type FacilityCall } from './services.ts';
 import { image_facts, image_jpeg } from './files/image.ts';
 import { size_bytes } from './callables/upload.ts';
 import { sha256_hex } from '@norbital-ai/store';
@@ -376,7 +377,7 @@ type FacilityPorts = {
 	readonly ai: Ai['Service'];
 	readonly geo: Geo['Service'];
 	readonly browser: Browser['Service'];
-	readonly decisions: Decisions['Service'];
+	readonly logs: Logs['Service'];
 };
 
 function facility_dispatch(ports: FacilityPorts): Facilities['Service']['dispatch'] {
@@ -568,7 +569,7 @@ function facility_dispatch(ports: FacilityPorts): Facilities['Service']['dispatc
 						first,
 						'decide takes { state, questions }'
 					);
-					const result = yield* ports.decisions.decide('author', request);
+					const result = yield* decide(ports, 'author', request);
 					const answers: Record<string, Json> = {};
 					for (const [id, answer] of Object.entries(result.answers)) {
 						const question = request.questions[id];
@@ -754,7 +755,7 @@ export const FacilitiesLive = Layer.effect(
 			ai = yield* Ai,
 			geo = yield* Geo,
 			browser = yield* Browser,
-			decisions = yield* Decisions;
+			logs = yield* Logs;
 		return {
 			dispatch: facility_dispatch({
 				db,
@@ -766,7 +767,7 @@ export const FacilitiesLive = Layer.effect(
 				ai,
 				geo,
 				browser,
-				decisions
+				logs
 			}),
 			modelFiles: model_files({ db, files, convert })
 		};

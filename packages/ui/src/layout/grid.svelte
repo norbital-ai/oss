@@ -70,7 +70,7 @@ An auto-fitting grid of cards at a minimum cell width (`compact`, `card`, `panel
 	this={as}
 	bind:this={ref}
 	class={cn(
-		'grid min-h-0 min-w-0',
+		'grid-layout grid min-h-0 min-w-0',
 		as === 'dl' && 'shrink-0',
 		GAP_CLASSES[gap],
 		row_gap && ROW_GAP_CLASSES[row_gap],
@@ -88,3 +88,11 @@ An auto-fitting grid of cards at a minimum cell width (`compact`, `card`, `panel
 >
 	{@render children()}
 </svelte:element>
+
+<style>
+	/* Zero-specificity floor so grid items (including explicit `tracks`) shrink rather than
+	   forcing horizontal overflow, while explicit `min-w-*` on a child still wins. */
+	:where(.grid-layout) > :global(*) {
+		min-width: 0;
+	}
+</style>

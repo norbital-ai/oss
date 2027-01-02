@@ -17,16 +17,16 @@ Everything an open request changed on a record and the lines it owns, field by f
 		ctx,
 		held,
 		model,
-		row
+		row = {}
 	}: {
 		/** The page context (`ctx`), passed whole. */
 		ctx: UiContext;
 		/** What the request holds. */
 		held: HeldChanges;
-		/** The record's own model: its fields need no name above them. */
-		model: string;
+		/** The record's own model, whose fields need no name above them; without it every row is named. */
+		model?: string;
 		/** The record as it stands. */
-		row: Values;
+		row?: Values;
 	} = $props();
 	const fuselage = $derived(fuselage_of(ctx));
 	const catalog = $derived(ctx.ui.kinds.catalog);

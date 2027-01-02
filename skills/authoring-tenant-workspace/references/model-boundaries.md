@@ -1,54 +1,48 @@
-# Entity boundaries and runtime configuration
+# Model boundaries
 
-Read before adding a model or field, splitting a catalogue, or designing configurable behaviour.
+Read before adding a model or field, splitting a catalogue, or designing something people configure. Not every noun or tab is a model.
 
-## Storage hierarchy (fewest models)
+## Choose the smallest home
 
-Do not map every prompt noun or UI tab to a model. Prefer in order:
+Take the first that fits:
 
-| Need                                                                            | Use                                                                           |
-| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Scalar/pair with built-in meaning (range, money, state, count, file)            | built-in field kind (never loose scalar pairs or duplicated sub-fields)       |
-| Same-stream variants sharing parent, timeline & actor                           | one polymorphic model (`kind` + union custom datatype or shaped `json`)       |
-| Reusable compound value with validation/editor                                  | `custom_field` + `+renderer.svelte`                                           |
-| Child rows needing FKs, row queries or independent edits under parent           | owned child model (`inverse`; saved with its parent, in its layers)           |
-| Authoritative accounting, balance, inventory or entitlement facts               | append-only `locked` ledger model (offsetting entries, derived balance)       |
-| Independent identity, lifecycle, permissions, history or relational queries     | separate model (nest child folders under owner: `data/model/<root>/<child>/`) |
-| Reused effective-dated business variation (rates, thresholds, rubrics, schemas) | validated runtime configuration model                                         |
-| Derivable figure                                                                | `computed` field, `sum`/`count` roll-up, or read + pure helper                |
+1. A value with built-in meaning (range, money, state, count, file): a built-in kind.
+2. A figure that can be derived: a `computed` field, a `sum` or `count`, or a read with a pure function.
+3. Variants that share a parent, a timeline and an actor: one model with a kind and a union value.
+4. A compound value reused with its own validation or editor: a custom field.
+5. Values born, edited and discarded with the parent: inline, with a stable key for each item that is referenced.
+6. Rows that need references, row queries or edits of their own under a parent: an owned child model, saved with the parent.
+7. Accounting, balance, inventory or entitlement: an append-only `locked` ledger with offsetting entries and a derived balance.
+8. Variation people tune over time (rates, thresholds, rubrics, schemas): a validated configuration model with effective dates.
+9. Its own identity, lifecycle, permissions, history or queries: a separate model, in the folder of the record that owns it. Moving the folder does not rename it.
 
-- Inline values born, edited, sealed and discarded with the parent (stable item keys, never array index, when items are referenced).
+Before inlining a child, confirm that no reference, approval, history or reuse is lost. Never replace a foreign key with a string that nothing checks. Make no model only to get a table editor.
 
-## Data load & storage economy
+## Store little
 
-Storage and write load are first-class modeling criteria (a PostgreSQL database per tenant that sleeps when idle, a history row for every change, and object storage). Store only what the business needs:
-
-- **Collapse high-frequency streams; never store raw telemetry or heartbeat logs.** Keep current state as a snapshot on the owning entity, roll path/series history into bounded compressed summaries (e.g. Ramer-Douglas-Peucker simplified tracks with rounded coordinates and a hard point cap) on the session/trip record, and store deduplicated incident/exception rows (`occurrence_count`, `ended_at`) instead of one row per sample. Leave raw high-volume archives in the upstream system of record.
-- **Suppress no-op and stationary writes.** Syncs and webhooks skip unchanged/stationary heartbeats (emit updates only on meaningful movement, state/threshold delta, or a bounded liveness window) so WAL, dead tuples and record history stay small and idle databases sleep.
-- **Bound inline arrays, numeric precision, and file budgets.** Cap custom-field/JSON arrays, round noisy measurements to operational precision (e.g. 5-decimal GPS ≈ 1.1 m), and set tight per-field `file` `max` limits (`5MiB` for photos/receipts/PDFs; reserve `20MiB` for genuinely large engineering/media files).
-- **Never store speculative, raw-payload, or derivable data.** Derive KPIs, scorecards, and roll-ups on read (`computed`, `sum`/`count`, pure helpers); never dump raw webhook/API payloads or redundant snapshot columns onto rows.
+- Keep the latest state on its owner and roll a stream of readings into a bounded summary. Store an incident once, with a count and an end, never one row for each sample. Leave raw volume in the system it came from.
+- Skip a write that changes nothing. Each one costs a history row and wakes an idle database.
+- Cap arrays, round measurements to the precision people act on, and set a tight `max` on each file field: 5 MiB for photos, receipts and PDFs, up to 20 MiB for large media.
+- Never store a figure that can be derived, a raw payload, or a field that no page shows, no rule reads and no write sets.
 
 ## One fact, one owner
 
-Store every fact once, on the model whose lifecycle it belongs to; everything else reads it there. Before adding a field, name the record that agrees, measures or decides its value.
+Before adding a field, name the record that agrees, measures or decides its value.
 
-- Terms agreed in an agreement (amounts, rates, schedules, conditions) live on the agreement, not on the record it serves.
-- A party or person is a `ref` to their record (a directory model or `sys_user`), never free text beside a directory that holds them.
-- One structure, one encoding: a hierarchy is a parent `ref` or a path code, never both. An identifier and a position are two fields only when they are two facts.
-- Refs between two models point one way. A cycle (A → B and B → A) means one side restates the other: keep the side the business records and derive the other.
-- History is native: no revision-trail fields, version counters or snapshot arrays; record history keeps every earlier value and who set it. Keep a version label only when the business names its versions.
-- A derivable value is a `computed` field, roll-up or pure helper, never a second stored copy.
-- A setting lives at one scope (`product-ux`). A field no page shows, no rule reads and no write sets is deleted.
+- Agreed terms live on the agreement, not on the record it serves.
+- A party or person is a ref to their record, never text beside a directory that holds them.
+- A hierarchy is a parent ref or a path, never both. Two models refer to each other one way only.
+- History is native: no revision fields, version counters or snapshot arrays. Keep a version label only where the business names its versions.
+- A setting lives at one scope.
 
 ## Shape
 
-- Match cardinality to reality: a parent with one primary artifact keeps it as a field; a breakdown derived from that artifact is a 1:1 model (`unique` on the parent ref) rendered inline, not behind a list. Its fields still sit in the tab of their concern (`product-ux`).
-- Priced or measured lines pick from a canonical catalog or artifact-derived breakdown: a required ref on standalone rows, batched write-callback validation on inline lines that derives units and labels server-side. Never free-text codes, units or descriptions.
-- Decide the aggregate boundary for every parent–child relation: one logical entity is edited in place and committed in one Save (`ChildGrid save="parent"`, `Form` `writes`); independent children (own lifecycle, permissions or volume) get their own `Table`/`Board`. Never split one entity across child drawers or into a write per row.
-- Before inlining a child model, confirm no FK target, independent approval or history, or cross-parent reuse is lost. Never replace an enforced FK with an unvalidated string (`custom_field.validate` is pure and cannot query; use batched write callbacks). Use native `StructuredData`/matrix editors rather than a model made only for a table editor.
+- Match real cardinality. A parent with one primary artifact holds it as a field, and a breakdown derived from that artifact is one-to-one, shown inline.
+- Priced or measured lines pick from a catalogue, and the server derives their units and labels. Never take a free-text code or unit.
+- Decide for each parent and child whether they are one entity, edited in place with one Save, or independent, each with a list of its own.
 
-## Runtime configuration, schemas & formulas
+## What people configure
 
-- Source defines types, operations, evaluator and invariants; authorized records hold rates, thresholds, formulas, schemas, prompts, templates and effective dates. Extend source when needs exceed that language — never build an unrestricted code field or untyped blob.
-- Use native `state` + locks + policy checks for publishing configuration; version/snapshot config when past results must stay reproducible. Policies and approval routes remain source only; teams are `sys_team` rows an administrator edits.
-- `ctx.ai.sys_2.infer` accepts `output: { json_schema, rules? }` (CEL checks); keep server validation authoritative even when rendering with `StructuredData`. Schema properties pick Fuselage datatypes via `format: '<datatype>'` or `"x-norbital": { "datatype": "<name>" }` (checked on `$schema` seeds by `fuselage check`/`build`). `text` with `format: 'cel'` supplies the formula editor; source compiles/evaluates with Fuselage formula exports.
+- Source defines the types, the operations and the invariants. Records hold rates, formulas, schemas, prompts, templates and dates. Extend source when a need exceeds that language, never with a free code field or an untyped blob.
+- Publish configuration through `state`, locks and policies, and snapshot it where a past result must be reproducible. Policies and approval routes stay in source.
+- A schema's properties pick a field's kind by `format`. A `text` with `format: 'cel'` gets the formula editor. Evaluate a stored formula with `context`, `compile` and `evaluate` from `@norbital-ai/fuselage`, never with a parser of your own. Validate on the server whatever the form shows.

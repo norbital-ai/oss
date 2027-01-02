@@ -30,7 +30,7 @@ A keyboard-driven menu at a textarea's caret, opened by trigger characters (`/` 
 		portal,
 		virtual_list
 	} from '../behaviors/index.js';
-	import { cn, ui_text } from '../primitives/utils.js';
+	import { cn, coarsePointer, ui_text } from '../primitives/utils.js';
 	import {
 		applyItem,
 		caretRect,
@@ -371,7 +371,7 @@ A keyboard-driven menu at a textarea's caret, opened by trigger characters (`/` 
 					{/each}
 					{#if win.after > 0}<li role="presentation" style="height:{win.after}px"></li>{/if}
 				</ul>
-				{#if items.some((item) => item.drill || item.back)}<div
+				{#if !coarsePointer.current && items.some((item) => item.drill || item.back)}<div
 						class="mt-1 flex gap-3 border-t px-2 pt-2 pb-1 text-xs text-muted-foreground"
 					>
 						<span><kbd>Enter</kbd> {t('selectItem')}</span>{#if items[active]?.drill}<span

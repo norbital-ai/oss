@@ -156,6 +156,12 @@ it('account menu renders the multi-language Globe picker for declared languages 
 
 		await page.getByRole('radio', { name: '日本語' }).click();
 		expect(picked).toEqual(['ja']);
+		// the language already shown is a choice too
+		await page.getByRole('button', { name: 'Open account menu' }).click();
+		await langButton.click();
+		await page.getByRole('radio', { name: 'English' }).click();
+		expect(picked).toEqual(['ja', 'en']);
+		await expect.element(langButton).not.toBeInTheDocument();
 	} finally {
 		await unmount(multi);
 		target.remove();

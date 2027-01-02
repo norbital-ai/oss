@@ -34,7 +34,7 @@ export type ScriptDiagnostic = typeof ScriptDiagnostic.Type;
 export const ScriptCheckInput = Schema.Struct({
 	/** Inline TypeScript body (empty when checking `moduleFiles`). */
 	code: Schema.String,
-	/** Virtual `.d.ts` declarations for this actor's `CodeModeTools<Scope>`, `inputs` or private module globals. */
+	/** Virtual `.d.ts` declarations for this actor's script `ctx` (`ScriptCtx`), `inputs` or private module globals. */
 	scopeDts: Schema.String,
 	/** Named `@input:` heredoc blocks declared on the `inputs` global. */
 	inputNames: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -58,9 +58,9 @@ export type ScriptCheckResult = typeof ScriptCheckResult.Type;
 
 /** Input to `TypingPort.describe_types`: resolve one or more TypeScript type expressions under `preamble`. */
 export const TypeDescribeInput = Schema.Struct({
-	/** Virtual `.d.ts` / import preamble (actor-scoped `CodeModeTools<Scope>` and `@norbital-ai/fuselage` imports). */
+	/** Virtual `.d.ts` / import preamble (the actor's script `ctx` and `@norbital-ai/fuselage` imports). */
 	preamble: Schema.String,
-	/** TypeScript type expressions to evaluate (e.g. `"Row<'orders'>"`, `"CodeModeActInput<'orders.create'>"`). */
+	/** TypeScript type expressions to evaluate (e.g. `"Row<'orders'>"`, `"WriteInput<'orders.create'>"`). */
 	expressions: Schema.Array(Schema.String)
 });
 export type TypeDescribeInput = typeof TypeDescribeInput.Type;
@@ -73,7 +73,7 @@ export const DescribedType = Schema.Union([
 export type DescribedType = typeof DescribedType.Type;
 
 /**
- * The typing port handed to a Fuselage release (`HostPorts.typing`). Every host (Colony, `fuselage-server`, the test kit)
+ * The typing port handed to a Fuselage release (`HostPorts.typing`). Every host (Colony, `fuselage-server`, `fuselage dev`)
  * backs it with its type service (`typesClient` of `@norbital-ai/host-api/node`).
  */
 export type TypingPort = {

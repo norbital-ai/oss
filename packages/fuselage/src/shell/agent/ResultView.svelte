@@ -3,8 +3,9 @@
 	scalar, a table for records, figures above tables for totals with their records, pairs for a flat record, else JSON.
 -->
 <script lang="ts">
+	import { isJsonObject } from '@norbital-ai/store';
 	import type { Json } from '../../decl/values.ts';
-	import { is_object, type JsonObject } from './json.ts';
+	import { type JsonObject } from './json.ts';
 
 	let {
 		value,
@@ -14,7 +15,7 @@
 
 	const isScalar = (v: Json) => v === null || typeof v !== 'object';
 	const isRecords = (v: Json): v is readonly JsonObject[] =>
-		Array.isArray(v) && v.length > 0 && v.every(is_object);
+		Array.isArray(v) && v.length > 0 && v.every(isJsonObject);
 
 	const labelOf = (key: string): string =>
 		key
@@ -55,7 +56,7 @@
 		if (raw) return json;
 		if (isRecords(value)) return { kind: 'table', rows: value };
 		if (Array.isArray(value) && !value.every(isScalar)) return json;
-		if (!is_object(value) || Object.keys(value).length === 0)
+		if (!isJsonObject(value) || Object.keys(value).length === 0)
 			return { kind: 'scalar', text: textOf(value) };
 
 		const stats: Pair[] = [],
@@ -63,7 +64,7 @@
 			notes: Pair[] = [];
 		const add = (label: string, held: Json, depth: number): void => {
 			if (isRecords(held)) tables.push({ label, rows: held });
-			else if (is_object(held) && (depth < 2 || Object.values(held).every(isScalar)))
+			else if (isJsonObject(held) && (depth < 2 || Object.values(held).every(isScalar)))
 				for (const [key, inner] of Object.entries(held))
 					add(label === '' ? labelOf(key) : `${label} · ${labelOf(key)}`, inner, depth + 1);
 			else {

@@ -46,7 +46,6 @@ import {
 import {
 	createReadStream,
 	createWriteStream,
-	existsSync,
 	mkdirSync,
 	readdirSync,
 	renameSync,
@@ -57,7 +56,7 @@ import {
 } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { availableParallelism, hostname } from 'node:os';
+import { availableParallelism, hostname, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import {
@@ -84,7 +83,7 @@ import { SpentCpu } from './process.ts';
 import { spawned } from './job.ts';
 import { layoutPdf } from './layout-pdf.ts';
 import { openQueue, type Job } from './queue.ts';
-import { route } from './route.ts';
+import { fromDisk, route } from './route.ts';
 import {
 	AudioOptions,
 	ConvertBody,
@@ -101,7 +100,10 @@ import {
 	chargeByteBudget,
 	checkSignedTimestampWindow,
 	PREVIEW_BYTES,
-	SIGNED_WINDOW_MS
+	RESERVE_BYTES,
+	SIGNED_NONCE_MS,
+	SIGNED_WINDOW_MS,
+	WHOLE_BYTES
 } from './budget.kernel.ts';
 
 export type Options = {
@@ -119,6 +121,7 @@ export type Options = {
 	maxQueued?: number;
 	maxBytes?: number;
 	maxIngestBytes?: number;
+	maxMemoryIngestBytes?: number;
 	retainMs?: number;
 	pollMs?: number;
 	/** Free space on the volume below which new files are refused. */
@@ -131,11 +134,32 @@ const LEASE_MS = 15_000;
 const SWEEP_EVERY = 60;
 /** A watcher's check; a job this replica runs wakes it sooner. */
 const WATCH_MS = 1000;
+/** Streaming upload interval between volume free-space reserve checks. */
+const RESERVE_CHECK_BYTES = 16 * 1024 * 1024;
 const StoredTransformJob = Schema.fromJsonString(StoredTransform);
 const digest = (s: string) => createHash('sha256').update(s).digest();
 const settled = (j: Job) => j.state === 'succeeded' || j.state === 'failed';
+/** Removes spool files older than `cutoffMs`, tolerating files concurrently unspooled by another replica. */
+export const sweepSpool = (
+	spool: string,
+	cutoffMs: number,
+	list: (dir: string) => readonly string[] = readdirSync,
+	stat: (path: string) => { readonly mtimeMs: number } = statSync,
+	remove: (path: string) => void = (path) => rmSync(path, { force: true })
+): void => {
+	for (const name of list(spool)) {
+		const file = join(spool, name);
+		try {
+			if (stat(file).mtimeMs < cutoffMs) remove(file);
+		} catch (cause) {
+			if (typeof cause === 'object' && cause !== null && 'code' in cause && cause.code === 'ENOENT')
+				continue;
+			throw cause;
+		}
+	}
+};
 class HttpFailed extends Schema.TaggedError<HttpFailed>()('HttpFailed', {
-	status: Schema.Literals([400, 413, 500]),
+	status: Schema.Literals([400, 413, 429, 500]),
 	message: Schema.String
 }) {}
 class CloseFailed extends Schema.TaggedError<CloseFailed>()('CloseFailed', {
@@ -163,9 +187,10 @@ export function service(o: Options) {
 		maxQueued = 100_000,
 		maxBytes = 20 * 1024 * 1024,
 		maxIngestBytes = 2 * 1024 * 1024 * 1024,
+		maxMemoryIngestBytes = WHOLE_BYTES,
 		retainMs = 3_600_000,
 		pollMs = 500,
-		reserveBytes = 1024 ** 3
+		reserveBytes = RESERVE_BYTES
 	} = o;
 	if ((o.keys ?? []).length + (o.clients ?? []).length === 0)
 		throw new Error('CONVERT_API_KEYS and CONVERT_CLIENT_KEYS name no key.');
@@ -183,6 +208,7 @@ export function service(o: Options) {
 	const spool = join(dirname(o.database), 'spool');
 	/** Every answer, a file by its job's id: a queue row holds what a job is, never its bytes. */
 	const results = join(dirname(o.database), 'results');
+	mkdirSync(tmpdir(), { recursive: true });
 	mkdirSync(spool, { recursive: true });
 	mkdirSync(results, { recursive: true });
 	const freeBytes = () => {
@@ -210,10 +236,10 @@ export function service(o: Options) {
 					// Local work wakes streams immediately; WATCH_MS bounds the delay for writes from other SQLite replicas.
 					events: yield* PubSub.sliding<void>(16),
 					// ponytail: each replica remembers its own nonces, so a captured request can be sent once more to another
-					// replica inside its minute. Claim nonces in the shared queue if replicas ever sit on a network others can listen to.
+					// replica while it is fresh. Claim nonces in the shared queue if replicas ever sit on a network others can listen to.
 					nonces: yield* Cache.make<string, boolean>({
 						capacity: 100_000,
-						timeToLive: SIGNED_WINDOW_MS,
+						timeToLive: SIGNED_NONCE_MS,
 						lookup: () => Effect.succeed(true)
 					}),
 					slots: yield* Semaphore.make(concurrency),
@@ -319,11 +345,7 @@ export function service(o: Options) {
 				queue.recover();
 				for (const id of queue.purge(now - retainMs)) rmSync(join(results, id), { force: true });
 				// a replica that died mid-job left its file, and the job's retention has passed
-				if (++sweeps % SWEEP_EVERY === 0)
-					for (const name of readdirSync(spool)) {
-						const file = join(spool, name);
-						if (statSync(file).mtimeMs < now - retainMs) rmSync(file, { force: true });
-					}
+				if (++sweeps % SWEEP_EVERY === 0) sweepSpool(spool, now - retainMs);
 			});
 		}).pipe(Effect.repeat(Schedule.spaced(LEASE_MS / 3)), Effect.asVoid, Effect.delay(LEASE_MS / 3))
 	);
@@ -369,7 +391,7 @@ export function service(o: Options) {
 			.writeHead(status, { 'content-type': 'application/json', ...headers })
 			.end(JSON.stringify(body));
 
-	const bytesOf = (req: IncomingMessage, limit: number) =>
+	const bytesOf = (req: IncomingMessage, limit: number, instead: string) =>
 		Effect.callback<Buffer, HttpFailed>((resume) => {
 			const chunks: Buffer[] = [];
 			let size = 0;
@@ -396,7 +418,7 @@ export function service(o: Options) {
 						Effect.fail(
 							new HttpFailed({
 								status: 413,
-								message: `The request is larger than ${limit} bytes.`
+								message: `The request is larger than ${limit} bytes${instead}.`
 							})
 						)
 					);
@@ -427,8 +449,9 @@ export function service(o: Options) {
 				req.destroy();
 			});
 		});
-	const body = (req: IncomingMessage, limit: number) =>
-		bytesOf(req, limit).pipe(
+	/** A JSON body, held whole in the one process every caller shares: a large file is sent as itself. */
+	const body = (req: IncomingMessage, limit: number, instead = '') =>
+		bytesOf(req, limit, instead).pipe(
 			Effect.flatMap((bytes) =>
 				Effect.try({
 					try: (): unknown => JSON.parse(bytes.toString('utf8')),
@@ -438,42 +461,155 @@ export function service(o: Options) {
 		);
 
 	/** A request's body streamed to the volume, and its path there: refused unless it is the one its caller named. */
-	const received = Effect.fn('Convert.received')(function* (req: IncomingMessage, sha256?: string) {
+	const received = Effect.fn('Convert.received')(function* (
+		req: IncomingMessage,
+		sha256?: string,
+		limit = maxIngestBytes
+	) {
 		const path = join(spool, randomUUID()),
 			hash = createHash('sha256');
-		yield* Effect.tryPromise({
-			try: () =>
-				pipeline(
-					req,
-					async function* (source: AsyncIterable<Buffer>) {
-						for await (const chunk of source) {
-							hash.update(chunk);
-							yield chunk;
+		let keep = false;
+		return yield* Effect.gen(function* () {
+			yield* Effect.callback<void, HttpFailed>((resume) => {
+				const out = createWriteStream(path);
+				let size = 0;
+				let nextReserveCheck = RESERVE_CHECK_BYTES;
+				let settled = false;
+				const unlink = () => rmSync(path, { force: true });
+				const finish = (effect: Effect.Effect<void, HttpFailed>) => {
+					if (settled) return;
+					settled = true;
+					cleanup();
+					resume(effect);
+				};
+				const ignoreError = () => {};
+				const discardAndFinish = (effect: Effect.Effect<void, HttpFailed>) => {
+					if (settled) return;
+					settled = true;
+					cleanup();
+					if (out.closed) {
+						unlink();
+						resume(effect);
+						return;
+					}
+					out.once('error', ignoreError);
+					out.once('close', () => {
+						unlink();
+						resume(effect);
+					});
+					out.destroy();
+				};
+				const onDrain = () => req.resume();
+				const onReqError = (cause: Error) => {
+					discardAndFinish(Effect.fail(httpFailed(cause)));
+				};
+				const onReqAborted = () => {
+					discardAndFinish(Effect.fail(new HttpFailed({ status: 500, message: 'aborted' })));
+				};
+				const onReqClose = () => {
+					if (!req.complete) onReqAborted();
+				};
+				const onOutError = (cause: Error) => {
+					req.destroy();
+					discardAndFinish(Effect.fail(httpFailed(cause)));
+				};
+				const onOutFinish = () => finish(Effect.void);
+				const onData = (chunk: Buffer) => {
+					const charged = chargeByteBudget(size, chunk.length, limit);
+					if (!charged.ok) {
+						req.once('error', ignoreError);
+						req.resume();
+						discardAndFinish(
+							Effect.fail(
+								new HttpFailed({
+									status: 413,
+									message: `The request is larger than ${limit} bytes.`
+								})
+							)
+						);
+						return;
+					}
+					size = charged.nextSeen;
+					if (size >= nextReserveCheck) {
+						nextReserveCheck = size + RESERVE_CHECK_BYTES;
+						if (freeBytes() < reserveBytes) {
+							req.once('error', ignoreError);
+							req.resume();
+							discardAndFinish(
+								Effect.fail(
+									new HttpFailed({
+										status: 429,
+										message: 'The volume is nearly full.'
+									})
+								)
+							);
+							return;
 						}
-					},
-					createWriteStream(path)
-				),
-			catch: httpFailed
-		});
-		const read = hash.digest('hex'),
-			stated = req.headers['x-body-sha256'];
-		// a caller that held the file whole signed its digest: another body was changed on the way
-		const other =
-			typeof stated === 'string' && stated !== read
-				? 'x-body-sha256'
-				: sha256 !== undefined && sha256 !== read
-					? 'sha256'
-					: undefined;
-		if (other === undefined) return path;
-		rmSync(path, { force: true });
-		return yield* new HttpFailed({ status: 400, message: `The body does not match ${other}.` });
+					}
+					hash.update(chunk);
+					if (!out.write(chunk)) req.pause();
+				};
+				const onEnd = () => out.end();
+				const cleanup = () => {
+					req.off('data', onData);
+					req.off('end', onEnd);
+					req.off('error', onReqError);
+					req.off('aborted', onReqAborted);
+					req.off('close', onReqClose);
+					out.off('drain', onDrain);
+					out.off('error', onOutError);
+					out.off('finish', onOutFinish);
+				};
+				req.on('data', onData);
+				req.once('end', onEnd);
+				req.once('error', onReqError);
+				req.once('aborted', onReqAborted);
+				req.once('close', onReqClose);
+				out.on('drain', onDrain);
+				out.once('error', onOutError);
+				out.once('finish', onOutFinish);
+				return Effect.sync(() => {
+					settled = true;
+					cleanup();
+					if (out.closed) unlink();
+					else {
+						out.once('error', ignoreError);
+						out.once('close', unlink);
+						out.destroy();
+					}
+					req.destroy();
+				});
+			});
+			const read = hash.digest('hex'),
+				stated = req.headers['x-body-sha256'];
+			// a caller that held the file whole signed its digest: another body was changed on the way
+			const other =
+				typeof stated === 'string' && stated !== read
+					? 'x-body-sha256'
+					: sha256 !== undefined && sha256 !== read
+						? 'sha256'
+						: undefined;
+			if (other !== undefined)
+				return yield* new HttpFailed({ status: 400, message: `The body does not match ${other}.` });
+			keep = true;
+			return path;
+		}).pipe(
+			Effect.ensuring(
+				Effect.sync(() => {
+					if (!keep) rmSync(path, { force: true });
+				})
+			)
+		);
 	});
 	/** Whether a file is kept, and then for an hour more. */
 	const keeps = (path: string) => {
-		if (!existsSync(path)) return false;
 		const now = new Date();
-		utimesSync(path, now, now);
-		return true;
+		try {
+			utimesSync(path, now, now);
+			return true;
+		} catch {
+			return false;
+		}
 	};
 	const disconnectedOf = (res: ServerResponse) =>
 		Effect.callback<void>((resume) => {
@@ -756,9 +892,16 @@ export function service(o: Options) {
 							/^[0-9a-f]{64}$/.test(sha256) &&
 							(where.reader === 'pdf' || where.reader === 'archive');
 					const kept = keep ? keptPath(who, sha256) : undefined;
+					const rawLimit = fromDisk(where.reader)
+						? maxIngestBytes
+						: Math.min(maxIngestBytes, maxMemoryIngestBytes);
 					let path = kept ?? '';
-					if (kept === undefined || !existsSync(kept)) {
-						path = yield* received(req, kept === undefined ? undefined : (sha256 ?? undefined));
+					if (kept === undefined || !keeps(kept)) {
+						path = yield* received(
+							req,
+							kept === undefined ? undefined : (sha256 ?? undefined),
+							rawLimit
+						);
 						if (kept !== undefined) {
 							renameSync(path, kept);
 							path = kept;
@@ -811,7 +954,13 @@ export function service(o: Options) {
 									{ error: 'The queue is full.' },
 									{ 'retry-after': String(jobAdmission.retryAfterSeconds ?? 30) }
 								);
-					const raw = yield* body(req, url.pathname === '/v1/convert' ? maxBytes : maxIngestBytes);
+					const raw = yield* url.pathname === '/v1/ingest'
+						? body(
+								req,
+								Math.min(maxBytes, maxIngestBytes),
+								': send a file itself to /v1/ingest/raw'
+							)
+						: body(req, maxBytes);
 					if (url.pathname === '/v1/ingest' || isIngest(raw)) {
 						const r = Schema.decodeUnknownResult(IngestBody)(raw);
 						if (Result.isFailure(r))
@@ -820,6 +969,10 @@ export function service(o: Options) {
 						const where = route(stored.name, stored.mime);
 						if (!where.ok) return send(res, 415, { error: 'unsupported', message: where.message });
 						const bytes = Buffer.from(base64, 'base64');
+						if (bytes.byteLength > maxIngestBytes)
+							return send(res, 413, {
+								error: `The request is larger than ${maxIngestBytes} bytes.`
+							});
 						if (where.kind === 'audio' && !o.transcribes)
 							return send(res, 503, {
 								error: 'unavailable',
@@ -839,8 +992,6 @@ export function service(o: Options) {
 					}
 					if (raw === null || typeof raw !== 'object' || Array.isArray(raw))
 						return send(res, 400, { error: 'The body is a JSON object.' });
-					if (Buffer.byteLength(JSON.stringify(raw)) > maxBytes)
-						return send(res, 413, { error: `The request is larger than ${maxBytes} bytes.` });
 					const decoded = Schema.decodeUnknownResult(ConvertBody)(raw);
 					if (Result.isFailure(decoded)) return send(res, 400, { error: decoded.failure.message });
 					const { reference, ...request } = decoded.success;
@@ -881,7 +1032,12 @@ export function service(o: Options) {
 						if (res.headersSent) return void res.end();
 						const failure = Cause.squash(cause);
 						const error = failure instanceof HttpFailed ? failure : httpFailed(failure);
-						send(res, error.status, { error: error.message });
+						send(
+							res,
+							error.status,
+							{ error: error.message },
+							error.status === 429 ? { 'retry-after': '30' } : {}
+						);
 					})
 				),
 				Effect.asVoid

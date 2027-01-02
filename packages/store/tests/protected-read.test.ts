@@ -88,6 +88,35 @@ describe('read contract', () => {
 		})
 	);
 
+	it.effect("a list test takes a list or the requestor's own, never another relation's rows", () =>
+		Effect.gen(function* () {
+			const teams = catalog_of({
+				tables: {
+					sys_team: { fields: { name: { kind: 'text' } } },
+					task: { fields: { team: { kind: 'ref', to: 'sys_team' } } }
+				}
+			});
+			const ids = ['0192e5b0-0000-7000-8000-000000000001', '0192e5b0-0000-7000-8000-000000000002'];
+			const sql = (test: unknown) =>
+				Effect.flatMap(read(teams, 'task', { where: { team: { in: test } }, limit: 1 }), (ir) =>
+					compile(teams, ir, { resolve: () => Effect.succeed(ids) })
+				);
+			for (const test of [ids, { var: 'actor.teams' }]) {
+				const compiled = (yield* sql(test)).sql;
+				expect(compiled.text).toContain('a0."team" = ANY(');
+				expect(compiled.params).toContain(JSON.stringify(ids));
+			}
+			for (const test of [
+				{ member: 'sys_session', field: 'id' },
+				{ member: 'm:accounts', field: 'owner.id' }
+			]) {
+				const refused = yield* Effect.flip(sql(test));
+				expect(refused.code).toBe('invalid');
+				expect(refused.message).toContain('where.team.in: takes a list');
+			}
+		})
+	);
+
 	it.effect('compiles declared and hidden search indexes and validates their probes', () =>
 		Effect.gen(function* () {
 			const stored = yield* similar(cat, 'document', 'stored', {}, { limit: 3 });

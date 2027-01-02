@@ -129,7 +129,7 @@
 					{...tipProps}
 					type="button"
 					class={cn(
-						'-my-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+						'hit-expand -my-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring',
 						auto_track.tracking
 							? 'bg-brand/10 text-brand-text border-brand/25 hover:bg-brand/20 border'
 							: 'text-muted-foreground hover:bg-accent hover:text-foreground'
@@ -234,9 +234,14 @@
 				aria-label={t('previousValue')}>{@render was()}</del
 			>{/if}
 		<div
-			class="flex min-h-8 min-w-0 items-center [&>*]:min-w-0 [&>*:not([role=checkbox]):not([role=switch]):not([role=radiogroup][data-segmented-control])]:flex-1"
+			class="flex min-h-8 min-w-0 items-center [&>*]:min-w-0 [&>*:not([role=checkbox]):not([role=switch]):not([role=radiogroup][data-segmented-control]):not([data-field-dense-error])]:flex-1"
 		>
 			{@render children()}
+			{#if error}
+				<span class="ms-1 flex shrink-0 items-center" data-field-dense-error>
+					<DescriptionHint text={error} class="hit-expand text-destructive" />
+				</span>
+			{/if}
 		</div>
 	{:else if !wide}
 		<div

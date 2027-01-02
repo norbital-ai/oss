@@ -44,8 +44,12 @@ A vertical scroll owner is `size="fill"` (the space left in its parent, scrollin
 		size?: LayoutSize;
 		/** A `fill` scroll's floor (a CSS length; default 0). */
 		min_height?: string;
-		/** Snap children to the start edge. Defaults on for horizontal inline reels on phones. Pass false for continuous content. */
-		snap?: boolean;
+		/**
+		 * Snap children to the start edge. Horizontal inline reels (`axis="x" layout="inline"`) snap
+		 * `'mandatory'` on phones when omitted; pass `'proximity'` for softer snapping or `false`
+		 * for continuous scrolling.
+		 */
+		snap?: boolean | 'mandatory' | 'proximity';
 		/**
 		 * A `content` scroll's cap: it grows with its content up to it, then scrolls — a popover list,
 		 * a disclosure body. Capped by the viewport too.
@@ -89,6 +93,7 @@ A vertical scroll owner is `size="fill"` (the space left in its parent, scrollin
 		snap,
 		max,
 		ref = $bindable(null),
+		tabindex,
 		class: className,
 		children,
 		...restProps
@@ -117,6 +122,34 @@ A vertical scroll owner is `size="fill"` (the space left in its parent, scrollin
 		tall: 'max-h-[min(40rem,calc(100dvh-6rem))]'
 	} as const;
 	const resolvedAlign = $derived(align ?? (layout === 'inline' ? 'center' : 'stretch'));
+	// Only make the scrollport keyboard-focusable when content actually overflows (`data-overflow`
+	// published by `scrollAffordance`), so non-scrolling regions are never dead tab stops.
+	let overflows = $state(false);
+	const trackOverflow = (node: HTMLElement) => {
+		const update = () => {
+			overflows = (node.getAttribute('data-overflow') ?? '') !== '';
+		};
+		update();
+		const mo = typeof MutationObserver === 'function' ? new MutationObserver(update) : null;
+		mo?.observe(node, { attributes: true, attributeFilter: ['data-overflow'] });
+		return () => mo?.disconnect();
+	};
+	const snapClass = $derived.by(() => {
+		if (snap === false) return undefined;
+		if (snap === undefined) {
+			return axis === 'x' && layout === 'inline'
+				? 'max-md:snap-x max-md:snap-mandatory max-md:[&>*]:snap-start max-md:[&>*]:snap-always'
+				: undefined;
+		}
+		if (axis === 'x') {
+			return snap === 'proximity'
+				? 'snap-x snap-proximity [&>*]:snap-start'
+				: 'snap-x snap-mandatory [&>*]:snap-start max-md:[&>*]:snap-always';
+		}
+		return snap === 'proximity'
+			? 'snap-y snap-proximity [&>*]:snap-start'
+			: 'snap-y snap-mandatory [&>*]:snap-start';
+	});
 </script>
 
 <svelte:element
@@ -124,7 +157,7 @@ A vertical scroll owner is `size="fill"` (the space left in its parent, scrollin
 	bind:this={ref}
 	role="region"
 	aria-label={name}
-	tabindex="0"
+	tabindex={tabindex ?? (overflows ? 0 : undefined)}
 	class={cn(
 		SIZE_CLASSES[size],
 		size === 'content' && max && MAX_CLASSES[max],
@@ -135,14 +168,7 @@ A vertical scroll owner is `size="fill"` (the space left in its parent, scrollin
 		layout !== 'block' && ALIGN_CLASSES[resolvedAlign],
 		layout !== 'block' && JUSTIFY_CLASSES[justify],
 		padsInset && INSET_CLASS,
-		snap &&
-			(axis === 'x'
-				? 'snap-x snap-mandatory [&>*]:snap-start max-md:[&>*]:snap-always'
-				: 'snap-y snap-mandatory [&>*]:snap-start'),
-		snap === undefined &&
-			axis === 'x' &&
-			layout === 'inline' &&
-			'max-md:snap-x max-md:snap-mandatory max-md:[&>*]:snap-start max-md:[&>*]:snap-always',
+		snapClass,
 		// The caller's class last: floors, layers and colours it names win; layout itself is props.
 		className
 	)}
@@ -153,6 +179,7 @@ A vertical scroll owner is `size="fill"` (the space left in its parent, scrollin
 	data-scroll-inset={padsInset || undefined}
 	{...restProps}
 	{@attach scrollAffordance({ fade })}
+	{@attach trackOverflow}
 >
 	{@render children()}
 </svelte:element>

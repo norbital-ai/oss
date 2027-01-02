@@ -417,20 +417,67 @@ function dateText(s: string, locale: string): string {
 	});
 }
 
+/**
+ * Normalizes a typed or pasted numeric string across locales before stripping grouping separators:
+ * - When both `.` and `,` appear, the last one is treated as the decimal separator and the other as grouping
+ *   (`"1,234.50"` → `"1234.50"`, `"1.234,50"` → `"1234.50"`).
+ * - When a single `,` appears with no `.`, it becomes `.` whenever `locale` uses `,` as its decimal separator or the
+ *   value does not match strict thousands grouping (`"12,50"` → `"12.50"`, `"0,125"` → `"0.125"`, `"12,"` → `"12."`).
+ * - Multiple commas (or strict thousands grouping in dot-decimal locales) are stripped as grouping separators.
+ */
+export function normalizeDecimalInput(raw: string, locale?: string): string {
+	const stripped = raw.trim().replace(/[\s_\u00A0\u202F']/g, '');
+	if (stripped === '') return '';
+	const lastComma = stripped.lastIndexOf(',');
+	const lastDot = stripped.lastIndexOf('.');
+	let s = stripped;
+	if (lastComma !== -1 && lastDot !== -1) {
+		if (lastComma > lastDot) {
+			const commaCount = stripped.split(',').length - 1;
+			s =
+				commaCount === 1
+					? stripped.replace(/\./g, '').replace(',', '.')
+					: stripped.replace(/,/g, '');
+		} else {
+			s = stripped.replace(/,/g, '');
+		}
+	} else if (lastComma !== -1) {
+		const parts = stripped.split(',');
+		if (parts.length === 2) {
+			const [head = '', tail = ''] = parts;
+			const localeComma = locale !== undefined && decimalSeparator(locale) === ',';
+			const strictThousands = /^-?[1-9]\d{0,2}$/.test(head) && /^\d{3}$/.test(tail);
+			s = localeComma || !strictThousands ? `${head}.${tail}` : `${head}${tail}`;
+		} else {
+			s = stripped.replace(/,/g, '');
+		}
+	}
+	return s.replace(/^(-?)\./, '$10.');
+}
+
 // ── parsing typed text (text-shaped editors) ──
 export type Parsed = { value: Value } | { error: string };
-export function parse(kind: Kind, text: string, ui: UiTextLookup = default_ui_text): Parsed {
+export function parse(
+	kind: Kind,
+	text: string,
+	ui: UiTextLookup = default_ui_text,
+	locale?: string
+): Parsed {
 	const t = text.trim();
 	if (t === '') return { value: null };
 	switch (kind.kind) {
 		case 'int':
 			return /^-?\d+$/.test(t) ? { value: Number(t) } : { error: ui('valExpectedInt') };
-		case 'number':
-			return Number.isFinite(Number(t)) ? { value: Number(t) } : { error: ui('valExpectedNumber') };
+		case 'number': {
+			const s = normalizeDecimalInput(t, locale);
+			return s !== '' && Number.isFinite(Number(s))
+				? { value: Number(s) }
+				: { error: ui('valExpectedNumber') };
+		}
 		case 'decimal':
 		case 'money': {
-			// a typed leading point is the same number ('.56' → '0.56'): correct it rather than refusing the entry
-			const s = t.replace(/[,\s_]/g, '').replace(/^(-?)\./, '$10.');
+			// a typed leading point or locale decimal comma is normalized before validation ('.56' → '0.56', '12,50' → '12.50')
+			const s = normalizeDecimalInput(t, locale);
 			if (!/^-?\d+(\.\d+)?$/.test(s)) return { error: ui('valExpectedDecimal') };
 			const scale = kind.kind === 'decimal' ? kind.scale : undefined;
 			if (scale !== undefined && (s.split('.')[1]?.length ?? 0) > scale)

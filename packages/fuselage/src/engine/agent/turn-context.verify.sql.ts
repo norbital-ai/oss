@@ -4,6 +4,7 @@ import { conversationChange } from './conversation.sql.ts';
 import {
 	heardSinceSql,
 	historySql,
+	languageChoicesSql,
 	messagesSql,
 	newestSenderSql,
 	outputSql,
@@ -18,6 +19,8 @@ export const cases = () => [
 	{ name: 'messages', statement: messagesSql('m.id = $1', MESSAGE) },
 	{ name: 'heard since', statement: heardSinceSql(CONVERSATION) },
 	{ name: 'newest sender', statement: newestSenderSql(CONVERSATION, null) },
+	{ name: 'language choices', statement: languageChoicesSql('u1', CONVERSATION) },
+	{ name: 'language choices on no page', statement: languageChoicesSql('u1', null) },
 	{ name: 'said', statement: saidSql(CONVERSATION, null, 20) },
 	{ name: 'output', statement: outputSql(CONVERSATION, 'call') },
 	{ name: 'history', statement: historySql('invoice', CONVERSATION, null, 20, null) },

@@ -83,7 +83,7 @@
 		{@const report = reportView(s)}
 		{@const v = report ?? (tool === undefined ? thought : toolView(tool))}
 		{@const state = stateOf(s)}
-		{@const reason = failureOf(tool)}
+		{@const reason = t(failureOf(tool))}
 		{@const found = findings(tool)}
 		{@const target = found || v.target}
 		{@const seen = s.files?.filter((file) => file.seen) ?? []}

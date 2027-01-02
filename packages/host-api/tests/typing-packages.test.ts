@@ -4,7 +4,7 @@
 import { existsSync, lstatSync, readdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from '@effect/vitest';
-import { Effect } from 'effect';
+import { Duration, Effect } from 'effect';
 import { filePackages, modulesOf } from '../src/node/typing/packages.ts';
 import { installation } from '../src/node/typing/folder.ts';
 import { written, type Files } from './support/typing.ts';
@@ -141,6 +141,47 @@ describe('one folder for packages', () => {
 			expect(readdirSync(app).sort()).toEqual(['index.d.ts', 'index.js', 'package.json']);
 			expect(lstatSync(join(app, 'index.js')).size).toBe(0);
 			expect(folders.toSorted()).toEqual(readdirSync(store).toSorted());
+		})
+	);
+
+	it.live('another for a package that holds the files of this one in one of its own', () =>
+		Effect.gen(function* () {
+			const store = yield* written({}),
+				of = (files: Files) =>
+					Effect.map(
+						filed({ 'app/package.json': manifest('app'), ...files }, store),
+						({ names }) => names['app']
+					),
+				mine = yield* of({ 'app/a.d.ts': 'A', 'app/b.d.ts': 'B' });
+			expect(yield* of({ 'app/b.d.ts': 'A\0a.d.ts\0\0B' })).not.toBe(mine);
+		})
+	);
+
+	it.live.each<readonly [string, Files]>([
+		[
+			'whose source no parser survives',
+			{
+				'app/index.ts': `import type { Unit } from 'unit';\nexport default ${'['.repeat(200_000)}${']'.repeat(200_000)};\n`
+			}
+		],
+		[
+			'whose comments never end',
+			{ 'app/more.d.ts': `import type { Unit } from 'unit';\n${'/* '.repeat(200_000)}` }
+		],
+		[
+			'that takes the place of Svelte, and never ends its module',
+			{
+				'svelte/package.json': manifest('svelte'),
+				'svelte/types/index.d.ts': `import type { Unit } from 'unit';\n${"declare module '*.svelte' {".repeat(50_000)}`
+			}
+		]
+	])('files a package %s, at once', ([, more]) =>
+		Effect.gen(function* () {
+			const store = yield* written({}),
+				[took, { names }] = yield* Effect.timed(filed({ ...BASE, ...more }, store)),
+				name = 'svelte/package.json' in more ? 'svelte' : 'app';
+			expect(readdirSync(join(store, names[name] ?? '', 'node_modules'))).toContain('unit');
+			expect(Duration.toSeconds(took)).toBeLessThan(10);
 		})
 	);
 

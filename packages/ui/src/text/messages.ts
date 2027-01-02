@@ -21,9 +21,11 @@ export const MESSAGES = {
 	'approval.decision.request_changes': 'Request changes',
 	'approval.decision.withdraw': 'Withdraw',
 	'approval.history': 'History',
-	'approval.locked': 'Under approval: only its approvers or requester may change it',
+	'approval.kept': 'What it changed',
+	'approval.locked':
+		'Under approval: nobody may change it, except its requester once changes are requested',
 	'approval.lockedBy': 'Under approval: {who} may change it',
-	'approval.lockedStep': 'Under approval: only {step} approvers may change it',
+	'approval.lockedStep': 'Under approval: nobody may change it while it waits for {step}.',
 	'approval.look.active': 'Waiting',
 	'approval.look.changes': 'Changes requested',
 	'approval.look.done': 'Done',
@@ -60,6 +62,8 @@ export const MESSAGES = {
 	'approval.requested_by': 'Requested by {who}',
 	'approval.resubmitOnSave': 'Saving resubmits for approval',
 	'approval.rolled_back': 'Rolled back',
+	'approval.rowsGone':
+		'This request held {n} {rows}. They no longer exist, or you may not read them.',
 	'approval.skipped': 'Not restored',
 	'approval.stalled':
 		'Nobody can decide this step. An administrator can add an approver to the team or close the request.',
@@ -69,6 +73,8 @@ export const MESSAGES = {
 	'approval.status.Rejected': 'Rejected',
 	'approval.status.Superseded': 'Superseded',
 	'approval.status.Withdrawn': 'Withdrawn',
+	'approval.unanswerable':
+		'Whoever asked can no longer make the changes. Decide the request as it stands.',
 	'approval.verb.create': 'Create',
 	'approval.verb.delete': 'Delete',
 	'approval.verb.import': 'Import',
@@ -531,6 +537,8 @@ export const MESSAGES = {
 	'view.scope.some': 'At least one record in',
 	'view.searchFields': 'Search fields',
 	'view.selectRows': 'Select records first',
+	'view.selectionWaiting':
+		'{n} of the selected records are waiting for approval. Nobody may change them until that is decided.',
 	'view.showConditions': 'Show conditions',
 	'view.sort': 'Sort',
 	'view.sortField': 'Sort by',

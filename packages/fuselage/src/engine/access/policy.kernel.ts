@@ -5,19 +5,6 @@ import type { Arm, Authority } from '../contracts.ts';
 
 const DEFAULT_QUERY_NAME = 'default';
 
-/** A generated write moves a state only along an edge its grant lists (`'all'`: every declared edge). */
-export function admitMove(
-	auth: Authority,
-	model: string,
-	field: string,
-	from: string,
-	to: string
-): boolean {
-	if (auth.admin || from === to) return true;
-	const moves = auth.models[model]?.moves[field];
-	return moves === 'all' || (moves ?? []).includes(`${from}->${to}`);
-}
-
 /** A caller's arms of `model`'s query `query` at `path` (default: the root); `undefined` = that query is not granted. */
 export function grantedArms(
 	auth: Authority,
@@ -46,10 +33,32 @@ export function readPredicates(
 }
 
 /**
- * The rows an `update`, `delete` or `erase` may target: the `default` query root scope of each policy granting that
- * verb, never another query's (a public card query does not widen what its holder's write grant reaches). A granting
- * policy that reads no `default` query reaches its own non-lent queries' root scopes, never another policy's.
+ * Of a model's root read arms, those whose rows the grants of `writers` may change; `fuselage check` asks it of the
+ * declared scopes. A policy holds what it `extends` beside its own: its writes reach the rows `default` shows it, its
+ * own or inherited. Where it has no `default` of its own they reach its own other queries' rows too, and inherited ones
+ * only where nothing else shows it any: a public card query beside `default` widens no write. An arm only lent
+ * (`Arm.lent`), or of a policy no writer is or extends, counts for nothing.
  */
+export function writeReach<
+	A extends { readonly query: string; readonly policy: string; readonly lent?: true }
+>(
+	reads: readonly A[],
+	writers: readonly { readonly policy: string; readonly inherits?: readonly string[] }[]
+): readonly A[] {
+	const reached = writers.flatMap(({ policy, inherits = [] }) => {
+		const own = reads.filter((arm) => arm.lent !== true && arm.policy === policy),
+			inherited = reads.filter((arm) => arm.lent !== true && inherits.includes(arm.policy)),
+			ownDefault = own.filter(({ query }) => query === DEFAULT_QUERY_NAME);
+		const shown = [
+			...(ownDefault.length > 0 ? ownDefault : own),
+			...inherited.filter(({ query }) => query === DEFAULT_QUERY_NAME)
+		];
+		return shown.length > 0 ? shown : inherited;
+	});
+	return [...new Set(reached)];
+}
+
+/** The rows an `update`, `delete` or `erase` may target (`writeReach`), by the policies that grant it. */
 export function writePredicates(
 	authority: Authority,
 	model: string,
@@ -57,17 +66,10 @@ export function writePredicates(
 ): readonly Pred[] | undefined {
 	if (authority.admin) return undefined;
 	const grants = authority.models[model];
-	const policies = new Set((grants?.[verb] ?? []).map((arm) => arm.policy));
-	const own = (query: string) =>
-		(grants?.read[query]?.[model] ?? []).filter(
-			(arm) => arm.lent !== true && policies.has(arm.policy)
-		);
-	const scoped = new Set(own(DEFAULT_QUERY_NAME).map((arm) => arm.policy));
-	return Object.keys(grants?.read ?? {})
-		.flatMap((query) =>
-			own(query).filter((arm) => query === DEFAULT_QUERY_NAME || !scoped.has(arm.policy))
-		)
-		.map((arm) => arm.where);
+	const reads = Object.entries(grants?.read ?? {}).flatMap(([query, paths]) =>
+		(paths[model] ?? []).map((arm) => ({ ...arm, query }))
+	);
+	return writeReach(reads, grants?.[verb] ?? []).map((arm) => arm.where);
 }
 
 export const writable_columns = (

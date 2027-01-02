@@ -7,6 +7,7 @@
 // supplies native isolates.
 import { randomUUIDv7 } from 'node:crypto';
 import type vm from 'node:vm';
+import { BoundedLru } from '@norbital-ai/store';
 import { Predicate, Schema } from 'effect';
 import {
 	type GuestProgram,
@@ -45,20 +46,12 @@ type GuestSessionOptions = Parameters<GuestIsolatesPort['open']>[1];
  */
 const SCRIPTS_CAP = 64;
 const cachedCompiler = (compile: (source: string) => vm.Script) => {
-	const scripts = new Map<string, vm.Script>();
+	const scripts = new BoundedLru<string, vm.Script>(SCRIPTS_CAP);
 	return (source: string): vm.Script => {
 		const hit = scripts.get(source);
-		if (hit !== undefined) {
-			scripts.delete(source);
-			scripts.set(source, hit);
-			return hit;
-		}
+		if (hit !== undefined) return hit;
 		const script = compile(source);
 		scripts.set(source, script);
-		if (scripts.size > SCRIPTS_CAP) {
-			const oldest = scripts.keys().next().value;
-			if (oldest !== undefined) scripts.delete(oldest);
-		}
 		return script;
 	};
 };
@@ -105,8 +98,8 @@ type Session = {
 };
 
 /**
- * A host's guest sessions as `node:vm` contexts in this process: fuselage-server's and `fuselage dev`'s runner, and the test
- * kit's. Each call runs under a timeout of what is left of the session's CPU budget. A vm context shares the host's heap
+ * A host's guest sessions as `node:vm` contexts in this process: fuselage-server's and `fuselage dev`'s runner.
+ * Each call runs under a timeout of what is left of the session's CPU budget. A vm context shares the host's heap
  * and is no security boundary: it caps no guest memory and runs operator-trusted code only; a multi-tenant host brings
  * native isolates.
  */

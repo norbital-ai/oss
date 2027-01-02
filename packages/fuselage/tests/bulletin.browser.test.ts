@@ -184,8 +184,6 @@ it('renders pending tenant-write confirmation cards, hoists the title into the s
 	};
 	await withMount(
 		async () => {
-			await expect.element(page.getByText('Waiting for your approval')).not.toBeInTheDocument();
-			await expect.element(page.getByText('Agent needs your answer')).not.toBeInTheDocument();
 			// Additional grouped report is visible directly in the card description (not hidden behind popover)
 			await expect.element(page.getByText(/Please add Sam Patel as well/)).toBeVisible();
 			// Title is hoisted into the Sheet header, not duplicated inside the scrollable body
@@ -194,21 +192,22 @@ it('renders pending tenant-write confirmation cards, hoists the title into the s
 			expect(sheetHeader?.textContent).toContain('#2');
 			expect(sheetHeader?.textContent).toContain('Please add Alex Morgan and Jordan Lee');
 			expect(sheetBody?.querySelector('h2')).toBeNull();
-			// Redundant "2 reports · 1 person" strip is gone from the body (already on header layers button)
-			expect(sheetBody?.textContent).not.toContain('2 reports');
-			expect(sheetBody?.textContent).not.toContain('1 person');
+			// What the card waits for is said once, and its grouped reports are counted on the header's button alone
+			expect(sheetBody?.textContent?.split(blockedThread.held)).toHaveLength(2);
+			expect(sheetBody?.textContent).not.toMatch(
+				/waiting for your|needs your|grouped|\d (reports|person)/i
+			);
 			// Full transcript appears once in the header, never duplicated in the tab bar
 			expect(document.querySelectorAll('[aria-label="Full transcript"]')).toHaveLength(1);
 			expect(sheetBody?.textContent).not.toContain('Full transcript');
 			// Needs you board card does not repeat the "Needs you" badge inside the Needs you lane
 			const needsYouCard = document.querySelector<HTMLElement>('[data-board-card="imp-confirm"]');
 			expect(needsYouCard?.textContent).not.toContain('Needs you');
-			// References render as compact flat chips (no nested "Linked & referenced issues" heading)
+			// References render as compact flat chips, under no heading of their own
 			const linked = document.querySelector<HTMLElement>('[data-linked-tickets]');
-			expect(linked?.textContent).toContain('References');
-			expect(linked?.textContent).toContain('#4');
-			expect(linked?.textContent).not.toContain('Linked & referenced issues');
-			expect(linked?.textContent).not.toContain('Auto-linked');
+			expect(linked?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+				'References #4 Two things for the administrators Done'
+			);
 			// Action menu sits inline on the same row as Answer & resume
 			const moreBtn = document.querySelector<HTMLElement>('[data-card-actions]');
 			const resumeBtn = [...document.querySelectorAll<HTMLElement>('button')].find(

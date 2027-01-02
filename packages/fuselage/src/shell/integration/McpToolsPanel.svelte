@@ -40,7 +40,7 @@ and JSON Schema via `<StructuredData>`.
 		t
 	}: {
 		ctx: UiContext;
-		page: ConnectionContext;
+		page: Pick<ConnectionContext, 'ui'>;
 		connection: { readonly id: string; readonly name: string };
 		revision?: number | undefined;
 		configuration_value?: Json | undefined;
@@ -149,7 +149,7 @@ and JSON Schema via `<StructuredData>`.
 				<Icon name="lucide:arrow-left" class="size-3.5" />
 				{t('Back')}: {connection.name}
 			</Button>
-			{#if openedTool !== null && openedTool.state !== 'new'}
+			{#if openedTool?.state === 'seen'}
 				<SegmentedControl
 					data-dense-control
 					label={openedTool.name}
@@ -200,7 +200,9 @@ and JSON Schema via `<StructuredData>`.
 						<span>
 							{openedTool.state === 'new'
 								? t('This tool is new and hidden from Norbius until approved.')
-								: t('This tool changed since it was last approved.')}
+								: t(
+										'This tool changed since it was approved. Norbius does not use it until you approve it again.'
+									)}
 						</span>
 						<Button
 							variant="outline"
@@ -277,9 +279,7 @@ and JSON Schema via `<StructuredData>`.
 		{:else}
 			{#if unseen.length > 0}
 				<p class="text-meta shrink-0">
-					{t(
-						'Norbius is offered no new tool, and asks before a changed one, until you have looked at it.'
-					)}
+					{t('Norbius uses no new or changed tool until it is approved.')}
 				</p>
 			{/if}
 			<Scroll name="mcp-tools-list" size="fill">
@@ -304,16 +304,15 @@ and JSON Schema via `<StructuredData>`.
 									{#if tool.read_only}
 										<Badge variant="outline" class="shrink-0">{t('Reads only')}</Badge>
 									{/if}
-									{#if tool.state === 'changed'}
-										<Badge variant="outline" class="shrink-0 text-warning">{t('Changed')}</Badge>
-									{/if}
 								</Inline>
 								{#if summary(tool) !== ''}
 									<p class="line-clamp-2 text-meta [overflow-wrap:anywhere]">{summary(tool)}</p>
 								{/if}
 							</button>
-							{#if tool.state === 'new'}
-								<Badge variant="outline" class="shrink-0 text-warning">{t('New')}</Badge>
+							{#if tool.state !== 'seen'}
+								<Badge variant="outline" class="shrink-0 text-warning">
+									{tool.state === 'new' ? t('New') : t('Changed')}
+								</Badge>
 							{:else}
 								<SegmentedControl
 									class="max-md:w-32 flex-none"

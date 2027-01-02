@@ -33,7 +33,7 @@ import {
 	EXCHANGE_QUESTION_MS,
 	type ClassifierConfig
 } from '../../decl/message-import.ts';
-import { keyedSerial } from '../agent/throttle.ts';
+import { keyedSerial } from '../keyed-serial.ts';
 import { CapturedResult, nativeCommit } from '../db/captured.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
 import { decisionEvent, decisionUsage, failed } from '../decision.ts';
@@ -48,12 +48,10 @@ import {
 	type EnvoyBindingCandidate
 } from '../integrations/scope.ts';
 import type { EngineManifest } from '../manifest.ts';
-import { Ai, Files, Images, Logs } from '../ports.ts';
+import { Ai, Drivers, Files, Images, Logs } from '../ports.ts';
 import { triggers_of } from '../runs/queue.ts';
 import {
-	ChannelTriage as ChannelTriageTag,
 	Envoys,
-	Links,
 	Live,
 	Manifest,
 	RunHandlers,
@@ -907,8 +905,6 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 		return event;
 	});
 
-	const release = (conversation: string) => serial(conversation)(flushDeterministic(conversation));
-
 	const run = Effect.fn('ChannelTriage.run')(function* (input: Json) {
 		const { conversation, held } = yield* Schema.decodeUnknownEffect(TriageInput)(input).pipe(
 			Effect.mapError((error) =>
@@ -927,17 +923,10 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 		);
 	});
 
-	return {
-		release,
-		decided: Effect.void,
-		settled: FiberSet.awaitEmpty(turns),
-		handlers: { [CHANNEL_TRIAGE]: run },
-		retries: { [CHANNEL_TRIAGE]: { attempts: 3, backoff: '10s' } }
-	};
+	return run;
 });
 
-export const ChannelTriageLive = Layer.effect(
-	ChannelTriageTag,
+export const ChannelTriageLive = Layer.effectDiscard(
 	Effect.gen(function* () {
 		const manifest = yield* Manifest,
 			db = yield* TenantDb,
@@ -946,10 +935,10 @@ export const ChannelTriageLive = Layer.effect(
 			files = yield* Files,
 			images = yield* Images,
 			envoys = yield* Envoys,
-			links = yield* Links,
+			drivers = yield* Drivers,
 			wake = yield* Wake,
 			handlers = yield* RunHandlers;
-		const api = yield* channelTriage({
+		const run = yield* channelTriage({
 			engine: { manifest, db, live },
 			envoys,
 			media: { files, images },
@@ -961,10 +950,12 @@ export const ChannelTriageLive = Layer.effect(
 					const [rows] = yield* db.read([typingThreadSql(conversation)]);
 					const row = rows?.rows[0];
 					if (typeof row?.['integration'] === 'string' && typeof row['thread'] === 'string')
-						yield* links.typing(row['integration'], row['thread'], on);
+						yield* drivers.typing(row['integration'], row['thread'], on);
 				})
 		});
-		yield* handlers.register(api.handlers, api.retries);
-		return api;
+		yield* handlers.register(
+			{ [CHANNEL_TRIAGE]: run },
+			{ [CHANNEL_TRIAGE]: { attempts: 3, backoff: '10s' } }
+		);
 	})
 );

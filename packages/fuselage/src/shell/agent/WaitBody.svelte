@@ -1,12 +1,13 @@
 <!-- An opened `wait` step: the job that settled, the ones still going, and what the wait said about them. -->
 <script lang="ts">
+	import { isJsonObject } from '@norbital-ai/store';
 	import { Icon } from '@norbital-ai/ui';
 	import { humanise } from '../i18n.ts';
-	import { is_object, object_of, objects_of, text_of, type JsonObject } from './json.ts';
+	import { object_of, objects_of, text_of, type JsonObject } from './json.ts';
 
 	let { answer, t }: { answer: JsonObject; t: (key: string) => string } = $props();
 
-	const settled = $derived(is_object(answer['settled']) ? answer['settled'] : null);
+	const settled = $derived(isJsonObject(answer['settled']) ? answer['settled'] : null);
 	const going = $derived([...objects_of(answer['running']), ...objects_of(answer['pending'])]);
 	const running = $derived(typeof answer['running'] === 'number' ? answer['running'] : 0);
 	const nameOf = (job: JsonObject) => {

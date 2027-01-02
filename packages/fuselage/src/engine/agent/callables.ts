@@ -1,4 +1,4 @@
-import { Clock, Context, Effect, Option, Schema } from 'effect';
+import { Clock, Effect, Option, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { ActEdits } from '../../protocol/schema.ts';
@@ -22,7 +22,6 @@ import {
 	saveMemory,
 	setMemoryUpkeep
 } from './memory.ts';
-import { MessageQueue } from './queue.ts';
 import { FIXED } from './replies.ts';
 import { Conversation, isStaff, memberAs, signature, TASK } from './schema.ts';
 import { SmartThrottle } from './throttle.ts';
@@ -40,11 +39,6 @@ export type AgentCallables = {
 		) => Effect.Effect<Json, EngineError>;
 	};
 };
-
-export class AgentBackground extends Context.Service<
-	AgentBackground,
-	{ readonly start: (effect: Effect.Effect<unknown, EngineError>) => Effect.Effect<void> }
->()('fuselage/AgentBackground') {}
 
 /** What a caller who may not see a conversation is told: the same as when it does not exist. */
 const hidden = () => FuselageError.make('not_found', 'admission', 'Not found or no access.');
@@ -77,7 +71,8 @@ const Post = Schema.Struct({
 	mode: Schema.optionalKey(Schema.Literals(['agent', 'plan', 'compact'])),
 	now: Schema.optionalKey(Schema.Boolean),
 	schedule: Schema.optionalKey(Schema.String),
-	tz: Schema.optionalKey(Schema.String)
+	tz: Schema.optionalKey(Schema.String),
+	locale: Schema.optionalKey(Schema.String)
 });
 
 const entry = <S extends Schema.Codec<unknown, Json>>(
@@ -97,17 +92,17 @@ const entry = <S extends Schema.Codec<unknown, Json>>(
 		)
 });
 
-/** Acquire once in the handler's generation scope; callable runners close over all services. */
-export const agentCallables = Effect.gen(function* () {
+/** Acquire once in the handler's generation scope; callable runners close over all services. `start` runs a turn behind the answer. */
+export const agentCallables = Effect.fnUntraced(function* (
+	start: (turn: Effect.Effect<unknown, EngineError>) => Effect.Effect<void>
+) {
 	const agents = yield* Agents,
 		db = yield* TenantDb,
 		manifest = yield* Manifest,
 		turns = yield* Turns,
-		queue = yield* MessageQueue,
 		throttle = yield* SmartThrottle,
 		audit = yield* Audit,
-		wake = yield* Wake,
-		background = yield* AgentBackground;
+		wake = yield* Wake;
 
 	const readable = (authority: Authority, id: string) =>
 		conversationFor(authority, id).pipe(Effect.provideService(TenantDb, db));
@@ -160,7 +155,7 @@ export const agentCallables = Effect.gen(function* () {
 		authority: Authority,
 		charged?: Charged
 	) {
-		const { conversation, text, question, schedule, mode, tz } = input;
+		const { conversation, text, question, schedule, mode, tz, locale } = input;
 		const { who, running } = yield* mine(authority, conversation);
 		if (text.trim() === '' && (input.attachments?.length ?? 0) === 0)
 			return yield* invalid('a post needs text or an attachment');
@@ -174,6 +169,7 @@ export const agentCallables = Effect.gen(function* () {
 			question,
 			mode,
 			tz,
+			locale,
 			charged,
 			files: yield* agents.attachments(who, input.attachments ?? [])
 		};
@@ -182,7 +178,7 @@ export const agentCallables = Effect.gen(function* () {
 			if (at !== null && !(Date.parse(at) > (yield* Clock.currentTimeMillis)))
 				return yield* invalid('Pick a time in the future.');
 			// with no turn running there is nothing to finish: it goes now
-			if (at !== null || running) return { id: (yield* queue.schedule({ ...message, at })).id };
+			if (at !== null || running) return { id: (yield* agents.schedule({ ...message, at })).id };
 		}
 		// a message that arrives while the turn runs steers: queued at once, claimed at its next step, never held
 		const held =
@@ -194,11 +190,11 @@ export const agentCallables = Effect.gen(function* () {
 		if (held) return yield* throttle.post({ ...message, mode: mode ?? 'agent' });
 		yield* turns.release(conversation);
 		const { id } = yield* agents.post(message);
-		yield* background.start(agents.kick(conversation));
+		yield* start(agents.kick(conversation));
 		return { id };
 	});
 
-	const memory = { db, announce: wake.at };
+	const memory = { db, wake };
 	const audited = Effect.provideService(Audit, audit);
 	const table: AgentCallables = {
 		'sys_conversation.start': entry(
@@ -214,14 +210,14 @@ export const agentCallables = Effect.gen(function* () {
 		),
 		'sys_message.post': entry(Post, post),
 		'sys_conversation.respond_now': control((id) =>
-			Effect.andThen(turns.release(id), background.start(agents.kick(id)))
+			Effect.andThen(turns.release(id), start(agents.kick(id)))
 		),
 		'sys_conversation.stop': control(agents.stop),
 		'sys_conversation.archive': control((id, by) => agents.archive(id, true, by)),
 		'sys_conversation.unarchive': control((id, by) => agents.archive(id, false, by)),
 		'sys_conversation.delete': control(agents.remove),
 		'sys_conversation.resume': control((id) =>
-			Effect.andThen(turns.release(id), background.start(agents.resume(id)))
+			Effect.andThen(turns.release(id), start(agents.resume(id)))
 		),
 		'sys_conversation.set_model': entry(
 			Schema.Struct({ conversation: Schema.String, model: Schema.String }),
@@ -254,7 +250,7 @@ export const agentCallables = Effect.gen(function* () {
 				const files =
 					attachments === undefined ? undefined : yield* agents.attachments(who, attachments);
 				const id = yield* agents.revise(message, text, authority, files);
-				yield* background.start(agents.drain(conversation));
+				yield* start(agents.drain(conversation));
 				return { id };
 			})
 		),
@@ -294,7 +290,7 @@ export const agentCallables = Effect.gen(function* () {
 			Conv,
 			Effect.fn('Agents.executeCallable')(function* ({ conversation }, authority) {
 				const { who } = yield* mine(authority, conversation);
-				yield* background.start(agents.execute_plan(conversation, memberAs(who, authority)));
+				yield* start(agents.execute_plan(conversation, memberAs(who, authority)));
 				return { id: conversation };
 			})
 		),
@@ -318,7 +314,7 @@ export const agentCallables = Effect.gen(function* () {
 					!authority.actor.external;
 				if (!adminTask && (conv.integration !== null || conv.owner === null))
 					return yield* hidden();
-				yield* background.start(
+				yield* start(
 					agents.confirm(message, approve, authority, {
 						session: session === true,
 						...given({ edits })

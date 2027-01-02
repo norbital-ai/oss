@@ -66,6 +66,7 @@ export const SETTINGS_OPS = [
 	'set_retention',
 	'set_access',
 	'set_theme',
+	'set_alerts',
 	'setSignup',
 	'set_automation_enabled',
 	'inviteMany',

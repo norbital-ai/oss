@@ -184,9 +184,9 @@ const VIEWS: { readonly [tool: string]: View } = {
 			? reads('lucide:bot', 'Checked a subagent')
 			: a['action'] === 'stop'
 				? reads('lucide:circle-stop', 'Stopped a subagent')
-				: a['task_id'] === undefined
-					? reads('lucide:bot', 'Started a subagent', field('description'))
-					: reads('lucide:send', 'Sent a message to a subagent', field('description')))(a),
+				: a['action'] === 'tell'
+					? reads('lucide:send', 'Sent a message to a subagent', field('prompt'))
+					: reads('lucide:bot', 'Started a subagent', field('description')))(a),
 	wait: reads('lucide:hourglass', 'Waited for background work'),
 	convert: (a) => {
 		const { member, options } = memberOf(a);
@@ -240,7 +240,7 @@ const VIEWS: { readonly [tool: string]: View } = {
 		};
 	},
 	// one that names no file is read by its trace (`scriptView`)
-	run_js: reads('lucide:code', 'Ran a script', field('file'))
+	run_js: reads('lucide:code', 'Ran a script', field('stored_script'))
 };
 
 type TraceRun = {
@@ -374,7 +374,7 @@ export function stepView(
 	trace: readonly ScriptTraceEntry[] = []
 ): StepView {
 	const a = object_of(args);
-	if (name === 'run_js' && typeof a['file'] !== 'string') return scriptView(trace);
+	if (name === 'run_js' && typeof a['stored_script'] !== 'string') return scriptView(trace);
 	const known = VIEWS[name];
 	if (known !== undefined) return known(a);
 	if (view !== undefined) return { icon: view.icon, verb: view.verb, target: view.target };

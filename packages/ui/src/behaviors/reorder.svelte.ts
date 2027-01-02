@@ -6,6 +6,7 @@ import { flushSync } from 'svelte';
 import type { Attachment } from 'svelte/attachments';
 import { announce } from './announce.svelte.js';
 import { bind_drag, create_auto_scroll } from './drag.svelte.js';
+import { pointer_kind_of } from './platform.svelte.js';
 import {
 	clampMoveTarget,
 	move_item,
@@ -61,6 +62,8 @@ export type ReorderOptions = {
 	readonly can_drop?: (from: string, to: string) => boolean;
 	/** Optional CSS selector of child controls (e.g. buttons, resize handles) that suppress starting a drag. */
 	readonly ignore?: string;
+	/** Long-press delay in ms before whole-item touch drag starts inside scrollable containers (default `250`). */
+	readonly touch_delay?: number;
 	/** Optional human-readable label per key for live announcements. */
 	readonly label?: (key: string) => string;
 	/** Called synchronously before a live draft or keyboard swap mutates order (for FLIP pre-snapshots). */
@@ -227,6 +230,126 @@ export function create_reorder(options: ReorderOptions) {
 		return resolveDropEdge(options.items(), dragging, key, canDrop);
 	}
 
+	function createKeyDrag(
+		key: string,
+		extra: {
+			readonly touch_action?: string;
+			readonly touch_delay?: number;
+			readonly stop_propagation?: boolean;
+		}
+	): Attachment<HTMLElement> {
+		let originOrder: readonly string[] = [];
+		return bind_drag({
+			capture: !live,
+			...extra,
+			disabled: () => isDisabled(key),
+			on_start: (event) => {
+				if (
+					options.ignore !== undefined &&
+					event.target instanceof Element &&
+					event.target.closest(options.ignore) !== null
+				) {
+					return false;
+				}
+				const el = itemEls.get(key);
+				const rect = el?.getBoundingClientRect();
+				originOrder = [...options.items()];
+				const fallbackBox = options.item_boxes?.(originOrder).find((b) => b.key === key);
+				const width = rect && rect.width > 0 ? rect.width : (fallbackBox?.width ?? 0);
+				const originLeft =
+					rect && rect.width > 0 ? rect.left : (fallbackBox?.left ?? event.clientX);
+				const state: ReorderDragState = {
+					key,
+					pointer_x: event.clientX,
+					pointer_y: event.clientY,
+					start_x: event.clientX,
+					start_y: event.clientY,
+					grab_offset_x:
+						rect && rect.width > 0
+							? event.clientX - rect.left
+							: Math.max(0, event.clientX - originLeft),
+					grab_offset_y: rect && rect.height > 0 ? event.clientY - rect.top : 0,
+					origin_left: originLeft,
+					origin_top: rect?.top ?? event.clientY,
+					width,
+					height: rect?.height ?? 0
+				};
+				mode = live
+					? { kind: 'pointer_live', key, state, draftOrder: [...originOrder] }
+					: { kind: 'pointer_drop', key, state, over: null };
+				if (el !== undefined) options.on_drag_start?.(state, el);
+				announce(`Picked up ${labelOf(key)}`);
+				return true;
+			},
+			on_move: (sample) => {
+				if (mode.kind === 'pointer_live') {
+					const nextState: ReorderDragState = {
+						...mode.state,
+						pointer_x: sample.x,
+						pointer_y: sample.y
+					};
+					mode = { ...mode, state: nextState };
+					if (horizontal) evaluateLiveSwap();
+					options.on_drag_move?.(nextState);
+				} else if (mode.kind === 'pointer_drop') {
+					const nextState: ReorderDragState = {
+						...mode.state,
+						pointer_x: sample.x,
+						pointer_y: sample.y
+					};
+					mode = { ...mode, state: nextState, over: hitKey(sample.x, sample.y, key) };
+					options.on_drag_move?.(nextState);
+				}
+				scroller.update(sample.x, sample.y);
+			},
+			on_end: (_event, canceled) => {
+				scroller.stop();
+				markJustDragged();
+				const prev = mode;
+
+				if (prev.kind === 'pointer_live') {
+					if (canceled) {
+						if (!sameOrder(prev.draftOrder, originOrder)) {
+							options.on_before_swap?.(originOrder, key);
+							mode = { kind: 'idle' };
+							flushSync();
+							options.on_after_swap?.(originOrder, key);
+						} else {
+							mode = { kind: 'idle' };
+						}
+						options.on_drag_end?.(prev.state, true);
+						announce(`Canceled moving ${labelOf(key)}`);
+						return;
+					}
+					const committed = prev.draftOrder;
+					const fromIndex = originOrder.indexOf(key);
+					const toIndex = committed.indexOf(key);
+					mode = { kind: 'idle' };
+					if (fromIndex >= 0 && toIndex >= 0 && fromIndex !== toIndex) {
+						options.on_reorder(fromIndex, toIndex, committed);
+						flushSync();
+						announce(`Moved ${labelOf(key)} to position ${toIndex + 1} of ${committed.length}`);
+					}
+					options.on_drag_end?.(prev.state, false);
+					return;
+				}
+
+				mode = { kind: 'idle' };
+				if (prev.kind !== 'pointer_drop') return;
+				if (canceled) {
+					options.on_drag_end?.(prev.state, true);
+					announce(`Canceled moving ${labelOf(key)}`);
+					return;
+				}
+				if (prev.over !== null) {
+					const list = options.items();
+					commit(list.indexOf(key), list.indexOf(prev.over));
+				}
+				options.on_drag_end?.(prev.state, false);
+			}
+		});
+	}
+
 	return {
 		get dragging() {
 			return dragging;
@@ -248,115 +371,7 @@ export function create_reorder(options: ReorderOptions) {
 		move_by,
 		/** Pointer drag attachment (works cleanly with live draft swapping, auto-scroll & Escape cancel). */
 		item(key: string): Attachment<HTMLElement> {
-			let originOrder: readonly string[] = [];
-			const drag = bind_drag({
-				capture: !live,
-				disabled: () => isDisabled(key),
-				on_start: (event) => {
-					if (
-						options.ignore !== undefined &&
-						event.target instanceof Element &&
-						event.target.closest(options.ignore) !== null
-					) {
-						return false;
-					}
-					const el = itemEls.get(key);
-					const rect = el?.getBoundingClientRect();
-					originOrder = [...options.items()];
-					const fallbackBox = options.item_boxes?.(originOrder).find((b) => b.key === key);
-					const width = rect && rect.width > 0 ? rect.width : (fallbackBox?.width ?? 0);
-					const originLeft =
-						rect && rect.width > 0 ? rect.left : (fallbackBox?.left ?? event.clientX);
-					const state: ReorderDragState = {
-						key,
-						pointer_x: event.clientX,
-						pointer_y: event.clientY,
-						start_x: event.clientX,
-						start_y: event.clientY,
-						grab_offset_x:
-							rect && rect.width > 0
-								? event.clientX - rect.left
-								: Math.max(0, event.clientX - originLeft),
-						grab_offset_y: rect && rect.height > 0 ? event.clientY - rect.top : 0,
-						origin_left: originLeft,
-						origin_top: rect?.top ?? event.clientY,
-						width,
-						height: rect?.height ?? 0
-					};
-					mode = live
-						? { kind: 'pointer_live', key, state, draftOrder: [...originOrder] }
-						: { kind: 'pointer_drop', key, state, over: null };
-					if (el !== undefined) options.on_drag_start?.(state, el);
-					announce(`Picked up ${labelOf(key)}`);
-					return true;
-				},
-				on_move: (sample) => {
-					if (mode.kind === 'pointer_live') {
-						const nextState: ReorderDragState = {
-							...mode.state,
-							pointer_x: sample.x,
-							pointer_y: sample.y
-						};
-						mode = { ...mode, state: nextState };
-						if (horizontal) evaluateLiveSwap();
-						options.on_drag_move?.(nextState);
-					} else if (mode.kind === 'pointer_drop') {
-						const nextState: ReorderDragState = {
-							...mode.state,
-							pointer_x: sample.x,
-							pointer_y: sample.y
-						};
-						mode = { ...mode, state: nextState, over: hitKey(sample.x, sample.y, key) };
-						options.on_drag_move?.(nextState);
-					}
-					scroller.update(sample.x, sample.y);
-				},
-				on_end: (_event, canceled) => {
-					scroller.stop();
-					markJustDragged();
-					const prev = mode;
-
-					if (prev.kind === 'pointer_live') {
-						if (canceled) {
-							if (!sameOrder(prev.draftOrder, originOrder)) {
-								options.on_before_swap?.(originOrder, key);
-								mode = { kind: 'idle' };
-								flushSync();
-								options.on_after_swap?.(originOrder, key);
-							} else {
-								mode = { kind: 'idle' };
-							}
-							options.on_drag_end?.(prev.state, true);
-							announce(`Canceled moving ${labelOf(key)}`);
-							return;
-						}
-						const committed = prev.draftOrder;
-						const fromIndex = originOrder.indexOf(key);
-						const toIndex = committed.indexOf(key);
-						mode = { kind: 'idle' };
-						if (fromIndex >= 0 && toIndex >= 0 && fromIndex !== toIndex) {
-							options.on_reorder(fromIndex, toIndex, committed);
-							flushSync();
-							announce(`Moved ${labelOf(key)} to position ${toIndex + 1} of ${committed.length}`);
-						}
-						options.on_drag_end?.(prev.state, false);
-						return;
-					}
-
-					mode = { kind: 'idle' };
-					if (prev.kind !== 'pointer_drop') return;
-					if (canceled) {
-						options.on_drag_end?.(prev.state, true);
-						announce(`Canceled moving ${labelOf(key)}`);
-						return;
-					}
-					if (prev.over !== null) {
-						const list = options.items();
-						commit(list.indexOf(key), list.indexOf(prev.over));
-					}
-					options.on_drag_end?.(prev.state, false);
-				}
-			});
+			const drag = createKeyDrag(key, { touch_delay: options.touch_delay ?? 250 });
 			return (el) => {
 				itemEls.set(key, el);
 				const stop = drag(el);
@@ -366,11 +381,52 @@ export function create_reorder(options: ReorderOptions) {
 				};
 			};
 		},
+		/** Dedicated drag-handle attachment (`touch-action: none`, immediate touch drag without long-press delay). */
+		handle(key: string): Attachment<HTMLElement> {
+			return createKeyDrag(key, {
+				touch_action: 'none',
+				touch_delay: 0,
+				stop_propagation: true
+			});
+		},
+		/** Accessible button attributes moving `key` one step earlier (touch and keyboard fallback). */
+		move_prev_attrs(key: string) {
+			const list = options.items();
+			const idx = list.indexOf(key);
+			const prev = idx > 0 ? list[idx - 1] : undefined;
+			const off = isDisabled(key) || prev === undefined || !canDrop(key, prev);
+			return {
+				type: 'button' as const,
+				disabled: off || undefined,
+				'aria-label': `Move ${labelOf(key)} ${horizontal ? 'left' : 'up'}`,
+				onclick: (event?: MouseEvent) => {
+					event?.stopPropagation();
+					move_by(key, -1);
+				}
+			};
+		},
+		/** Accessible button attributes moving `key` one step later (touch and keyboard fallback). */
+		move_next_attrs(key: string) {
+			const list = options.items();
+			const idx = list.indexOf(key);
+			const next = idx >= 0 && idx < list.length - 1 ? list[idx + 1] : undefined;
+			const off = isDisabled(key) || next === undefined || !canDrop(key, next);
+			return {
+				type: 'button' as const,
+				disabled: off || undefined,
+				'aria-label': `Move ${labelOf(key)} ${horizontal ? 'right' : 'down'}`,
+				onclick: (event?: MouseEvent) => {
+					event?.stopPropagation();
+					move_by(key, 1);
+				}
+			};
+		},
 		item_attrs(key: string) {
 			const off = isDisabled(key);
 			const prevKey = horizontal ? 'ArrowLeft' : 'ArrowUp';
 			const nextKey = horizontal ? 'ArrowRight' : 'ArrowDown';
 			const edge = live ? null : drop_edge(key);
+			const coarse = pointer_kind_of().precision === 'coarse';
 			const onKeydown = (event: KeyboardEvent) => {
 				if (off || !event.altKey) return;
 				if (event.key === prevKey || (grid && event.key === 'ArrowLeft')) {
@@ -388,7 +444,7 @@ export function create_reorder(options: ReorderOptions) {
 				};
 			}
 			return {
-				draggable: !off,
+				draggable: coarse ? undefined : !off,
 				'data-dragging': dragging === key ? '' : undefined,
 				'data-drop-target': edge !== null ? '' : undefined,
 				'data-drop-edge': edge ?? undefined,

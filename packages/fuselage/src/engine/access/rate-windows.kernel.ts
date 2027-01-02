@@ -6,11 +6,11 @@ export type Charge = { rule: string; bucket: string; limit: number; windowMs: nu
 /** Verdict returned by `RateWindows.charge`. */
 export type RateVerdict = { ok: true } | { ok: false; retryAfter: number };
 
-/** One persisted open window row loaded into `RateWindows`. */
+/** One persisted open window row loaded into `RateWindows`; `end` is the instant its window ends. */
 export type OpenWindowRow = {
 	readonly rule: string;
 	readonly bucket: string;
-	readonly start: number;
+	readonly end: number;
 	readonly n: number;
 };
 
@@ -42,73 +42,83 @@ export const resetAfter = (charges: readonly Charge[], nowMs: number): number =>
 		...charges.map((c) => Math.ceil((windowStart(nowMs, c.windowMs) + c.windowMs - nowMs) / 1000))
 	);
 
-const DAY = 86_400_000;
+/** How many buckets a workspace's memory holds: the five default limits of 10,000 people at once, some 4 MiB. */
+export const MAX_BUCKETS = 50_000;
+
+/** The buckets whose windows end at one instant. `oldest` stays at the first: a new iterator walks every place emptied since. */
+type Group = { readonly counts: Map<number, number>; readonly oldest: MapIterator<number> };
 
 /**
- * One tenant's open windows in one process, at most `max` buckets. When full, every expired group is dropped first,
- * then the oldest buckets until at most half remain, keeping memory strictly bounded (`size <= max`).
+ * One tenant's open windows in one process, at most `max` buckets. A full memory drops the windows that ended. Only when
+ * every bucket is still open does one go for each new one, and then of those that end soonest: it forgets the least, a
+ * minute limit before an hour limit. A new bucket that would end before all of them is judged as its window's first
+ * request and not kept: refusing it instead would let whoever fills the memory lock everybody else out.
  */
 export class RateWindows {
-	private readonly windows = new Map<number, { end: number; counts: Map<number, number> }>();
+	/** By the instant their windows end: one group a window length, and those that ended since the memory was last full. */
+	private readonly groups = new Map<number, Group>();
 	private count = 0;
 	private readonly max: number;
-	constructor(max = 10_000) {
+	constructor(max = MAX_BUCKETS) {
 		this.max = max;
 	}
 	get size(): number {
 		return this.count;
 	}
-	private add(start: number, end: number, k: number, n: number, nowMs: number): number {
-		let window = this.windows.get(start);
-		const prior = window?.counts.get(k);
+	private add(end: number, k: number, n: number, nowMs: number): number {
+		let group = this.groups.get(end);
+		const prior = group?.counts.get(k);
 		if (prior === undefined) {
 			if (this.count >= this.max) {
-				this.evict(nowMs);
-				window = this.windows.get(start);
+				if (!this.makeRoom(end, nowMs)) return n;
+				group = this.groups.get(end);
 			}
 			this.count += 1;
 		}
-		if (window === undefined) {
-			window = { end, counts: new Map() };
-			this.windows.set(start, window);
-		} else if (end > window.end) window.end = end;
+		if (group === undefined) {
+			const counts = new Map<number, number>();
+			group = { counts, oldest: counts.keys() };
+			this.groups.set(end, group);
+		}
 		const next = (prior ?? 0) + n;
-		window.counts.set(k, next);
+		group.counts.set(k, next);
 		return next;
 	}
 	/** Increments every bucket, then refuses if any is over: refusals count. */
 	charge(charges: readonly Charge[], nowMs: number): RateVerdict {
 		let retryAfter = 0;
 		for (const c of charges) {
-			const start = windowStart(nowMs, c.windowMs),
-				end = start + c.windowMs;
-			if (this.add(start, end, bucketId(c.rule, c.bucket), 1, nowMs) > c.limit)
+			const end = windowStart(nowMs, c.windowMs) + c.windowMs;
+			if (this.add(end, bucketId(c.rule, c.bucket), 1, nowMs) > c.limit)
 				retryAfter = Math.max(retryAfter, Math.ceil((end - nowMs) / 1000));
 		}
 		return retryAfter > 0 ? { ok: false, retryAfter } : { ok: true };
 	}
-	private evict(nowMs: number): void {
-		for (const [start, window] of this.windows)
-			if (window.end <= nowMs) {
-				this.count -= window.counts.size;
-				this.windows.delete(start);
-			}
-		for (const [start, { counts }] of [...this.windows].sort(([a], [b]) => a - b)) {
-			for (const k of counts.keys()) {
-				if (this.count <= this.max / 2) return;
-				counts.delete(k);
-				this.count -= 1;
-			}
-			this.windows.delete(start);
-		}
+	/** Makes a full memory's place for a bucket that ends at `end`; false when everything it holds ends later. */
+	private makeRoom(end: number, nowMs: number): boolean {
+		let soonest = end;
+		for (const [ends, { counts }] of this.groups)
+			if (ends <= nowMs) {
+				this.count -= counts.size;
+				this.groups.delete(ends);
+			} else if (ends < soonest) soonest = ends;
+		if (this.count < this.max) return true;
+		const group = this.groups.get(soonest);
+		if (group === undefined) return false;
+		const first = group.oldest.next();
+		if (first.done === true) return false;
+		group.counts.delete(first.value);
+		if (group.counts.size === 0) this.groups.delete(soonest);
+		this.count -= 1;
+		return true;
 	}
 	/** At activation: persisted counts of open windows (`OPEN_WINDOWS_SQL`). */
 	load(rows: readonly OpenWindowRow[], nowMs: number): void {
 		for (const r of rows) {
 			if (this.count >= this.max) return;
 			const k = bucketId(r.rule, r.bucket),
-				prior = this.windows.get(r.start)?.counts.get(k) ?? 0;
-			if (r.n > prior) this.add(r.start, r.start + DAY, k, r.n - prior, nowMs);
+				prior = this.groups.get(r.end)?.counts.get(k) ?? 0;
+			if (r.n > prior) this.add(r.end, k, r.n - prior, nowMs);
 		}
 	}
 }

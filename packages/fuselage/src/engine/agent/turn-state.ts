@@ -8,6 +8,7 @@ import type { makeParking } from '../parking.ts';
 import type { Drivers, Logs } from '../ports.ts';
 import type { TurnResult } from '../services.ts';
 import type { AgentConfig, DrainOptions } from './config.ts';
+import type { Left } from './lifecycle.kernel.ts';
 import type { McpConnections } from './mcp.ts';
 import type { AgentStore } from './messages.ts';
 import type { Queue as AgentMessageQueue } from './queue.ts';
@@ -16,14 +17,7 @@ import type { Jobs, JobLine } from './tools/jobs.ts';
 import type { Catalogue, ToolContext, Validators } from './tools/types.ts';
 import { TurnState } from './turn-machine.kernel.ts';
 
-export {
-	TurnState,
-	type Compaction,
-	type Streamer,
-	type TurnCut,
-	type TurnPhase,
-	type Typing
-} from './turn-machine.kernel.ts';
+export { TurnState, type Streamer } from './turn-machine.kernel.ts';
 
 /** What every turn and confirmed call of one agent engine shares. */
 export type AgentRuntime = {
@@ -54,6 +48,9 @@ export type TurnRuntime = AgentRuntime & {
 	readonly stepping: ReturnType<typeof makeParking>;
 };
 
+/** A turn's result, and how it left its conversation. */
+export type TurnEnd = TurnResult & { readonly left: Left };
+
 /** What a turn's or a confirmed call's tools run on, open until its scope closes. */
 export type Attended<A extends AgentRuntime = AgentRuntime> = {
 	readonly agent: A;
@@ -67,7 +64,11 @@ export type Attended<A extends AgentRuntime = AgentRuntime> = {
 /** The claimed turn, for everything its steps run. */
 export class Turn extends Context.Service<
 	Turn,
-	Attended<TurnRuntime> & { readonly onWrite: DrainOptions['onWrite'] }
+	Attended<TurnRuntime> & {
+		/** What the cards that closed unanswered as the turn began would have done. */
+		readonly closed: readonly string[];
+		readonly onWrite: DrainOptions['onWrite'];
+	}
 >()('fuselage/Turn') {}
 
 /** Whom a step serves, once its sender is resolved. */

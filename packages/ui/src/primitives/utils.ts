@@ -2,7 +2,7 @@ import { UI_TEXT, type UiTextKey } from '../i18n.js';
 export { ui_text_for, type UiTextKey } from '../i18n.js';
 import { type ClassValue, clsx } from 'clsx';
 import { getContext, onDestroy, setContext } from 'svelte';
-import { MediaQuery } from 'svelte/reactivity';
+import { createSubscriber } from 'svelte/reactivity';
 import { extendTailwindMerge } from 'tailwind-merge';
 
 const merge = extendTailwindMerge({
@@ -128,12 +128,33 @@ export const haptic = (kind: HapticKind = 'tap'): void => {
 	if ('navigator' in globalThis && 'vibrate' in navigator) navigator.vibrate([...PATTERNS[kind]]);
 };
 
+/**
+ * A media query whose every reader hears of a change. Chromium sends no `change` to a list whose new answer was read
+ * before the page was laid out again, so Svelte's `MediaQuery`, one list both read and listened to, leaves every other
+ * reader at the old answer after one early read. The list listened to here is never read.
+ */
+const media = (query: string): { readonly current: boolean } => {
+	// rendered on the server: no screen to ask
+	if (typeof window === 'undefined') return { current: false };
+	const answer = window.matchMedia(query);
+	const changes = window.matchMedia(query);
+	const subscribe = createSubscriber((update) => {
+		changes.addEventListener('change', update);
+		return () => changes.removeEventListener('change', update);
+	});
+	return {
+		get current() {
+			subscribe();
+			return answer.matches;
+		}
+	};
+};
 /** The one width question a component may ask; the same 48rem `base.css` restates. */
-export const narrowViewport = new MediaQuery('max-width: 47.999rem');
+export const narrowViewport = media('(max-width: 47.999rem)');
 /** A finger is the main pointer; the same query `base.css` restates. */
-export const coarsePointer = new MediaQuery('pointer: coarse');
+export const coarsePointer = media('(pointer: coarse)');
 /** The main input cannot hover; the same query `base.css` restates. */
-export const noHover = new MediaQuery('hover: none');
+export const noHover = media('(hover: none)');
 
 const TEXT = Symbol.for('norbital.ui.text');
 /** Static or reactive provider of the kit's chrome strings. */

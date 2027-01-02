@@ -5,7 +5,7 @@
 	Overview / Board / Table preview tabs, and instant live workspace updates on draft edits.
 -->
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { Effect, Schema } from 'effect';
 	import { fork } from '@norbital-ai/ui/effect';
 	import { watch } from '@norbital-ai/ui/behaviors';
@@ -178,6 +178,68 @@
 
 	const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 
+	/** Surface/chrome tokens owned by the high-level Surface palette knob. */
+	const PALETTE_OVERRIDE_KEYS: readonly string[] = [
+		'background',
+		'foreground',
+		'card',
+		'card-foreground',
+		'popover',
+		'popover-foreground',
+		'secondary',
+		'secondary-foreground',
+		'muted',
+		'muted-foreground',
+		'accent',
+		'accent-foreground',
+		'border',
+		'input',
+		'sidebar',
+		'sidebar-foreground',
+		'sidebar-accent',
+		'sidebar-accent-foreground',
+		'sidebar-border'
+	];
+
+	/** Primary/brand/chart tokens owned by the high-level Brand accent knob. */
+	const ACCENT_OVERRIDE_KEYS: readonly string[] = [
+		'primary',
+		'primary-foreground',
+		'sidebar-primary',
+		'sidebar-primary-foreground',
+		'brand',
+		'brand-foreground',
+		'brand-text',
+		'brand-muted',
+		'brand-50',
+		'brand-100',
+		'brand-200',
+		'brand-300',
+		'brand-400',
+		'brand-500',
+		'brand-600',
+		'brand-700',
+		'brand-800',
+		'brand-900',
+		'brand-950',
+		'ring',
+		'sidebar-ring',
+		'chart-1',
+		'chart-2',
+		'chart-3',
+		'chart-4',
+		'chart-5'
+	];
+
+	const stripKeys = (
+		map: Readonly<Record<string, string>>,
+		keys: readonly string[]
+	): Record<string, string> => {
+		const next = { ...map };
+		for (const key of keys) delete next[key];
+		return next;
+	};
+
 	type Draft = {
 		palette: ThemePalette;
 		accent: ThemeAccent;
@@ -217,12 +279,25 @@
 			: 'light';
 
 	let draft = $state<Draft>(toDraft(null));
+	let committedTheme = $state<WorkspaceThemeDataType | null>(null);
 	let customHex = $state('#1467a6');
 	let inspectorTab = $state<'style' | 'tokens'>('style');
 	let editMode = $state<'light' | 'dark'>(initialMode());
 	let tokenSearch = $state('');
 	let touched = $state(false);
 	let openGroup = $state<string>('brand');
+
+	onMount(() => {
+		let lastDocDark = initialMode() === 'dark';
+		const onThemeEvent = () => {
+			const nextDocDark = initialMode() === 'dark';
+			if (nextDocDark === lastDocDark) return;
+			lastDocDark = nextDocDark;
+			editMode = nextDocDark ? 'dark' : 'light';
+		};
+		window.addEventListener('fuselage:theme', onThemeEvent);
+		return () => window.removeEventListener('fuselage:theme', onThemeEvent);
+	});
 
 	// Interactive preview widget states
 	let previewTab = $state<'overview' | 'board' | 'table'>('overview');
@@ -238,7 +313,7 @@
 		| { readonly _tag: 'error'; readonly message: string };
 	let saveState = $state<SaveState>({ _tag: 'idle' });
 
-	const normalizedSaved = $derived(normalizeWorkspaceTheme(savedTheme));
+	const normalizedSaved = $derived(normalizeWorkspaceTheme(committedTheme));
 	const normalizedDraft = $derived(toTheme(draft));
 	const isDirty = $derived(JSON.stringify(normalizedDraft) !== JSON.stringify(normalizedSaved));
 	const isDefault = $derived(normalizedDraft === null && normalizedSaved === null);
@@ -246,6 +321,7 @@
 	watch(
 		() => savedTheme,
 		(next) => {
+			committedTheme = next;
 			if (!touched) {
 				draft = toDraft(next);
 				if (next?.accent?.startsWith('#')) customHex = next.accent;
@@ -332,14 +408,24 @@
 	function setPalette(palette: ThemePalette): void {
 		touched = true;
 		saveState = { _tag: 'idle' };
-		draft = { ...draft, palette };
+		draft = {
+			...draft,
+			palette,
+			light: stripKeys(draft.light, PALETTE_OVERRIDE_KEYS),
+			dark: stripKeys(draft.dark, PALETTE_OVERRIDE_KEYS)
+		};
 	}
 
 	function setAccent(accent: ThemeAccent): void {
 		touched = true;
 		saveState = { _tag: 'idle' };
 		if (accent.startsWith('#')) customHex = accent;
-		draft = { ...draft, accent };
+		draft = {
+			...draft,
+			accent,
+			light: stripKeys(draft.light, ACCENT_OVERRIDE_KEYS),
+			dark: stripKeys(draft.dark, ACCENT_OVERRIDE_KEYS)
+		};
 	}
 
 	function setRadius(radius: ThemeRadius): void {
@@ -409,6 +495,7 @@
 		}
 		const persisted = decodeSaved(answer);
 		const nextTheme = persisted._tag === 'Some' ? normalizeWorkspaceTheme(persisted.value) : target;
+		committedTheme = nextTheme;
 		touched = false;
 		draft = toDraft(nextTheme);
 		applyWorkspaceTheme(nextTheme);
@@ -437,7 +524,7 @@
 				class="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3.5 py-2"
 			>
 				<div
-					class="inline-flex h-7 items-center gap-0.5 rounded-control bg-surface-track p-0.5 text-xs"
+					class="inline-flex h-7 items-center gap-0.5 rounded-control bg-surface-track p-0.5 text-xs pointer-coarse:h-9"
 					role="tablist"
 					aria-label={t('Theme editor')}
 				>
@@ -497,7 +584,7 @@
 										aria-pressed={active}
 										onclick={() => applyPreset(preset.theme)}
 										class={[
-											'flex cursor-pointer items-center justify-between gap-2 rounded-control border px-2.5 py-1.5 text-left text-xs font-medium transition-colors',
+											'flex cursor-pointer items-center justify-between gap-2 rounded-control border px-2.5 py-1.5 text-left text-xs font-medium transition-colors pointer-coarse:min-h-10',
 											active
 												? 'border-brand bg-brand-muted/45 text-foreground'
 												: 'border-border bg-background/60 text-foreground hover:border-border-control hover:bg-surface-hover'
@@ -540,7 +627,7 @@
 										data-theme-palette={palette}
 										onclick={() => setPalette(palette)}
 										class={[
-											'flex cursor-pointer items-center justify-between gap-1.5 rounded-control border px-2.5 py-2 text-left text-xs font-medium transition-colors',
+											'flex cursor-pointer items-center justify-between gap-1.5 rounded-control border px-2.5 py-2 text-left text-xs font-medium transition-colors pointer-coarse:min-h-10',
 											active
 												? 'border-brand bg-brand-muted/45 text-foreground'
 												: 'border-border bg-background/60 text-foreground hover:border-border-control hover:bg-surface-hover'
@@ -577,7 +664,7 @@
 										title={accent}
 										onclick={() => setAccent(accent)}
 										class={[
-											'grid size-6 cursor-pointer place-items-center rounded-full border transition-transform hover:scale-105',
+											'grid size-6 cursor-pointer place-items-center rounded-full border transition-transform hover:scale-105 pointer-coarse:size-9',
 											active
 												? 'border-foreground ring-2 ring-ring ring-offset-2 ring-offset-card'
 												: 'border-black/15'
@@ -639,7 +726,7 @@
 										data-theme-radius={radius}
 										onclick={() => setRadius(radius)}
 										class={[
-											'flex cursor-pointer items-center gap-2 rounded-control border px-2.5 py-2 text-left transition-colors',
+											'flex cursor-pointer items-center gap-2 rounded-control border px-2.5 py-2 text-left transition-colors pointer-coarse:min-h-10',
 											active
 												? 'border-brand bg-brand-muted/45 text-foreground'
 												: 'border-border bg-background/60 text-foreground hover:border-border-control hover:bg-surface-hover'
@@ -771,7 +858,7 @@
 				class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2"
 			>
 				<div
-					class="inline-flex h-7 items-center gap-0.5 rounded-control bg-surface-track p-0.5 text-xs"
+					class="inline-flex h-7 items-center gap-0.5 rounded-control bg-surface-track p-0.5 text-xs pointer-coarse:h-9"
 					role="tablist"
 					aria-label={t('Preview view')}
 				>
@@ -796,7 +883,7 @@
 
 				<div class="flex items-center gap-2">
 					<div
-						class="inline-flex h-7 items-center gap-0.5 rounded-control bg-surface-track p-0.5 text-xs"
+						class="inline-flex h-7 items-center gap-0.5 rounded-control bg-surface-track p-0.5 text-xs pointer-coarse:h-9"
 						role="tablist"
 						aria-label={t('Token mode')}
 					>
@@ -1186,7 +1273,18 @@
 		--warning-foreground: oklch(0.3 0.05 80);
 		--border: oklab(0.205 0.001 0.005 / 0.1);
 		--input: oklab(0.205 0.001 0.005 / 0.14);
-		--brand: oklch(0.696 0.185 46.5);
+		--brand-50: oklch(0.985 0.02 52);
+		--brand-100: oklch(0.964 0.045 50);
+		--brand-200: oklch(0.926 0.082 49);
+		--brand-300: oklch(0.864 0.128 48);
+		--brand-400: oklch(0.786 0.161 47);
+		--brand-500: oklch(0.696 0.185 46.5);
+		--brand-600: oklch(0.622 0.187 44.5);
+		--brand-700: oklch(0.544 0.165 42.5);
+		--brand-800: oklch(0.455 0.136 40.5);
+		--brand-900: oklch(0.391 0.11 38.5);
+		--brand-950: oklch(0.274 0.07 36);
+		--brand: var(--brand-500);
 		--brand-foreground: #08090a;
 		--brand-text: #b9440a;
 		--brand-muted: #fff4ec;
@@ -1194,12 +1292,17 @@
 		--ring: var(--brand-text);
 		--sidebar: #fafaf9;
 		--sidebar-foreground: #181816;
+		--sidebar-primary: #181816;
+		--sidebar-primary-foreground: #fdfdfc;
 		--sidebar-accent: #efefee;
 		--sidebar-accent-foreground: #181816;
 		--sidebar-border: oklab(0.205 0.001 0.005 / 0.09);
+		--sidebar-ring: var(--ring);
 		--chart-1: oklch(0.646 0.222 41.116);
 		--chart-2: oklch(0.6 0.118 184.704);
 		--chart-3: oklch(0.398 0.07 227.392);
+		--chart-4: oklch(0.828 0.189 84.429);
+		--chart-5: oklch(0.769 0.188 70.08);
 		--surface-canvas: var(--background);
 		--surface-card: var(--card);
 		--surface-popover: var(--popover);
@@ -1211,6 +1314,9 @@
 		--surface-input: var(--card);
 		--surface-lane: var(--muted);
 		--surface-raised: var(--popover);
+		--surface-table-header: var(--card);
+		--surface-weekend: var(--muted);
+		--surface-event-chip: var(--secondary);
 		--content-primary: var(--foreground);
 		--content-secondary: var(--muted-foreground);
 		--content-tertiary: color-mix(in oklab, var(--muted-foreground) 94%, var(--background));
@@ -1219,6 +1325,8 @@
 		--border-active: var(--border);
 		--border-lane: transparent;
 		--shadow-active: 0 1px 2px rgb(24 24 22 / 0.08);
+		--shadow-deep-value: 0 8px 26px -6px rgb(24 24 22 / 0.1), 0 2px 6px -1px rgb(24 24 22 / 0.05);
+		--ring-destructive: color-mix(in oklab, var(--destructive) 20%, transparent);
 		--tone-success-bg: color-mix(in oklab, var(--success) 10%, transparent);
 		--tone-success-border: color-mix(in oklab, var(--success) 38%, transparent);
 		--tone-success-text: var(--success);
@@ -1231,6 +1339,9 @@
 		--tone-destructive-bg: color-mix(in oklab, var(--destructive) 10%, transparent);
 		--tone-destructive-border: color-mix(in oklab, var(--destructive) 42%, transparent);
 		--tone-destructive-text: var(--destructive);
+		--tone-neutral-bg: var(--muted);
+		--tone-neutral-border: var(--border);
+		--tone-neutral-text: var(--muted-foreground);
 	}
 
 	[data-theme-preview='dark'] {
@@ -1260,6 +1371,17 @@
 		--warning-foreground: #08090a;
 		--border: #23252a;
 		--input: #2a2c30;
+		--brand-50: oklch(0.985 0.02 52);
+		--brand-100: oklch(0.964 0.045 50);
+		--brand-200: oklch(0.926 0.082 49);
+		--brand-300: oklch(0.864 0.128 48);
+		--brand-400: oklch(0.786 0.161 47);
+		--brand-500: oklch(0.78 0.19 52);
+		--brand-600: oklch(0.622 0.187 44.5);
+		--brand-700: oklch(0.544 0.165 42.5);
+		--brand-800: oklch(0.455 0.136 40.5);
+		--brand-900: oklch(0.391 0.11 38.5);
+		--brand-950: oklch(0.274 0.07 36);
 		--brand: oklch(0.78 0.19 52);
 		--brand-foreground: #08090a;
 		--brand-text: var(--brand);
@@ -1268,12 +1390,17 @@
 		--ring: var(--brand);
 		--sidebar: #0a0b0c;
 		--sidebar-foreground: #f7f8f8;
+		--sidebar-primary: #ffffff;
+		--sidebar-primary-foreground: #08090a;
 		--sidebar-accent: #161718;
 		--sidebar-accent-foreground: #f7f8f8;
 		--sidebar-border: #23252a;
+		--sidebar-ring: var(--brand);
 		--chart-1: #ff8e24;
 		--chart-2: #4cc9d9;
 		--chart-3: #8b5cf6;
+		--chart-4: #3fb950;
+		--chart-5: #eb5757;
 		--surface-canvas: var(--background);
 		--surface-card: var(--card);
 		--surface-popover: var(--popover);
@@ -1285,6 +1412,9 @@
 		--surface-input: color-mix(in oklab, var(--input) 30%, transparent);
 		--surface-lane: color-mix(in oklab, var(--muted) 40%, transparent);
 		--surface-raised: var(--card);
+		--surface-table-header: var(--muted);
+		--surface-weekend: color-mix(in oklab, var(--muted) 25%, transparent);
+		--surface-event-chip: color-mix(in oklab, var(--muted) 60%, transparent);
 		--content-primary: var(--foreground);
 		--content-secondary: var(--muted-foreground);
 		--content-tertiary: color-mix(in oklab, var(--muted-foreground) 94%, var(--background));
@@ -1293,6 +1423,8 @@
 		--border-active: transparent;
 		--border-lane: transparent;
 		--shadow-active: 0 1px 2px rgb(0 0 0 / 0.28);
+		--shadow-deep-value: 0 12px 32px rgb(0 0 0 / 0.45);
+		--ring-destructive: color-mix(in oklab, var(--destructive) 40%, transparent);
 		--tone-success-bg: color-mix(in oklab, var(--success) 22%, transparent);
 		--tone-success-border: color-mix(in oklab, var(--success) 45%, transparent);
 		--tone-success-text: var(--success);
@@ -1305,5 +1437,8 @@
 		--tone-destructive-bg: color-mix(in oklab, var(--destructive) 20%, transparent);
 		--tone-destructive-border: color-mix(in oklab, var(--destructive) 55%, transparent);
 		--tone-destructive-text: var(--destructive);
+		--tone-neutral-bg: var(--muted);
+		--tone-neutral-border: var(--border);
+		--tone-neutral-text: var(--muted-foreground);
 	}
 </style>

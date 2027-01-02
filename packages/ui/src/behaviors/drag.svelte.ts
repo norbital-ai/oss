@@ -33,20 +33,38 @@ export type BindDragOptions = {
 	readonly stop_propagation?: boolean;
 	/** Capture the pointer on `el` once dragging starts (default `true`; set `false` when the dragged element moves in the DOM). */
 	readonly capture?: boolean;
+	/** CSS `touch-action` applied to the attached element and restored on teardown (e.g. `'none'` or `'pan-y'`). */
+	readonly touch_action?: string;
+	/** Dominant movement axis required before engaging the drag; orthogonal movement cancels cleanly so native scrolling wins. */
+	readonly axis?: 'x' | 'y';
+	/** Long-press delay in ms before touch pointers begin dragging (allows native scrolling when dragging inside scrollers). */
+	readonly touch_delay?: number;
 	/** Disable dragging reactively. */
 	readonly disabled?: () => boolean;
 };
 
 /**
  * Pointer-capture drag attachment (`{@attach bind_drag(...)}`) with movement threshold,
- * animation-frame batching and optional Escape cancellation.
+ * animation-frame batching, axis locking, optional touch long-press delay and Escape cancellation.
  */
 export function bind_drag(options: BindDragOptions): Attachment<HTMLElement> {
 	return (el) => {
+		const hasTouchAction = options.touch_action !== undefined;
+		const prevTouchAction = hasTouchAction ? el.style.touchAction : '';
+		if (options.touch_action !== undefined) {
+			el.style.touchAction = options.touch_action;
+		}
 		let abortActive: (() => void) | null = null;
 		let activePointerId: number | null = null;
+		let suppressContextMenu = false;
+
+		const onContextMenu = (event: MouseEvent) => {
+			if (suppressContextMenu) event.preventDefault();
+		};
+
 		const onPointerDown = (down: PointerEvent) => {
 			if (down.button !== 0 || options.disabled?.()) return;
+			if (down.isPrimary === false && down.pointerType !== '') return;
 			// Ignore secondary touch points while another pointer is already driving the gesture.
 			if (activePointerId !== null && down.pointerId !== activePointerId) return;
 			if (options.stop_propagation) {
@@ -54,12 +72,22 @@ export function bind_drag(options: BindDragOptions): Attachment<HTMLElement> {
 			}
 			abortActive?.();
 			activePointerId = down.pointerId;
-			const threshold = options.threshold ?? DRAG_THRESHOLD;
+			const isTouch = down.pointerType === 'touch';
+			const threshold =
+				options.threshold === 0
+					? 0
+					: isTouch
+						? Math.max(options.threshold ?? DRAG_THRESHOLD, 8)
+						: (options.threshold ?? DRAG_THRESHOLD);
+			const touchDelay = isTouch ? Math.max(0, options.touch_delay ?? 0) : 0;
 			const startX = down.clientX;
 			const startY = down.clientY;
 			let started = false;
 			let raf = 0;
+			let delayTimer: ReturnType<typeof setTimeout> | undefined;
 			let latest: PointerEvent = down;
+			let savedSelect: { readonly userSelect: string; readonly webkitUserSelect: string } | null =
+				null;
 
 			const flush = () => {
 				raf = 0;
@@ -79,18 +107,50 @@ export function bind_drag(options: BindDragOptions): Attachment<HTMLElement> {
 					abortActive = null;
 					activePointerId = null;
 				}
+				if (delayTimer !== undefined) {
+					clearTimeout(delayTimer);
+					delayTimer = undefined;
+				}
 				if (raf !== 0 && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf);
 				raf = 0;
+				suppressContextMenu = false;
 				window.removeEventListener('pointermove', onMove);
 				window.removeEventListener('pointerup', onUp);
 				window.removeEventListener('pointercancel', onCancel);
 				document.removeEventListener('keydown', onKeydown, true);
-				document.body.style.userSelect = '';
+				if (savedSelect !== null) {
+					document.body.style.userSelect = savedSelect.userSelect;
+					document.body.style.webkitUserSelect = savedSelect.webkitUserSelect;
+					savedSelect = null;
+				}
 				try {
 					if (el.hasPointerCapture?.(down.pointerId)) el.releasePointerCapture(down.pointerId);
 				} catch {
 					// fuselage-check:allow empty-catch -- releasePointerCapture throws on synthetic DOMs or already-released pointer ids
 				}
+			};
+
+			const startDrag = (trigger: PointerEvent): boolean => {
+				if (options.on_start?.(trigger) === false) {
+					cleanup();
+					return false;
+				}
+				started = true;
+				if (isTouch) suppressContextMenu = true;
+				savedSelect = {
+					userSelect: document.body.style.userSelect,
+					webkitUserSelect: document.body.style.webkitUserSelect
+				};
+				document.body.style.userSelect = 'none';
+				document.body.style.webkitUserSelect = 'none';
+				if (options.capture !== false) {
+					try {
+						el.setPointerCapture?.(down.pointerId);
+					} catch {
+						// fuselage-check:allow empty-catch -- setPointerCapture throws on synthetic pointer events without an active pointer
+					}
+				}
+				return true;
 			};
 
 			const finish = (event: PointerEvent | KeyboardEvent, canceled: boolean) => {
@@ -103,20 +163,24 @@ export function bind_drag(options: BindDragOptions): Attachment<HTMLElement> {
 				if (move.pointerId !== down.pointerId) return;
 				latest = move;
 				if (!started) {
-					if (Math.hypot(move.clientX - startX, move.clientY - startY) < threshold) return;
-					if (options.on_start?.(down) === false) {
+					const dx = move.clientX - startX;
+					const dy = move.clientY - startY;
+					const dist = Math.hypot(dx, dy);
+					if (delayTimer !== undefined) {
+						// Moved before touch long-press completed: yield to native scrolling.
+						if (dist > threshold) cleanup();
+						return;
+					}
+					if (dist < threshold) return;
+					if (options.axis === 'x' && Math.abs(dy) > Math.abs(dx)) {
 						cleanup();
 						return;
 					}
-					started = true;
-					document.body.style.userSelect = 'none';
-					if (options.capture !== false) {
-						try {
-							el.setPointerCapture?.(down.pointerId);
-						} catch {
-							// fuselage-check:allow empty-catch -- setPointerCapture throws on synthetic pointer events without an active pointer
-						}
+					if (options.axis === 'y' && Math.abs(dx) > Math.abs(dy)) {
+						cleanup();
+						return;
 					}
+					if (!startDrag(down)) return;
 				}
 				if (typeof requestAnimationFrame === 'function') {
 					if (raf === 0) raf = requestAnimationFrame(flush);
@@ -145,6 +209,13 @@ export function bind_drag(options: BindDragOptions): Attachment<HTMLElement> {
 			};
 
 			abortActive = cleanup;
+			if (touchDelay > 0) {
+				suppressContextMenu = true;
+				delayTimer = setTimeout(() => {
+					delayTimer = undefined;
+					if (!started) startDrag(latest);
+				}, touchDelay);
+			}
 			window.addEventListener('pointermove', onMove);
 			window.addEventListener('pointerup', onUp);
 			window.addEventListener('pointercancel', onCancel);
@@ -152,9 +223,12 @@ export function bind_drag(options: BindDragOptions): Attachment<HTMLElement> {
 		};
 
 		el.addEventListener('pointerdown', onPointerDown);
+		el.addEventListener('contextmenu', onContextMenu);
 		return () => {
 			abortActive?.();
 			el.removeEventListener('pointerdown', onPointerDown);
+			el.removeEventListener('contextmenu', onContextMenu);
+			if (hasTouchAction) el.style.touchAction = prevTouchAction;
 		};
 	};
 }
@@ -248,8 +322,15 @@ export function create_auto_scroll(options: AutoScrollOptions = {}) {
 				moved = scroller.scrollLeft !== prevL || scroller.scrollTop !== prevT;
 			}
 		} else {
-			const vx = edgeVelocity(px, 0, window.innerWidth, edge, speed);
-			const vy = edgeVelocity(py, 0, window.innerHeight, edge, speed);
+			const vv = window.visualViewport;
+			const vLeft = vv?.offsetLeft ?? 0;
+			const vTop = vv?.offsetTop ?? 0;
+			const vRight =
+				vLeft + (vv !== null && vv !== undefined && vv.width > 0 ? vv.width : window.innerWidth);
+			const vBottom =
+				vTop + (vv !== null && vv !== undefined && vv.height > 0 ? vv.height : window.innerHeight);
+			const vx = edgeVelocity(px, vLeft, vRight, edge, speed);
+			const vy = edgeVelocity(py, vTop, vBottom, edge, speed);
 			if (vx !== 0 || vy !== 0) {
 				const prevX = window.scrollX;
 				const prevY = window.scrollY;
@@ -419,6 +500,56 @@ export function create_transfer(options: TransferOptions) {
 		return null;
 	}
 
+	function createItemDrag(
+		key: string,
+		extra: {
+			readonly touch_action?: string;
+			readonly touch_delay?: number;
+			readonly stop_propagation?: boolean;
+		}
+	): Attachment<HTMLElement> {
+		return bind_drag({
+			capture: false,
+			...extra,
+			on_start: () => {
+				const located = findContainer(options.lists(), key);
+				if (located === null) return false;
+				draft = { key, from: located.container, lists: options.lists() };
+				announce(`Picked up ${labelOf(key)} from ${containerName(located.container)}`);
+				return true;
+			},
+			on_move: (sample) => {
+				scroller.update(sample.x, sample.y);
+				const hit = hitTest(sample.x, sample.y, key);
+				if (hit === null) return;
+				const cur = findContainer(draft?.lists ?? options.lists(), key);
+				if (cur !== null && cur.container === hit.container && cur.index === hit.index) return;
+				move(key, hit.container, hit.index, false);
+			},
+			on_end: (_event, canceled) => {
+				scroller.stop();
+				const active = draft;
+				draft = null;
+				if (active === null) return;
+				if (canceled) {
+					announce(`Canceled moving ${labelOf(key)}`);
+					return;
+				}
+				const landed = findContainer(active.lists, key);
+				if (landed === null) return;
+				options.on_commit(active.lists, {
+					key,
+					from: active.from,
+					to: landed.container,
+					index: landed.index
+				});
+				announce(
+					`Dropped ${labelOf(key)} in ${containerName(landed.container)}, position ${landed.index + 1}`
+				);
+			}
+		});
+	}
+
 	return {
 		get lists() {
 			return currentLists;
@@ -439,44 +570,7 @@ export function create_transfer(options: TransferOptions) {
 			};
 		},
 		item(key: string): Attachment<HTMLElement> {
-			const drag = bind_drag({
-				on_start: () => {
-					const located = findContainer(options.lists(), key);
-					if (located === null) return false;
-					draft = { key, from: located.container, lists: options.lists() };
-					announce(`Picked up ${labelOf(key)} from ${containerName(located.container)}`);
-					return true;
-				},
-				on_move: (sample) => {
-					scroller.update(sample.x, sample.y);
-					const hit = hitTest(sample.x, sample.y, key);
-					if (hit === null) return;
-					const cur = findContainer(draft?.lists ?? options.lists(), key);
-					if (cur !== null && cur.container === hit.container && cur.index === hit.index) return;
-					move(key, hit.container, hit.index, false);
-				},
-				on_end: (_event, canceled) => {
-					scroller.stop();
-					const active = draft;
-					draft = null;
-					if (active === null) return;
-					if (canceled) {
-						announce(`Canceled moving ${labelOf(key)}`);
-						return;
-					}
-					const landed = findContainer(active.lists, key);
-					if (landed === null) return;
-					options.on_commit(active.lists, {
-						key,
-						from: active.from,
-						to: landed.container,
-						index: landed.index
-					});
-					announce(
-						`Dropped ${labelOf(key)} in ${containerName(landed.container)}, position ${landed.index + 1}`
-					);
-				}
-			});
+			const drag = createItemDrag(key, { touch_delay: 250 });
 			return (el) => {
 				itemEls.set(key, el);
 				const stopDrag = drag(el);
@@ -485,6 +579,14 @@ export function create_transfer(options: TransferOptions) {
 					if (itemEls.get(key) === el) itemEls.delete(key);
 				};
 			};
+		},
+		/** Dedicated drag-handle attachment (`touch-action: none`, immediate touch drag without long-press delay). */
+		handle(key: string): Attachment<HTMLElement> {
+			return createItemDrag(key, {
+				touch_action: 'none',
+				touch_delay: 0,
+				stop_propagation: true
+			});
 		},
 		item_attrs(key: string) {
 			return {
@@ -553,6 +655,7 @@ export type TreeReorder = ReturnType<typeof create_tree_reorder>;
 export function create_tree_reorder(options: TreeReorderOptions) {
 	let dragState = $state<{ readonly id: string; readonly drop: TreePlace | null } | null>(null);
 	const rowEls = new Map<string, HTMLElement>();
+	const scroller = create_auto_scroll();
 
 	function isDescendant(ancestorId: string, candidateId: string): boolean {
 		const rows = options.rows();
@@ -612,6 +715,41 @@ export function create_tree_reorder(options: TreeReorderOptions) {
 		}
 	}
 
+	function createRowDrag(
+		id: string,
+		extra: {
+			readonly touch_action?: string;
+			readonly touch_delay?: number;
+			readonly stop_propagation?: boolean;
+		}
+	): Attachment<HTMLElement> {
+		return bind_drag({
+			capture: false,
+			...extra,
+			on_start: () => {
+				dragState = { id, drop: null };
+				return true;
+			},
+			on_move: (sample) => {
+				scroller.update(sample.x, sample.y);
+				const next = hitTest(sample.y, id);
+				if (
+					dragState !== null &&
+					next?.target === dragState.drop?.target &&
+					next?.position === dragState.drop?.position
+				)
+					return;
+				dragState = { id, drop: next };
+			},
+			on_end: (_event, canceled) => {
+				scroller.stop();
+				const place = dragState?.drop ?? null;
+				dragState = null;
+				if (!canceled && place !== null) commit(id, place);
+			}
+		});
+	}
+
 	return {
 		get dragging() {
 			return dragState?.id ?? null;
@@ -621,27 +759,7 @@ export function create_tree_reorder(options: TreeReorderOptions) {
 		},
 		commit,
 		item(id: string): Attachment<HTMLElement> {
-			const drag = bind_drag({
-				on_start: () => {
-					dragState = { id, drop: null };
-					return true;
-				},
-				on_move: (sample) => {
-					const next = hitTest(sample.y, id);
-					if (
-						dragState !== null &&
-						next?.target === dragState.drop?.target &&
-						next?.position === dragState.drop?.position
-					)
-						return;
-					dragState = { id, drop: next };
-				},
-				on_end: (_event, canceled) => {
-					const place = dragState?.drop ?? null;
-					dragState = null;
-					if (!canceled && place !== null) commit(id, place);
-				}
-			});
+			const drag = createRowDrag(id, { touch_delay: 250 });
 			return (el) => {
 				rowEls.set(id, el);
 				const stop = drag(el);
@@ -650,6 +768,14 @@ export function create_tree_reorder(options: TreeReorderOptions) {
 					if (rowEls.get(id) === el) rowEls.delete(id);
 				};
 			};
+		},
+		/** Dedicated drag-handle attachment (`touch-action: none`, immediate touch drag without long-press delay). */
+		handle(id: string): Attachment<HTMLElement> {
+			return createRowDrag(id, {
+				touch_action: 'none',
+				touch_delay: 0,
+				stop_propagation: true
+			});
 		},
 		item_attrs(id: string) {
 			const dropPos = dragState?.drop?.target === id ? dragState.drop.position : undefined;

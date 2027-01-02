@@ -1,5 +1,5 @@
 // A turn's model calls: each one logged and metered, the checkpoint that shortens its transcript, and the check of a
-// finished plan. Every call opens with the step's own prefix, so the provider's cache serves it.
+// finished plan. Every call opens with the step's own prefix, its effort with it, so the provider's cache serves it.
 import { textOf, uuidv7, type AiRequest, type AiResponse } from '@norbital-ai/host-api';
 import { sha256_hex } from '@norbital-ai/store';
 import { Cause, Clock, Effect, Exit, Schema } from 'effect';
@@ -65,7 +65,6 @@ export const observed = Effect.fn('Agents.model')(function* (
 		agent.config.ai,
 		{ ...step.prefix, ...request },
 		{
-			wallMs: agent.config.wall_ms,
 			onDelta: live?.delta,
 			onReasoning: live?.reasoning,
 			onRequest: (evidence) =>

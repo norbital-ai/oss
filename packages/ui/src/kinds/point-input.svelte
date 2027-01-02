@@ -30,6 +30,8 @@ and the browser's location also set the point.
 		disabled?: boolean;
 		/** Marks the trigger invalid. */
 		invalid?: boolean;
+		/** When true, hides the Clear point button in the picker popover. */
+		required?: boolean;
 		/** Show the map (default true). */
 		map?: boolean;
 	};
@@ -57,6 +59,7 @@ and the browser's location also set the point.
 		id = claimFieldControl(),
 		disabled = false,
 		invalid = false,
+		required = false,
 		map = true
 	}: PointInputProps = $props();
 	const host = $derived(ctx.ui.kinds);
@@ -74,6 +77,7 @@ and the browser's location also set the point.
 	let text = $state(''),
 		open = $state(false),
 		looked = $state<string | null>(null);
+	let searchInput = $state<HTMLInputElement | null>(null);
 	let search = $state.raw<SearchState>({ _tag: 'idle' });
 	const hits = $derived<readonly Hit[]>(search._tag === 'results' ? search.hits : []);
 	const searching = $derived(search._tag === 'searching');
@@ -307,6 +311,12 @@ and the browser's location also set the point.
 						)}
 					/>
 					<Input
+						bind:ref={searchInput}
+						type="search"
+						inputmode="search"
+						enterkeyhint="search"
+						autocorrect="off"
+						spellcheck={false}
 						value={text}
 						oninput={(e) => typed(e.currentTarget.value)}
 						onkeydown={keys}
@@ -317,9 +327,26 @@ and the browser's location also set the point.
 						aria-expanded={hits.length > 0}
 						aria-controls={lb.id}
 						aria-activedescendant={hits.length > 0 ? lb.active_id : undefined}
-						class="pl-8"
+						class={cn('pl-8', text !== '' && !disabled && 'pr-8')}
 						{disabled}
 					/>
+					{#if text !== '' && !disabled}
+						<button
+							type="button"
+							class="hit-expand absolute top-1/2 right-1.5 grid size-5 -translate-y-1/2 place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+							aria-label={t('clear')}
+							data-point-search-clear
+							onpointerdown={(e) => e.preventDefault()}
+							onclick={() => {
+								asked++;
+								text = '';
+								search = { _tag: 'idle' };
+								searchInput?.focus();
+							}}
+						>
+							<Icon icon="lucide:x" class="size-3.5" />
+						</button>
+					{/if}
 				</div>
 				{#if canLocate}
 					<button
@@ -374,8 +401,36 @@ and the browser's location also set the point.
 			{:else if search._tag === 'failed'}<p class="text-xs text-muted-foreground">
 					{t('addressSearchUnavailable')}
 				</p>{/if}
-			{#if map}<PointMap value={point} on_pick={set} {disabled} class="h-48 sm:h-56" />{/if}
-			{#if point !== null}<p class="text-meta tabular-nums">{formatPoint(point)}</p>{/if}
+			{#if map}<PointMap
+					value={point}
+					on_pick={set}
+					{disabled}
+					pan_on_touch
+					class="h-48 sm:h-56"
+				/>{/if}
+			{#if point !== null}
+				<div class="flex items-center justify-between gap-2">
+					<p class="text-meta min-w-0 truncate tabular-nums">{formatPoint(point)}</p>
+					{#if !required && !disabled}
+						<button
+							type="button"
+							class="shrink-0 rounded-sm px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+							data-point-clear
+							onclick={() => {
+								asked++;
+								search = { _tag: 'idle' };
+								text = '';
+								looked = null;
+								on_change(null);
+								on_address?.(null);
+								open = false;
+							}}
+						>
+							{t('clear')}
+						</button>
+					{/if}
+				</div>
+			{/if}
 			{#if locationState === 'denied'}<p class="text-xs text-muted-foreground">
 					{t('locationDenied')}
 				</p>{/if}

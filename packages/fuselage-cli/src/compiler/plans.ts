@@ -4,6 +4,7 @@
 // It reads plans only (`EXPLAIN`), on the scratch database the answer certificate loaded: the planner takes a table's
 // size from its pages on disk, so a table must hold a row before its row count can be told.
 // sql-inline: a certificate's own statements; every build runs them on its scratch database
+import { isJsonObject } from '@norbital-ai/store';
 import type { Json } from '@norbital-ai/store';
 import type { Sql } from '@norbital-ai/host-api';
 
@@ -22,9 +23,6 @@ export const explained = (sql: Sql): Sql => ({
 	params: sql.params
 });
 
-const isRecord = (value: Json | undefined): value is { readonly [key: string]: Json } =>
-	typeof value === 'object' && value !== null && !Array.isArray(value);
-
 /**
  * What a statement's plan does that the statement does not mean, in words an author reads. `plan` is one `EXPLAIN (FORMAT
  * JSON)` answer; `keyed` the tables the statement reaches only by key or through a relationship
@@ -33,7 +31,7 @@ const isRecord = (value: Json | undefined): value is { readonly [key: string]: J
 export function unintended(plan: Json, keyed: ReadonlySet<string>): string[] {
 	const found = new Set<string>();
 	const walk = (node: Json | undefined, parent: string): void => {
-		if (!isRecord(node)) return;
+		if (!isJsonObject(node)) return;
 		const { Plans: below, ...own } = node;
 		// by key a statement reads the few rows its page names: not the table whole, nor an index walked for most of it
 		const table = node['Relation Name'],
@@ -57,6 +55,6 @@ export function unintended(plan: Json, keyed: ReadonlySet<string>): string[] {
 		for (const child of Array.isArray(below) ? below : []) walk(child, text);
 	};
 	const [top] = Array.isArray(plan) ? plan : [];
-	walk(isRecord(top) ? top['Plan'] : undefined, '');
+	walk(isJsonObject(top) ? top['Plan'] : undefined, '');
 	return [...found];
 }

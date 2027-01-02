@@ -11,6 +11,7 @@ any extra table column or clipping behind sticky edges.
 	import { portal } from '../behaviors/index.js';
 	import { format } from '../kinds/kind.js';
 	import Icon from '../primitives/icon/iconify.svelte';
+	import { coarsePointer, noHover } from '../primitives/utils.js';
 	import { msg } from '../text/messages.js';
 	import { approvalOf, approvalText } from './row.js';
 	import {
@@ -58,6 +59,7 @@ any extra table column or clipping behind sticky edges.
 	let pillEl = $state.raw<HTMLDivElement | null>(null);
 	let anchor = $state.raw<{ readonly top: number; readonly right: number } | null>(null);
 	let leaveTimer: ReturnType<typeof setTimeout> | null = null;
+	const touchSurface = $derived(coarsePointer.current || noHover.current);
 	const revealed = $derived(pinned || hovered || focused);
 
 	function cancelLeave(): void {
@@ -239,7 +241,10 @@ any extra table column or clipping behind sticky edges.
 		bind:this={rootEl}
 		type="button"
 		class={[
-			'group/accent pointer-events-auto absolute inset-y-0 right-0 flex w-2.5 cursor-pointer items-center justify-end outline-none',
+			'group/accent pointer-events-auto absolute flex cursor-pointer items-center outline-none [--hit-target:0px]',
+			touchSurface
+				? 'hit-expand top-1.5 right-1.5 size-5 justify-center rounded-full bg-card/90 shadow-xs ring-1 ring-border/60 active:scale-95'
+				: 'inset-y-0 right-0 w-2.5 justify-end',
 			revealed ? 'z-[20]' : 'z-[5]'
 		]}
 		aria-label={detailText}
@@ -247,8 +252,8 @@ any extra table column or clipping behind sticky edges.
 		title={detailText}
 		data-approval={approval?.status}
 		data-record-accent={accent}
-		onmouseenter={enterHover}
-		onmouseleave={scheduleLeave}
+		onmouseenter={touchSurface ? undefined : enterHover}
+		onmouseleave={touchSurface ? undefined : scheduleLeave}
 		onfocus={() => {
 			cancelLeave();
 			focused = true;
@@ -274,14 +279,25 @@ any extra table column or clipping behind sticky edges.
 			}
 		}}
 	>
-		<span
-			class={[
-				'pointer-events-none absolute inset-y-0 right-0 w-1 rounded-r-sm transition-opacity duration-150 motion-reduce:transition-none',
-				railClass,
-				revealed && 'opacity-0'
-			]}
-			aria-hidden="true"
-		></span>
+		{#if touchSurface}
+			<span
+				class={[
+					'pointer-events-none size-2 rounded-full transition-opacity duration-150 motion-reduce:transition-none',
+					railClass,
+					revealed && 'opacity-0'
+				]}
+				aria-hidden="true"
+			></span>
+		{:else}
+			<span
+				class={[
+					'pointer-events-none absolute inset-y-0 right-0 w-1 rounded-r-sm transition-opacity duration-150 motion-reduce:transition-none',
+					railClass,
+					revealed && 'opacity-0'
+				]}
+				aria-hidden="true"
+			></span>
+		{/if}
 	</button>
 	{#if revealed && anchor !== null}
 		<div {@attach portal()} class="contents">
@@ -289,7 +305,7 @@ any extra table column or clipping behind sticky edges.
 			<div
 				bind:this={pillEl}
 				class={[
-					'pointer-events-auto fixed z-50 flex h-7 -translate-y-1/2 items-center gap-1 rounded-l-md px-2 text-[11px] leading-none font-medium whitespace-nowrap shadow-md',
+					'pointer-events-auto fixed z-50 flex h-7 max-w-[calc(100vw-1rem)] -translate-y-1/2 items-center gap-1 rounded-l-md px-2 text-[11px] leading-none font-medium whitespace-nowrap shadow-md',
 					tabClass
 				]}
 				style:top="{anchor.top}px"
@@ -303,7 +319,7 @@ any extra table column or clipping behind sticky edges.
 				{#if on_open !== undefined}
 					<button
 						type="button"
-						class="inline-flex cursor-pointer items-center gap-1 bg-transparent text-inherit outline-none focus-visible:underline"
+						class="inline-flex min-w-0 cursor-pointer items-center gap-1 bg-transparent text-inherit outline-none [--hit-target:0px] focus-visible:underline"
 						onclick={(e) => {
 							e.stopPropagation();
 							cancelLeave();
@@ -313,16 +329,16 @@ any extra table column or clipping behind sticky edges.
 						}}
 					>
 						<Icon icon={iconName} class="size-3 shrink-0" />
-						<span>{shortLabel}</span>
+						<span class="truncate">{shortLabel}</span>
 					</button>
 				{:else}
 					<Icon icon={iconName} class="size-3 shrink-0" />
-					<span>{shortLabel}</span>
+					<span class="truncate">{shortLabel}</span>
 				{/if}
 				{#if canDiscard}
 					<button
 						type="button"
-						class="ml-0.5 -mr-1 inline-flex size-5 cursor-pointer items-center justify-center rounded-sm opacity-80 transition-opacity hover:bg-black/15 hover:opacity-100 focus-visible:ring-1 focus-visible:ring-current focus-visible:outline-none dark:hover:bg-white/15"
+						class="hit-expand ml-0.5 -mr-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm opacity-80 transition-opacity [--hit-target:0px] hover:bg-black/15 hover:opacity-100 active:scale-95 focus-visible:ring-1 focus-visible:ring-current focus-visible:outline-none dark:hover:bg-white/15"
 						aria-label={msg(fuselage, 'draft.discard')}
 						title={msg(fuselage, 'draft.discard')}
 						data-accent-discard

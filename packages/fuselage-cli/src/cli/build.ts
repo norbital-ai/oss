@@ -1,10 +1,9 @@
 /// <reference types="node" />
 import { fileURLToPath } from 'node:url';
-import { execFile } from 'node:child_process';
 import { Effect, FileSystem, Path, Predicate, Queue, Schema, Stream } from 'effect';
 import { watch } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { LOCKFILE_NAMES, resolveBuildToolchain, type BundlerKind } from './toolchain.kernel.ts';
+import { LOCKFILE_NAMES } from './toolchain.kernel.ts';
 import {
 	cloneTree,
 	memoTreeHash,
@@ -195,10 +194,6 @@ export type BuildOptions = {
 	spaServed?: boolean;
 	/** A layer `fuselage platform` wrote: read here, its files left for the host to add to the bundle. */
 	platform?: string;
-	/** Guest module bundler (`vite` default, or `bun` on Bun 1.5+). */
-	bundler?: BundlerKind;
-	/** Emit an opt-in native `.norbital/guest.aot` beside `.norbital/bundle/` via `bun compile` (Bun 1.5+ only). */
-	aot?: boolean;
 } & (
 	| {
 			/** Migration mode during compilation (default `'generate'`). */
@@ -228,74 +223,10 @@ export type BuildFailure =
 	| PlatformError
 	| Schema.SchemaError
 	| ToolFailure;
-/** Compiles the bundled `guest.mjs` into an opt-in `.norbital/guest.aot` via Bun 1.5 `bun compile` outside `.norbital/bundle/`. */
-const emitGuestAot = Effect.fn('fuselage.emitGuestAot')(function* (
-	guestEntry: string,
-	outFile: string
-) {
-	const fs = yield* FileSystem.FileSystem;
-	const path = yield* Path.Path;
-	const nextFile = `${outFile}.next`;
-	yield* fs.remove(nextFile, { force: true });
-	// Compile from an isolated scratch directory so workspace `.norbital/tsconfig.json` contentMappers never block `bun compile`.
-	yield* Effect.scoped(
-		Effect.gen(function* () {
-			const workDir = yield* fs.makeTempDirectoryScoped({ prefix: 'fuselage-aot-' });
-			const staged = path.join(workDir, 'guest.mjs');
-			yield* fs.copyFile(guestEntry, staged);
-			yield* Effect.tryPromise({
-				try: (signal) =>
-					new Promise<void>((resolvePromise, rejectPromise) => {
-						execFile(
-							process.execPath,
-							[
-								'compile',
-								'--no-compile-runtime',
-								'--no-compile-function-source',
-								'--disallow-code-generation-from-strings=strict',
-								`--outfile=${nextFile}`,
-								staged
-							],
-							{ cwd: workDir, signal },
-							(error, stdout, stderr) => {
-								if (error !== null) {
-									const detail = [stdout, stderr]
-										.map((part) => part.trim())
-										.filter(Boolean)
-										.join('\n');
-									rejectPromise(
-										new Error(detail === '' ? error.message : `${error.message}\n${detail}`)
-									);
-								} else {
-									resolvePromise();
-								}
-							}
-						);
-					}),
-				catch: (cause) =>
-					new ToolFailure({
-						message: `bun compile failed for ${guestEntry}: ${cause instanceof Error ? cause.message : String(cause)}`,
-						cause
-					})
-			});
-		})
-	).pipe(
-		Effect.onError(() =>
-			fs.remove(nextFile, { force: true }).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
-		)
-	);
-	yield* fs.rename(nextFile, outFile);
-});
 const buildOnce = Effect.fn('fuselage.buildWorkspace')(function* (
 	dir: string,
 	options: BuildOptions = {}
 ) {
-	const toolchain = resolveBuildToolchain({
-		bundler: options.bundler ?? 'vite',
-		aot: options.aot ?? false,
-		isBun: 'Bun' in globalThis
-	});
-	if (!toolchain.ok) return yield* Effect.fail(new ToolFailure({ message: toolchain.message }));
 	const fs = yield* FileSystem.FileSystem,
 		path = yield* Path.Path,
 		root = yield* fs.realPath(dir);
@@ -315,9 +246,8 @@ const buildOnce = Effect.fn('fuselage.buildWorkspace')(function* (
 			: yield* compile(
 					root,
 					options.migrations === 'verify'
-						? { migrations: { kind: 'verify' }, bundler: toolchain.bundler }
+						? { migrations: { kind: 'verify' } }
 						: {
-								bundler: toolchain.bundler,
 								migrations: {
 									kind: 'generate',
 									...(options.squash === undefined ? {} : { squash: options.squash })
@@ -399,11 +329,6 @@ const buildOnce = Effect.fn('fuselage.buildWorkspace')(function* (
 	yield* fs.remove(old, { recursive: true });
 	yield* fs.remove(next, { recursive: true });
 	const bundle = path.join(norbital, 'bundle');
-	if (toolchain.emitAot) {
-		const aotOut = path.join(norbital, 'guest.aot');
-		yield* emitGuestAot(path.join(bundle, 'guest.mjs'), aotOut);
-		options.log?.(`  guest AOT → ${aotOut}`);
-	}
 	options.log?.(
 		`built ${artifact.handle} ${artifact.hash.slice(0, 12)} (schema ${artifact.schema.slice(0, 12)}) → ${bundle}`
 	);
@@ -436,26 +361,16 @@ export const buildWorkspace = (
  * mirror it under `bundle/migrations` for the sandbox collector. A published bundle owns the history it was built with.
  */
 export const generateMigrations = (
-	dir: string,
-	options: { readonly bundler?: BundlerKind } = {}
+	dir: string
 ): Effect.Effect<void, BuildFailure, FileSystem.FileSystem | Path.Path> =>
 	holdingBuild(
 		dir,
 		Effect.gen(function* () {
-			const toolchain = resolveBuildToolchain({
-				bundler: options.bundler ?? 'vite',
-				aot: false,
-				isBun: 'Bun' in globalThis
-			});
-			if (!toolchain.ok) return yield* Effect.fail(new ToolFailure({ message: toolchain.message }));
 			const fs = yield* FileSystem.FileSystem,
 				path = yield* Path.Path,
 				root = yield* fs.realPath(dir),
 				bundle = path.join(root, '.norbital', 'bundle');
-			const { errors, manifest } = yield* compile(root, {
-				bundler: toolchain.bundler,
-				migrations: { kind: 'generate' }
-			});
+			const { errors, manifest } = yield* compile(root, { migrations: { kind: 'generate' } });
 			if (errors.length > 0 || manifest === undefined)
 				return yield* Effect.fail(authorErrors(errors));
 			if (yield* fs.exists(path.join(bundle, 'artifact.json'))) return;

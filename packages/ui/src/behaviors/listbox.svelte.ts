@@ -1,5 +1,6 @@
 // Composable listbox behavior combining selection, DOM roving OR virtual (`aria-activedescendant`)
 // focus, incremental typeahead and optional query filtering — powers Select, Combobox, Command and Finder.
+import { is_composing } from './platform.svelte.js';
 import { create_roving_focus } from './roving-focus.svelte.js';
 import { create_selection, type SelectionMode } from './selection.svelte.js';
 import { create_typeahead } from './typeahead.svelte.js';
@@ -167,7 +168,7 @@ export function create_listbox<T extends ListboxItem = ListboxItem>(options: Lis
 			if (!event.defaultPrevented && allowTypeahead) typeahead.onkeydown(event);
 			return;
 		}
-		if (event.isComposing) return;
+		if (is_composing(event)) return;
 		if (event.key === 'ArrowDown') {
 			event.preventDefault();
 			stepVirtual(1);
@@ -260,10 +261,15 @@ export function create_listbox<T extends ListboxItem = ListboxItem>(options: Lis
 				onpointerdown:
 					focusMode === 'virtual'
 						? (event: PointerEvent) => {
-								event.preventDefault();
+								if (event.pointerType === 'mouse' || event.pointerType === '') {
+									event.preventDefault();
+								}
 							}
 						: undefined,
-				onpointermove: () => {
+				onpointermove: (event?: PointerEvent) => {
+					if (event !== undefined && event.pointerType !== '' && event.pointerType !== 'mouse') {
+						return;
+					}
 					if (!disabledSet.has(value) && active !== value) highlight(value);
 				},
 				onclick: (event: MouseEvent) => {

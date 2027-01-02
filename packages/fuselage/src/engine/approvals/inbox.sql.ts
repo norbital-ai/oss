@@ -2,14 +2,14 @@
 // `inbox.verify.sql.ts`.
 import type { Sql } from '@norbital-ai/host-api';
 import { sql } from '../db/sql.ts';
-import { open_sql } from './sql.ts';
+import { open_sql, REQUESTER_ACTIVE } from './sql.ts';
 
 /** The open requests, and those the actor `ref` made or decided, newest first: at most `limit`, past the request `before`. */
 export const inboxPageSql = (ref: string, before: string | null, limit: number): Sql =>
 	sql(
 		`SELECT a.id::text AS id, p.revision, a.state AS status, a.collection AS model, a.record, a.action,
 		(SELECT count(*) FROM jsonb_array_elements(a.records) r WHERE r ->> 'collection' = a.collection)::int AS rows,
-		a.requestor AS requester, a.requestor_user AS "user", a.step, a.route, a.at::text AS at,
+		a.requestor AS requester, a.requestor_user AS "user", ${REQUESTER_ACTIVE} AS requester_active, a.step, a.route, a.at::text AS at,
 		coalesce(u.name, u.email, a.requestor) AS by,
 		(SELECT e ->> 'label' FROM jsonb_array_elements(a.log) WITH ORDINALITY x(e, n) WHERE e ? 'label' ORDER BY n DESC LIMIT 1) AS label,
 		(SELECT e ->> 'summary' FROM jsonb_array_elements(a.log) WITH ORDINALITY x(e, n) WHERE e ? 'summary' ORDER BY n DESC LIMIT 1) AS summary,

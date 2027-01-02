@@ -26,6 +26,7 @@
 	import {
 		aboutOf,
 		driverIcon,
+		isSafeOAuthUrl,
 		releaseSignIn,
 		reserveSignIn,
 		sayOf,
@@ -127,8 +128,11 @@
 			: Math.max(0, Math.ceil((expiresAt - now) / 1000))
 	);
 	const oauth = $derived(c?.state !== 'error' && pairing?.kind === 'oauth' ? pairing : null);
-	const signIn = $derived(oauth?.value ?? null);
+	const signIn = $derived(
+		oauth?.value !== undefined && isSafeOAuthUrl(oauth.value) ? oauth.value : null
+	);
 	function popup(url: string): void {
+		if (!isSafeOAuthUrl(url)) return;
 		if (window.open(url, 'fuselage-oauth', 'popup,width=520,height=720') === null)
 			window.location.assign(url);
 	}

@@ -31,7 +31,6 @@ import {
 	Convert,
 	DeadlinePort,
 	Drivers,
-	Docs,
 	Files,
 	Geo,
 	Transport,
@@ -47,46 +46,6 @@ const using = <I, S, A, E>(
 const blob = { key: 'k1', bytes: 2, sha256: 'ab', mime: 'text/plain' };
 
 describe('fromAbi', () => {
-	it.effect('Docs rejects a malformed namespace through the typed failure channel', () =>
-		Effect.gen(function* () {
-			const text = new TextEncoder();
-			// the API reference is the artifact's `../docs/<file>`
-			const loaded = Docs.fromAbi({
-				list: async () => [],
-				stat: async () => null,
-				read: async (path) => {
-					const file = path.replace('../docs/', '');
-					return text.encode(
-						JSON.stringify(
-							file === 'index.json'
-								? {
-										namespaces: [
-											{
-												namespace: 'fuselage',
-												module: '@norbital-ai/fuselage',
-												summary: 'Fuselage',
-												symbols: 1
-											}
-										],
-										missing: [],
-										skills: []
-									}
-								: {
-										namespace: 'fuselage',
-										module: '@norbital-ai/fuselage',
-										summary: 'Fuselage',
-										symbols: 'bad'
-									}
-						)
-					);
-				}
-			});
-			expect(yield* Effect.flip(using(Docs, loaded, (d) => d.corpus))).toMatchObject({
-				_tag: 'FacilityFailure',
-				kind: 'invalid'
-			});
-		})
-	);
 	it.effect('Files: a call round-trips; a refusal keeps its kind', () =>
 		Effect.gen(function* () {
 			const files = Files.fromAbi({

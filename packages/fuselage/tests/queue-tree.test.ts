@@ -1,14 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RunView } from '../src/engine/runs/rows.ts';
 import type { AgentConversation } from '../src/protocol/wire.ts';
-import {
-	ancestorsOf,
-	buildQueueTree,
-	convKey,
-	flattenQueueTree,
-	runKey,
-	type QueueNode
-} from '../src/shell/runs/queue-tree.ts';
+import { ancestorsOf, buildQueueTree, convKey, runKey } from '../src/shell/runs/queue-tree.ts';
 
 const run = (
 	over: Partial<Extract<RunView, { detail: 'brief' }>> & {
@@ -151,35 +144,12 @@ describe('unified Queue causation tree', () => {
 			runKey('run-turn-1')
 		]);
 
-		// Collapsed by default: only root calls appear
-		const collapsed = flattenQueueTree(tree.roots, new Set());
-		expect(collapsed.map((row) => [row.node.key, row.depth])).toEqual([
-			[convKey('conv-root'), 0],
-			[runKey('run-embed'), 0]
-		]);
-
 		// Full ancestor chain from leaf filing-2 back to root Norbius conversation
 		expect(ancestorsOf(tree, runKey('run-filing-2')).map((n) => n.key)).toEqual([
 			convKey('conv-root'),
 			runKey('run-research-1'),
 			runKey('run-filing-1'),
 			runKey('run-research-2')
-		]);
-
-		// Searching for a deeply nested infer transcript auto-expands its full ancestor path
-		const filtered = flattenQueueTree(
-			tree.roots,
-			new Set(),
-			(n) =>
-				n.kind === 'conversation' &&
-				(n.conversation.title ?? '').includes('statutory_contribution_catalog')
-		);
-		expect(filtered.map((row) => [row.node.key, row.depth])).toEqual([
-			[convKey('conv-root'), 0],
-			[runKey('run-research-1'), 1],
-			[runKey('run-filing-1'), 2],
-			[runKey('run-research-2'), 3],
-			[convKey('conv-infer-2'), 4]
 		]);
 	});
 
@@ -243,54 +213,6 @@ describe('unified Queue causation tree', () => {
 			convKey('conv-task'),
 			convKey('conv-sub'),
 			runKey('run-effect')
-		]);
-	});
-
-	it('expands a filtered row with no matching descendants onto all its children', () => {
-		const tree = buildQueueTree(
-			[
-				run({
-					id: 'run-cron',
-					automation: 'nightly_sync',
-					cause: 'cron',
-					due_at: '2026-12-07T09:00:00Z',
-					trigger: { kind: 'system', cause: 'cron', zone: 'UTC', at: '2026-12-07T09:00:00Z' }
-				})
-			],
-			[
-				conv({
-					id: 'conv-task',
-					title: 'Reconcile ledger',
-					kind: 'task',
-					task_run: 'run-cron',
-					at: '2026-12-07T09:00:05Z'
-				}),
-				conv({
-					id: 'conv-sub',
-					title: 'Check bank rows',
-					parent: 'conv-task',
-					at: '2026-12-07T09:00:10Z'
-				})
-			]
-		);
-		const matches = (n: QueueNode) => n.kind === 'run' && n.run.automation === 'nightly_sync';
-		const rows = (expanded: readonly string[]) =>
-			flattenQueueTree(tree.roots, new Set(expanded), matches).map((row) => [
-				row.node.key,
-				row.depth,
-				row.hasChildren,
-				row.expanded
-			]);
-
-		expect(rows([])).toEqual([[runKey('run-cron'), 0, true, false]]);
-		expect(rows([runKey('run-cron')])).toEqual([
-			[runKey('run-cron'), 0, true, true],
-			[convKey('conv-task'), 1, true, false]
-		]);
-		expect(rows([runKey('run-cron'), convKey('conv-task')])).toEqual([
-			[runKey('run-cron'), 0, true, true],
-			[convKey('conv-task'), 1, true, true],
-			[convKey('conv-sub'), 2, false, false]
 		]);
 	});
 

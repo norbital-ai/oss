@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@effect/vitest';
 import * as BunCrypto from '@effect/platform-bun/BunCrypto';
 import { Effect, Option, Schema } from 'effect';
-import { memory_audit } from '../../fuselage-cli/src/test/index.ts';
+import { memory_audit } from '../../fuselage-cli/src/test/audit.ts';
 import { Audit, audit_shape } from '../src/engine/audit.ts';
 import { AuditMutation } from '../src/engine/audit-context.ts';
 import { audited } from '../src/engine/audit-operation.ts';

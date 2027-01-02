@@ -12,12 +12,21 @@ const entries: Record<
 	string,
 	{ authoring: boolean; digest: string; files: Record<string, string> }
 > = {};
+/** A skill's header alone says whom it is for: one that leaves it out would be offered to the wrong people, unnoticed. */
+const flag = (folder: string, front: string, name: 'agent' | 'authoring'): boolean => {
+	const said = new RegExp(`^${name}: (true|false)$`, 'm').exec(front)?.[1];
+	if (said === undefined)
+		throw new Error(`skills/${folder}/SKILL.md says no '${name}: true|false'.`);
+	return said === 'true';
+};
 for (const folder of readdirSync(root).sort()) {
 	const path = join(root, folder, 'SKILL.md');
 	if (!existsSync(path)) continue;
 	const text = readFileSync(path, 'utf8'),
-		front = text.split(/^---$/m)[1] ?? '';
-	if (!/^agent: true$/m.test(front)) continue;
+		front = text.split(/^---$/m)[1] ?? '',
+		agent = flag(folder, front, 'agent'),
+		authoring = flag(folder, front, 'authoring');
+	if (!agent) continue;
 	const name = /^name: (.+)$/m.exec(front)?.[1];
 	if (name === undefined || name !== folder)
 		throw new Error(`Agent skill name must match its folder: ${folder}`);
@@ -28,7 +37,7 @@ for (const folder of readdirSync(root).sort()) {
 			.map((file) => [file, readFileSync(join(root, folder, file), 'utf8')])
 	);
 	entries[name] = {
-		authoring: /^authoring: true$/m.test(front),
+		authoring,
 		digest: createHash('sha256').update(JSON.stringify(files)).digest('hex'),
 		files
 	};

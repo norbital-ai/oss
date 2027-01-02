@@ -5,7 +5,7 @@ import { parse_cron } from '@norbital-ai/fuselage/tooling';
 import { checkRules } from '../src/compiler/check/rules.ts';
 import type { EngineManifest } from '../../fuselage/src/engine/manifest.ts';
 
-const withCron = (cron: string): EngineManifest => ({
+const withCron = (cron: string, zone?: string): EngineManifest => ({
 	needs: [],
 	workspace: { tz: 'UTC', locale: 'en' },
 	models: {},
@@ -13,7 +13,13 @@ const withCron = (cron: string): EngineManifest => ({
 	exposures: {},
 	integrations: {},
 	policies: { ops: { audience: 'system', description: 'Ops', grants: {} } },
-	automations: { tick: { description: 'Ticks', on: [{ cron }], policies: ['ops'] } },
+	automations: {
+		tick: {
+			description: 'Ticks',
+			on: [{ cron, ...(zone === undefined ? {} : { zone }) }],
+			policies: ['ops']
+		}
+	},
 	apps: {},
 	custom_fields: {},
 	agent: { skills: {} }
@@ -28,5 +34,15 @@ describe('bug 27: one cron grammar for the build and the host', () => {
 			);
 			expect([cron, flagged]).toEqual([cron, Result.isFailure(parse_cron(cron))]);
 		}
+	});
+	it('takes a renamed zone by either name and refuses what is none', () => {
+		const findings = (zone: string) =>
+			checkRules(withCron('0 9 * * *', zone), { automations: ['tick'] }, (_r, n) => n).map(
+				(f) => f.message
+			);
+		for (const zone of ['Asia/Kolkata', 'Asia/Calcutta', 'Europe/Kyiv', 'Europe/Kiev'])
+			expect(findings(zone), zone).toEqual([]);
+		for (const zone of ['Asia/Nowhere', '+08:00'])
+			expect(findings(zone)).toEqual([`tick: cron zone '${zone}' is not a valid IANA time zone`]);
 	});
 });

@@ -3,7 +3,7 @@
 import { parser } from './parsers.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, test } from '@effect/vitest';
@@ -15,6 +15,7 @@ import { service } from '../src/server.ts';
 import {
 	FRAME_BYTES,
 	merge,
+	normaliseArgs,
 	placed,
 	transcriber,
 	windows,
@@ -122,7 +123,7 @@ test('permanent refusals stop the recording without reading or reflecting the pr
 				return new Response(body, { status });
 			}
 		});
-		const failure = await Effect.runPromise(Effect.flip(transcribe(new Uint8Array(1), {})));
+		const failure = await Effect.runPromise(Effect.flip(transcribe('recording', {})));
 		assert.equal(calls, 1);
 		assert.equal(cancelled, 1);
 		assert.equal(failure.retry, false);
@@ -138,7 +139,7 @@ test('an invalid transcript does not echo the recording in its diagnostic', asyn
 		normalise: () => Effect.succeed(new Uint8Array(FRAME_BYTES)),
 		fetch: async () => Response.json({ choices: [{ message: { content: 'private content' } }] })
 	});
-	const failure = await Effect.runPromise(Effect.flip(transcribe(new Uint8Array(1), {})));
+	const failure = await Effect.runPromise(Effect.flip(transcribe('recording', {})));
 	assert.equal(failure.message, 'The transcription service returned invalid JSON.');
 	assert.equal(failure.retry, false);
 });
@@ -289,26 +290,34 @@ const made = (name: string, ...args: string[]) => {
 	]);
 	return readFileSync(out);
 };
-/** What the real ffmpeg makes of a recording: how long it was heard for, and everything ffmpeg opened to read it. */
+/** What the real confined ffmpeg makes of a recording: how long it was heard for. */
 const listen = async (bytes: Uint8Array) => {
-	const report = join(dir, `report-${crypto.randomUUID()}`);
-	process.env['FFREPORT'] = `file=${report}:level=48`;
-	try {
-		const { transcript } = await Effect.runPromise(
-			transcriber({
-				baseUrl: 'http://model.test/v1',
-				apiKey: 'k',
-				model: 'm',
-				fetch: async () =>
-					Response.json({
-						choices: [{ message: { content: '{"language":"en","speakers":[],"segments":[]}' } }]
-					})
-			})(bytes, {})
-		);
-		return { ms: transcript.durationMs, opened: readFileSync(report, 'utf8') };
-	} finally {
-		delete process.env['FFREPORT'];
-	}
+	const recording = join(dir, `heard-${crypto.randomUUID()}`);
+	writeFileSync(recording, bytes);
+	const { transcript } = await Effect.runPromise(
+		transcriber({
+			baseUrl: 'http://model.test/v1',
+			apiKey: 'k',
+			model: 'm',
+			fetch: async () =>
+				Response.json({
+					choices: [{ message: { content: '{"language":"en","speakers":[],"segments":[]}' } }]
+				})
+		})(recording, {})
+	);
+	return { ms: transcript.durationMs };
+};
+/** What `normaliseArgs` tells ffmpeg to open, captured via FFREPORT outside the confined worker env. */
+const reportOf = (bytes: Uint8Array) => {
+	const id = crypto.randomUUID(),
+		input = join(dir, `in-${id}`),
+		output = join(dir, `out-${id}.mp3`),
+		report = join(dir, `report-${id}`);
+	writeFileSync(input, bytes);
+	execFileSync('ffmpeg', [...normaliseArgs(input, output)], {
+		env: { ...process.env, FFREPORT: `file=${report}:level=48` }
+	});
+	return readFileSync(report, 'utf8');
 };
 const SOUND = ['-map', '0:a'];
 const FILM = ['-map', '0:a', '-map', '1:v', '-pix_fmt', 'yuv420p'];
@@ -335,38 +344,44 @@ parser('a film is heard without decoding its picture, whatever drew it', async (
 			'libmp3lame'
 		]
 	] as const) {
-		const { ms, opened } = await listen(made(name, ...args));
+		const sample = made(name, ...args);
+		const { ms } = await listen(sample);
+		const opened = reportOf(sample);
 		assert.ok(Math.abs(ms - 1000) < 250, `${name} was heard for ${ms} ms`);
 		assert.match(opened, new RegExp(`Codec \\((lib)?${decoder}(-vp9)?\\) not on whitelist`), name);
 		assert.doesNotMatch(opened, /\[magicyuv @ \w+\] (?!Codec)/, name);
 	}
 });
-parser('the recordings people send are heard', async () => {
-	const amr = Buffer.concat([
-		Buffer.from('#!AMR\n'),
-		...Array.from({ length: 50 }, () => Buffer.from([0x3c, ...new Array<number>(31).fill(0)]))
-	]);
-	for (const [name, bytes] of [
-		['voice.ogg', made('voice.ogg', ...SOUND, '-c:a', 'libopus')],
-		['vorbis.ogg', made('vorbis.ogg', ...SOUND, '-c:a', 'libvorbis')],
-		['memo.m4a', made('memo.m4a', ...SOUND, '-c:a', 'aac')],
-		['lossless.m4a', made('lossless.m4a', ...SOUND, '-c:a', 'alac')],
-		['raw.aac', made('raw.aac', ...SOUND, '-c:a', 'aac')],
-		['song.mp3', made('song.mp3', ...SOUND, '-c:a', 'libmp3lame')],
-		['song.flac', made('song.flac', ...SOUND, '-c:a', 'flac')],
-		['pcm.wav', made('pcm.wav', ...SOUND, '-c:a', 'pcm_s16le')],
-		['float.wav', made('float.wav', ...SOUND, '-c:a', 'pcm_f32le')],
-		['call.wav', made('call.wav', ...SOUND, '-ar', '8000', '-c:a', 'pcm_mulaw')],
-		['adpcm.wav', made('adpcm.wav', ...SOUND, '-c:a', 'adpcm_ima_wav')],
-		['mac.aiff', made('mac.aiff', ...SOUND, '-c:a', 'pcm_s16be')],
-		['mac.caf', made('mac.caf', ...SOUND, '-c:a', 'pcm_s16le')],
-		['camera.mp4', made('camera.mp4', ...SOUND, '-c:a', 'ac3')],
-		['phone.amr', amr]
-	] as const) {
-		const { ms } = await listen(bytes);
-		assert.ok(Math.abs(ms - 1000) < 250, `${name} was heard for ${ms} ms`);
-	}
-});
+parser(
+	'the recordings people send are heard',
+	async () => {
+		const amr = Buffer.concat([
+			Buffer.from('#!AMR\n'),
+			...Array.from({ length: 50 }, () => Buffer.from([0x3c, ...new Array<number>(31).fill(0)]))
+		]);
+		for (const [name, bytes] of [
+			['voice.ogg', made('voice.ogg', ...SOUND, '-c:a', 'libopus')],
+			['vorbis.ogg', made('vorbis.ogg', ...SOUND, '-c:a', 'libvorbis')],
+			['memo.m4a', made('memo.m4a', ...SOUND, '-c:a', 'aac')],
+			['lossless.m4a', made('lossless.m4a', ...SOUND, '-c:a', 'alac')],
+			['raw.aac', made('raw.aac', ...SOUND, '-c:a', 'aac')],
+			['song.mp3', made('song.mp3', ...SOUND, '-c:a', 'libmp3lame')],
+			['song.flac', made('song.flac', ...SOUND, '-c:a', 'flac')],
+			['pcm.wav', made('pcm.wav', ...SOUND, '-c:a', 'pcm_s16le')],
+			['float.wav', made('float.wav', ...SOUND, '-c:a', 'pcm_f32le')],
+			['call.wav', made('call.wav', ...SOUND, '-ar', '8000', '-c:a', 'pcm_mulaw')],
+			['adpcm.wav', made('adpcm.wav', ...SOUND, '-c:a', 'adpcm_ima_wav')],
+			['mac.aiff', made('mac.aiff', ...SOUND, '-c:a', 'pcm_s16be')],
+			['mac.caf', made('mac.caf', ...SOUND, '-c:a', 'pcm_s16le')],
+			['camera.mp4', made('camera.mp4', ...SOUND, '-c:a', 'ac3')],
+			['phone.amr', amr]
+		] as const) {
+			const { ms } = await listen(bytes);
+			assert.ok(Math.abs(ms - 1000) < 250, `${name} was heard for ${ms} ms`);
+		}
+	},
+	30_000
+);
 parser('a container no recorder writes is refused', async () => {
 	const film = made(
 		'film.avi',

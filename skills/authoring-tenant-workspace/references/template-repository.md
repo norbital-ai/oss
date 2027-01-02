@@ -1,7 +1,7 @@
-# Template repository metadata
+# Template repository
 
-One directory per template at repo root:
+One directory for each template at the root of the repository:
 
-- `norbital.template.json`: `schema_version: 1`, `key` (`norbital-*` DNS handle), `name`, `description`, `industry`, `tags`, each with an optional `_zh` twin, optional `capabilities` (the framework features it shows), `visibility` (`public` | `unlisted`), generated `counts` (updated by `fuselage build`; omit in new templates; no `seed` block). Directory slug (kebab-case) and `key` (`norbital-*`) may differ — both must be unique across template repos.
-- `README.md` (and `README.zh.md` translated whole once English stabilizes): intro, operating model, `docs/` links.
-- `docs/screenshots/application.webp` (1920×1080): template card, README lead, `og:image` and picker thumbnail (separate from app `banner` assets).
+- `norbital.template.json`: `schema_version`, `key` (`norbital-*`, a DNS name), `name`, `description`, `industry`, `tags`, each with an optional `_zh` twin, optional `capabilities`, `visibility` (`public` or `unlisted`), and `counts`, which the build writes. The directory and the key may differ; both are unique across repositories.
+- `README.md`: introduction, operating model, links into `docs/`. Translate it whole into `README.zh.md` once the English is settled.
+- `docs/screenshots/application.webp`, 1920×1080: the template's card. It is not an app's `banner`.

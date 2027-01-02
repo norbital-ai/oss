@@ -40,6 +40,11 @@ it('workspace authors receive the same UI flow review and interaction craft stan
 			expect(PLATFORM_SKILLS[name]?.text, `${name} -> ${file}`).toContain(file);
 		}
 	}
+	expect(AUTHORING_SKILLS.has('mobile-native')).toBe(true);
+	expect(PLATFORM_SKILLS['mobile-native']?.files).toContain('references/checklist.md');
+	for (const name of ['product-ux', 'workspace-eval', 'engineering']) {
+		expect(PLATFORM_SKILLS[name]?.text, `${name} -> mobile-native`).toContain('mobile-native');
+	}
 	expect(AUTHORING_SKILLS.has('formal-verification')).toBe(true);
 	expect(PLATFORM_SKILLS['formal-verification']?.files).toContain(
 		'references/service-architecture.md'

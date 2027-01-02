@@ -82,9 +82,17 @@ A small label tag in a colour variant; `inline`, underlined text in that colour,
 	{href}
 	class={/* repository-health:allow UI25 -- the badge recipe is a tailwind-variants `tv()` whose literal classes live in the module script */ cn(
 		inline ? badge_text({ variant }) : badge_variants({ variant }),
+		href &&
+			(inline ? 'hit-expand active:opacity-80' : 'hit-expand overflow-visible active:opacity-80'),
 		className
 	)}
 	{...restProps}
 >
-	{@render children?.()}
+	{#if href && !inline}
+		<span class="inline-flex min-w-0 items-center gap-1 overflow-hidden"
+			>{@render children?.()}</span
+		>
+	{:else}
+		{@render children?.()}
+	{/if}
 </svelte:element>

@@ -76,8 +76,8 @@ shortcuts registered by currently mounted surfaces via `register_shortcut_scope`
 						<ul class="divide-border/60 flex flex-col divide-y">
 							{#each scope.entries as entry (`${scope.id}:${entry.keys}:${entry.label}`)}
 								<li class="flex items-center justify-between gap-3 py-1.5 text-xs">
-									<span class="text-foreground min-w-0">{entry.label}</span>
-									<span class="flex shrink-0 items-center gap-1">
+									<span class="text-foreground min-w-0 break-words">{entry.label}</span>
+									<span class="flex shrink-0 flex-wrap items-center justify-end gap-1">
 										{#each keySteps(entry.keys) as step, i (i)}
 											<kbd
 												class="border-border bg-muted text-foreground inline-flex min-w-5 items-center justify-center rounded border px-1.5 py-0.5 font-mono text-micro leading-none font-medium"

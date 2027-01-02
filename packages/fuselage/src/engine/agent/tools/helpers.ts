@@ -1,7 +1,7 @@
 import { Validator } from '@cfworker/json-schema';
 import { DateTime, Effect, Option, Result, Schema } from 'effect';
 import { FacilityFailure, pixelSize, type PortFailure, ToolView } from '@norbital-ai/host-api';
-import { sha256_hex } from '@norbital-ai/store';
+import { sha256_hex, isJsonList, isJsonObject } from '@norbital-ai/store';
 import { FOLDER_NOTES, role_at } from '../../../decl/layout.ts';
 import type { Json } from '../../../decl/values.ts';
 import { SYSTEM } from '../../../system/index.ts';
@@ -17,7 +17,6 @@ import type { Http } from '../../ports.ts';
 import { MODEL_FILES, type ToolAnswer } from '../ai.ts';
 import type { WorkspaceScope } from '../code-mode-scope.ts';
 import { localTime, size } from '../context.ts';
-import { isList, isObj } from '../json.ts';
 import type { McpTool } from '../mcp.ts';
 import type { AgentEngine as Engine } from '../index.ts';
 import { sourceLines, window } from '../ingest.ts';
@@ -233,7 +232,8 @@ export const globRegExp = (glob: string) => {
 		if (braced === ')') braces--;
 		return braced ?? GLOB[token] ?? `\\${token}`;
 	});
-	return new RegExp(`^${regex}$`);
+	// a brace left open closes at the end
+	return new RegExp(`^${regex}${')'.repeat(braces)}$`);
 };
 
 /** What a path of the tree is for: its role, said once by the first file that has it, else its folder's note. */
@@ -274,15 +274,15 @@ export const sourceTree = (files: readonly string[]): string =>
 	['/  <- cwd', ...treeLines(files, '', '', new Set())].join('\n');
 
 const deletesChild = (row: Json): boolean =>
-	isObj(row) &&
-	isObj(row['set']) &&
-	Object.values(row['set']).some((v) => isObj(v) && v['delete'] !== undefined);
+	isJsonObject(row) &&
+	isJsonObject(row['set']) &&
+	Object.values(row['set']).some((v) => isJsonObject(v) && v['delete'] !== undefined);
 const sweepingRows = (input: Json | undefined): boolean =>
-	isList(input) && (input.length > 1 || input.some(deletesChild));
+	isJsonList(input) && (input.length > 1 || input.some(deletesChild));
 const sweepingImport = (input: Json | undefined): boolean =>
-	isObj(input) &&
+	isJsonObject(input) &&
 	input['dry_run'] !== true &&
-	((isList(input['rows']) && input['rows'].length > 1) || isObj(input['prune']));
+	((isJsonList(input['rows']) && input['rows'].length > 1) || isJsonObject(input['prune']));
 
 /**
  * A write refused where no person can confirm it: a delete, a batch of more than one row, an import that prunes, or an
@@ -346,12 +346,14 @@ export function skillOf(text: string): { description: string; body: string } {
 	return { description, body: fm === null ? text : text.slice(fm[0].length) };
 }
 
-/** The built-in models an administrator reads without a grant: members, teams, invitations, connections, the workspace. */
+/** The built-in models an administrator reads without a grant: members, teams, invitations, connections, envoys and their channels, the workspace. */
 const ADMIN_READS: ReadonlySet<string> = new Set([
 	'sys_user',
 	'sys_team',
 	'sys_invitation',
 	'sys_integration',
+	'sys_envoy',
+	'sys_envoy_channel',
 	'sys_workspace'
 ]);
 

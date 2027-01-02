@@ -395,12 +395,12 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 							{...props}
 							type="button"
 							aria-label={hint}
-							class="max-sm:min-h-9 max-sm:min-w-9 grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+							class="hit-expand grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
 						>
 							<Icon icon="lucide:info" class="size-3" aria-hidden="true" />
 						</button>
 					{/snippet}
-					{#snippet content()}<p class="px-2.5 py-2 text-left text-xs text-muted-foreground">
+					{#snippet content()}<p class="text-left text-xs text-muted-foreground">
 							{hint}
 						</p>{/snippet}
 				</Tooltip>
@@ -439,7 +439,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 	>
 		<div
 			class={cn(
-				'grid min-w-0 [overflow-wrap:break-word] max-md:has-[>[data-field-control]]:[grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr))] max-md:has-[>[data-field-control]]:[&>*:not([data-field-control])]:col-span-full',
+				'grid min-w-0 [overflow-wrap:break-word] max-md:has-[>[data-field-control]]:[grid-template-columns:repeat(auto-fit,minmax(min(100%,9.5rem),1fr))] max-md:has-[>[data-field-control]]:[&>*:not([data-field-control])]:col-span-full max-md:has-[>[data-field-control]]:[&>[data-field-control]:has([data-date-input],[data-period-input],[data-time-range],[data-phone-input],[data-money-input],[data-file-field],[data-tags-input],[data-point-picker],[data-slot=input-group])]:col-span-full',
 				editing ? 'gap-3 md:gap-4' : 'gap-2 md:gap-3',
 				// the space under the heading moves with the body, so closing ends without a jump
 				titled && 'pt-2 sm:pt-3'

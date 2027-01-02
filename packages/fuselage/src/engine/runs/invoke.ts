@@ -91,6 +91,7 @@ import { mayUpdate } from '../write/act.ts';
 import { makeReadGuards } from '../write/sql.ts';
 import { chunked } from '../write/commit.ts';
 import { effectOf } from './queue.ts';
+import { settleWake } from './deadlines.ts';
 import { disabledAutomations } from './disabled.ts';
 import { given } from '../agent/json.ts';
 import { effectImages, loadInputRows } from './input.ts';
@@ -1294,9 +1295,9 @@ export const AutomationsLive = Layer.effect(
 						staged.select
 					).pipe(Effect.catchIf(scheduleConflict, () => Effect.succeed(undefined)));
 					if (!flushed) return staleSchedule;
-					if (flushed.next_due === null || stagedSchedules.some((s) => s.kind === 'cancel'))
-						yield* wake.settle(flushed.next_due);
-					else yield* wake.at(flushed.next_due);
+					if (stagedSchedules.some((s) => s.kind === 'cancel'))
+						yield* settleWake(wake, db, flushed.next_due);
+					else if (flushed.next_due !== null) yield* wake.at(flushed.next_due);
 				}
 				return { kind: 'ok' as const, output };
 			}).pipe(
@@ -1412,11 +1413,7 @@ export const AutomationsLive = Layer.effect(
 		const call = Effect.fn('Automations.call')(function* (request: AutomationRequest) {
 			const id = yield* newId;
 			return yield* Effect.acquireUseRelease(
-				Effect.sync(() => {
-					if (parking.parked) return false;
-					parking.enter(id);
-					return true;
-				}),
+				Effect.sync(() => parking.enter(id)),
 				(entered): Effect.Effect<Outcome, EngineError> =>
 					entered
 						? callBody(request).pipe(madeByCaller(request.authority, id))

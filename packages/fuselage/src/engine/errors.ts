@@ -3,7 +3,6 @@
 import { Match, Option, Schema } from 'effect';
 import { DbError, FACILITY_KINDS, Fenced } from '@norbital-ai/host-api';
 import type { AgentRefusal } from './agent/schema.ts';
-export type { AgentRefusal } from './agent/schema.ts';
 
 import { FuselageError, CODE } from '../protocol/errors.ts';
 

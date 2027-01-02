@@ -1,7 +1,8 @@
 // What a step's trace keeps of each call a script made: a clip of its arguments, how long it took and what came of it.
+import { isJsonList, isJsonObject } from '@norbital-ai/store';
 import type { Json } from '../../decl/values.ts';
 import type { ScriptTraceEntry } from '../../protocol/schema.ts';
-import { given, isList, isObj } from './json.ts';
+import { given } from './json.ts';
 
 const ARGS_CHARS = 400;
 /** A call's arguments, clipped; an empty input shows none. */
@@ -22,17 +23,17 @@ const counted = (what: Json | undefined, count: Json | undefined, units: string)
 /** What a tool's result says was done, by tool: counted from the result itself, never a script's own account. */
 const RESULT: { readonly [tool: string]: (result: Fields, input: Json) => string | undefined } = {
 	query: ({ rows, total }, input) => {
-		const model = isObj(input) ? textIn(input['model']) : undefined;
+		const model = isJsonObject(input) ? textIn(input['model']) : undefined;
 		if (model === undefined) return undefined;
 		// (one row of totals is no page)
-		if (!isList(rows)) return `${model}: totals`;
+		if (!isJsonList(rows)) return `${model}: totals`;
 		const of = typeof total === 'number' && total > rows.length ? ` of ${total}` : '';
 		return `${model}: ${rows.length}${of} ${plural(rows.length, 'row')}`;
 	},
 	act: ({ kind, records }) => {
 		const done = textIn(kind) ?? 'done';
-		const written = (isList(records) ? records : []).flatMap((record) =>
-			isObj(record) && typeof record['model'] === 'string' ? [record['model']] : []
+		const written = (isJsonList(records) ? records : []).flatMap((record) =>
+			isJsonObject(record) && typeof record['model'] === 'string' ? [record['model']] : []
 		);
 		const detail = [...Map.groupBy(written, (model) => model)].map(
 			([model, all]) => `${all.length} ${model}`
@@ -54,15 +55,16 @@ const RESULT: { readonly [tool: string]: (result: Fields, input: Json) => string
 /** What a tool that only looks something up was asked for. */
 const ASKED: { readonly [tool: string]: (input: Fields) => string | undefined } = {
 	describe_workspace: ({ names }) =>
-		(isList(names) ? names : []).filter((name) => typeof name === 'string').join(', ') || undefined,
+		(isJsonList(names) ? names : []).filter((name) => typeof name === 'string').join(', ') ||
+		undefined,
 	skill: ({ name }) => textIn(name)
 };
 const summaryOf = (tool: string, fields: Json, of: typeof RESULT, input: Json) =>
-	isObj(fields) && Object.hasOwn(of, tool) ? of[tool]?.(fields, input) : undefined;
+	isJsonObject(fields) && Object.hasOwn(of, tool) ? of[tool]?.(fields, input) : undefined;
 
 /** The error a call's result reports, in the tool's own words. */
 export const errorIn = (result: Json): string | undefined =>
-	isObj(result) ? textIn(result['error']) : undefined;
+	isJsonObject(result) ? textIn(result['error']) : undefined;
 /** What a tool call came to, in a few words from its own input and result. */
 export const summarizeCrossing = (tool: string, input: Json, result: Json): string | undefined =>
 	errorIn(result)?.slice(0, 140) ??
@@ -71,12 +73,13 @@ export const summarizeCrossing = (tool: string, input: Json, result: Json): stri
 
 /** The runs a call started (`output.ids` of its receipt), or its write queued (`runs` of what it left beside). */
 export const runsIn = (result: Json, more: Json | undefined): readonly string[] | undefined => {
-	const output = isObj(result) && result['kind'] === 'committed' ? result['output'] : undefined,
-		started = isObj(output) ? output['ids'] : undefined,
-		queued = isObj(more) ? more['runs'] : undefined;
+	const output =
+			isJsonObject(result) && result['kind'] === 'committed' ? result['output'] : undefined,
+		started = isJsonObject(output) ? output['ids'] : undefined,
+		queued = isJsonObject(more) ? more['runs'] : undefined;
 	const ids = [
-		...(isList(started) ? started : []),
-		...(isList(queued) ? queued : []).map((run) => (isObj(run) ? run['id'] : undefined))
+		...(isJsonList(started) ? started : []),
+		...(isJsonList(queued) ? queued : []).map((run) => (isJsonObject(run) ? run['id'] : undefined))
 	].filter((id) => typeof id === 'string');
 	return ids.length === 0 ? undefined : ids;
 };

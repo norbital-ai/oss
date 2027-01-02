@@ -6,6 +6,7 @@ import { STREAM_FLUSH_MS, streamFlushMs, TYPING_REFRESH_MS } from './limits.ts';
 import type { AgentStore, InsertMessageRow } from './messages.ts';
 import { NO_AI } from './models.ts';
 import { inApp, type ConversationRow, type MessageRow, type Meta } from './schema.ts';
+import { fixedReply } from './turn-context.ts';
 import { settleCommit, streamCommit } from './turn-io.sql.ts';
 import { Turn, type Step, type Streamer } from './turn-state.ts';
 
@@ -174,14 +175,15 @@ export const finalReply = Effect.fn('Agents.finalReply')(function* (
 	return row;
 });
 
-/** Answers a turn that failed, in fixed words; the workspace's log line and a member's panel name the real reason. */
+/** Answers a turn that failed, in fixed words (`FIXED`); the workspace's log line and a member's panel name the real reason. */
 export const fail = Effect.fn('Agents.fail')(function* (
 	conv: ConversationRow,
-	text: string,
+	words: string,
 	code: string,
 	detail?: string
 ) {
 	const { agent, state } = yield* Turn;
+	const text = yield* fixedReply(agent.config.engine, conv, state.as, words);
 	const row = yield* reply(
 		null,
 		{ text, toolCalls: [] },
@@ -215,7 +217,9 @@ export const halt = Effect.fnUntraced(function* (...failure: Parameters<typeof f
 export const settle = Effect.gen(function* () {
 	const { agent, id, turn, state } = yield* Turn;
 	if (yield* agent.queue.finished(id, turn)) return;
-	if ((yield* agent.store.idle(id, turn, true)) === 1) state.end();
+	if ((yield* agent.store.idle(id, turn, true)) === 0) return;
+	state.left = 'settled';
+	state.end();
 });
 
 const ending = (reply: MessageRow | null): string => {

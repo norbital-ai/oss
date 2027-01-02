@@ -90,11 +90,13 @@ export function openQueue(file: string, maxAttempts = 3, clock: () => number = D
 				(SELECT count(*) FROM job r WHERE r.state = 'running' AND r.lane = q.lane), priority, created LIMIT 1)
 			RETURNING id, request, reference`),
 		finish:
-			db.prepare(`UPDATE job SET state = ?, mime = ?, error = ?, cpu_ms = cpu_ms + ?, reference = NULL, worker = NULL, lease_until = NULL, updated = ?
+			db.prepare(`UPDATE job SET state = ?, mime = ?, error = ?, cpu_ms = cpu_ms + ?, request = '', reference = NULL, worker = NULL, lease_until = NULL, updated = ?
 			WHERE id = ? AND worker = ? AND state = 'running'`),
 		renew: db.prepare(`UPDATE job SET lease_until = ? WHERE worker = ? AND state = 'running'`),
 		recover: db.prepare(`UPDATE job SET worker = NULL, lease_until = NULL, updated = ?,
 			state = CASE WHEN attempts >= ? THEN 'failed' ELSE 'queued' END,
+			request = CASE WHEN attempts >= ? THEN '' ELSE request END,
+			reference = CASE WHEN attempts >= ? THEN NULL ELSE reference END,
 			error = CASE WHEN attempts >= ? THEN 'The conversion stopped ' || attempts || ' times before it finished.' ELSE error END
 			WHERE state = 'running' AND lease_until < ?`),
 		purge: db.prepare(
@@ -159,7 +161,7 @@ export function openQueue(file: string, maxAttempts = 3, clock: () => number = D
 		renew: (worker: string, leaseMs: number) => q.renew.run(clock() + leaseMs, worker),
 		recover: () => {
 			const now = clock();
-			q.recover.run(now, maxAttempts, maxAttempts, now);
+			q.recover.run(now, maxAttempts, maxAttempts, maxAttempts, maxAttempts, now);
 		},
 		/** Settled jobs past `before` gone: their ids, for their results on the disk. */
 		purge: (before: number) => decodePurgedRows(q.purge.all(before)).map((row) => row.id),
@@ -167,4 +169,3 @@ export function openQueue(file: string, maxAttempts = 3, clock: () => number = D
 		close: () => db.close()
 	};
 }
-export type Queue = ReturnType<typeof openQueue>;

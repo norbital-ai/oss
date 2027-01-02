@@ -51,13 +51,6 @@ export type QueueNode =
 			readonly descendantCount: number;
 	  };
 
-export type FlatQueueRow = {
-	readonly node: QueueNode;
-	readonly depth: number;
-	readonly expanded: boolean;
-	readonly hasChildren: boolean;
-};
-
 export type QueueTree = {
 	readonly roots: readonly QueueNode[];
 	readonly byKey: ReadonlyMap<string, QueueNode>;
@@ -307,58 +300,4 @@ export function ancestorsOf(tree: QueueTree, key: string): readonly QueueNode[] 
 		current = node.parentKey;
 	}
 	return chain;
-}
-
-/**
- * Flattens visible rows for rendering.
- * When `matches` is provided, a subtree stays visible if the node itself or any descendant matches, and ancestors of
- * matching descendants are auto-expanded so caller context is never lost. Expanding a node none of whose descendants
- * match lists all its children, unfiltered.
- */
-export function flattenQueueTree(
-	roots: readonly QueueNode[],
-	expanded: ReadonlySet<string>,
-	matches?: (node: QueueNode) => boolean
-): readonly FlatQueueRow[] {
-	const out: FlatQueueRow[] = [];
-	const walk = (nodes: readonly QueueNode[], depth: number) => {
-		for (const node of nodes) {
-			const hasChildren = node.children.length > 0;
-			const isExpanded = hasChildren && expanded.has(node.key);
-			out.push({ node, depth, expanded: isExpanded, hasChildren });
-			if (isExpanded) walk(node.children, depth + 1);
-		}
-	};
-	if (matches === undefined) {
-		walk(roots, 0);
-		return out;
-	}
-
-	const keep = new Map<string, { self: boolean; descendant: boolean }>();
-	const evaluate = (node: QueueNode): { self: boolean; descendant: boolean } => {
-		const self = matches(node);
-		let descendant = false;
-		for (const child of node.children) {
-			const c = evaluate(child);
-			if (c.self || c.descendant) descendant = true;
-		}
-		const entry = { self, descendant };
-		keep.set(node.key, entry);
-		return entry;
-	};
-	for (const root of roots) evaluate(root);
-
-	const walkFiltered = (nodes: readonly QueueNode[], depth: number) => {
-		for (const node of nodes) {
-			const k = keep.get(node.key);
-			if (k === undefined || (!k.self && !k.descendant)) continue;
-			const hasChildren = node.children.length > 0;
-			const isExpanded = k.descendant || (hasChildren && expanded.has(node.key));
-			out.push({ node, depth, expanded: isExpanded, hasChildren });
-			if (k.descendant) walkFiltered(node.children, depth + 1);
-			else if (isExpanded) walk(node.children, depth + 1);
-		}
-	};
-	walkFiltered(roots, 0);
-	return out;
 }

@@ -1,15 +1,18 @@
 // What reaches a conversation, its parent and its person between turns: late job lines, a sub-agent's report, the run that
 // carries a turn, the end of a run nobody here watches, and what a dead host left behind.
+import { isJsonObject } from '@norbital-ai/store';
 import { Port, type TaskEnd } from '@norbital-ai/host-api';
 import { Effect, FiberSet, PubSub, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import type { NoticeI18n } from '../../protocol/schema.ts';
 import type { EngineError } from '../errors.ts';
+import type { TurnVia } from '../services.ts';
 import { makeCommit } from './commit.ts';
 import type { AgentConfig } from './config.ts';
 import { TurnInput } from './conversation.ts';
-import { given, isObj } from './json.ts';
+import { given } from './json.ts';
+import { asks, hearsOf, runComesTo, stateOf, unwatched, type Left } from './lifecycle.kernel.ts';
 import {
 	answeredSql,
 	consumeNoticesSql,
@@ -21,13 +24,14 @@ import {
 	standInChain,
 	unreportedSql
 } from './lifecycle.sql.ts';
+import { runJobsSql } from './messages.sql.ts';
 import { FIXED } from './replies.ts';
 import { TASK, type As, type MessageRow } from './schema.ts';
 import type { JobLine } from './tools/jobs.ts';
-import { readMessages } from './turn-context.ts';
+import { fixedReply, newestSender, readMessages } from './turn-context.ts';
 import type { RunningTurns } from './running-turns.ts';
 import type { AgentRuntime } from './turn-state.ts';
-import { TURN_RUN } from './turns.ts';
+import { TURN_RUN, viaOf } from './turns.ts';
 
 type LifecycleDeps = Pick<
 	AgentRuntime,
@@ -44,15 +48,6 @@ const ENDED = {
 	completed: 'Background task completed'
 } as const satisfies Record<TaskEnd['state'], string>;
 
-const asks = (reply: MessageRow | null): boolean =>
-	reply?.meta?.tag === 'reply' && reply.meta.asked === true;
-/** OpenCode's background `task` states; a question, confirmation pause, and a stop are ours. A turn that left no reply failed. */
-const stateOf = (reply: MessageRow | null, held: boolean, stopped: boolean): TaskEnd['state'] => {
-	if (stopped) return 'cancelled';
-	if (held) return 'confirm';
-	if (asks(reply)) return 'question';
-	return reply === null || reply.meta?.tag === 'failed' ? 'error' : 'completed';
-};
 /** What a confirmation card holds, by name. */
 const heldName = ({ meta }: MessageRow): string =>
 	meta?.tag === 'confirm' ? (meta.inner ?? meta.call).name : '';
@@ -154,18 +149,21 @@ const EndedRun = Schema.Struct({
 	conversation: Schema.String
 });
 
+/** The record of a job that followed runs. */
+const RunJob = Schema.Struct({ id: Schema.String, runs: Schema.Array(Schema.String) });
+
 const turnInput = Schema.decodeUnknownEffect(TurnInput, { onExcessProperty: 'error' });
 const idsOf = (row: unknown): readonly string[] =>
-	isObj(row) && typeof row['id'] === 'string' ? [row['id']] : [];
+	isJsonObject(row) && typeof row['id'] === 'string' ? [row['id']] : [];
 
 export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 	const { config, store, detached, watched, reports, turning, kick, drain } = deps;
-	const { db, live, announce } = config.engine;
-	const commit = makeCommit({ db, publish: live.publish, announce });
+	const { db, live, wake } = config.engine;
+	const commit = makeCommit({ db, publish: live.publish, announce: wake.at });
 
 	const steer = (conversation: string, as: As | null, lines: readonly JobLine[]) =>
 		Effect.gen(function* () {
-			for (const line of lines) yield* store.queuedNote(conversation, as, line.text, line.meta);
+			for (const line of lines) yield* store.queueJob(conversation, as, line);
 			yield* FiberSet.run(detached, kick(conversation));
 		}).pipe(Effect.ignoreCause({ log: 'Warn' }));
 
@@ -187,22 +185,23 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 	 * A sub-agent's turn ended (its answer, a question for its parent, a failure or a stop): its report lands in the parent
 	 * conversation as a queued input from the same sender, which a running parent turn claims at its next step and an idle
 	 * parent runs a turn on. The sub-agent runs detached, so the parent can answer the person and finish meanwhile. A stop
-	 * is reported by whoever stopped the turn (`stopped`), wherever the turn ran; the stopped turn's own end says nothing.
+	 * is reported by whoever stopped the turn, wherever the turn ran; the stopped turn's own end says nothing, and one that
+	 * settled before the stop is reported as it ended.
 	 */
 	const reportUp = Effect.fn('Agents.reportUp')(function* (
 		child: string,
 		reply: MessageRow | null,
-		stopped: boolean = false
+		left: Left
 	) {
 		const { parent, kind, status, title } = yield* store.conversation(child);
-		if (parent === null && kind !== TASK) return;
-		if (status === 'running' || (status === 'stopped') !== stopped) return;
+		const hearer = hearsOf({ parent, task: kind === TASK, status }, left);
+		if (hearer._tag === 'Nobody') return;
 		const rows = yield* readMessages(db, reportedSql(child));
 		const as = rows.find((r) => r.role === 'user')?.as ?? null,
 			held = rows.find((r) => r.role === 'tool');
-		const state = stateOf(reply, held !== undefined, stopped),
+		const state = stateOf(reply, held !== undefined, status === 'stopped'),
 			said = reply?.text ?? '';
-		if (parent === null) {
+		if (hearer._tag === 'Starter') {
 			// a system agent's task has no parent conversation: its starter hears the end through the host
 			if (as === null || !('run' in as)) return;
 			const text = held === undefined ? said : heldName(held);
@@ -210,7 +209,7 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 		}
 		const text = reportText(child, state, title ?? '', held === undefined ? said : waitsFor(held));
 		yield* store.insert({
-			conversation: parent,
+			conversation: hearer.parent,
 			role: 'user',
 			content: { text },
 			text,
@@ -227,8 +226,8 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 				})
 			}
 		});
-		yield* PubSub.publish(reports, parent);
-		yield* FiberSet.run(detached, kick(parent));
+		yield* PubSub.publish(reports, hearer.parent);
+		yield* FiberSet.run(detached, kick(hearer.parent));
 	});
 
 	/**
@@ -263,8 +262,14 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 
 	/** Turns that died with their host: each says so, and a sub-agent's parent hears it. */
 	const gaveUp = Effect.fnUntraced(function* (conversations: readonly string[]) {
-		const text = FIXED.unreported;
 		for (const conversation of conversations) {
+			const [asked] = yield* newestSender(db, conversation, null);
+			const text = yield* fixedReply(
+				config.engine,
+				yield* store.conversation(conversation),
+				asked?.as ?? null,
+				FIXED.unreported
+			);
 			const row = yield* store.insert({
 				conversation,
 				role: 'assistant',
@@ -272,7 +277,7 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 				text,
 				meta: { tag: 'failed', code: 'gaveUp' }
 			});
-			yield* reportUp(conversation, row).pipe(Effect.ignoreCause({ log: 'Warn' }));
+			yield* reportUp(conversation, row, 'settled').pipe(Effect.ignoreCause({ log: 'Warn' }));
 			yield* notifyDone(conversation, row).pipe(Effect.ignoreCause({ log: 'Warn' }));
 		}
 	});
@@ -290,12 +295,14 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 	 * failed for good, with no turn running here, releases its conversation and reports it now, not at the next boot.
 	 */
 	const runsEnded = Effect.fn('Agents.runsEnded')(function* (ids: readonly string[]) {
-		const unwatched = ids.filter((id) => !watched.delete(id));
-		if (unwatched.length === 0) return;
-		const ended = yield* db.rows(EndedRun, endedRunsSql(unwatched));
-		const turns = ended.filter((run) => run.automation === TURN_RUN && !turning(run.conversation));
+		const ours = unwatched(watched, ids);
+		if (ours.length === 0) return;
+		const { 'gives up': turns = [], note: runs = [] } = Object.groupBy(
+			yield* db.rows(EndedRun, endedRunsSql(ours)),
+			({ automation, conversation }) =>
+				runComesTo(automation === TURN_RUN ? 'a turn' : 'other', turning(conversation))
+		);
 		yield* gaveUp(yield* released(turns));
-		const runs = ended.filter((run) => run.automation !== TURN_RUN);
 		for (const { id, automation, state, error, conversation } of runs) {
 			const why = error === null ? '' : `: ${error}`;
 			const text = `[run ${id} ${state}] automation ${automation}${why}`;
@@ -304,10 +311,20 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 		}
 	});
 
+	/**
+	 * The runs that a dead host's jobs followed: the end of each that had ended is told now, once, for nobody here hears of
+	 * it again. Any other's is told as it ends, like that of every run nobody watches.
+	 */
+	const runJobsDied = Effect.gen(function* () {
+		const left = yield* db.rows(RunJob, runJobsSql());
+		yield* runsEnded(left.flatMap(({ runs }) => runs));
+		for (const { id } of left) yield* store.dropJob(id);
+	}).pipe(Effect.ignoreCause({ log: 'Warn' }));
+
 	/** The `agent.turn` run: the turn it names, or, while one runs here, another run to stand behind that one. */
 	const turnRun = Effect.fn('Agents.turnRun')(function* (
 		input: Json,
-		run: (conversation: string, envoy: boolean) => Effect.Effect<{ ran: boolean }, EngineError>
+		run: (conversation: string, via: TurnVia) => Effect.Effect<{ ran: boolean }, EngineError>
 	) {
 		const { conversation: id } = yield* turnInput(input).pipe(
 			Effect.mapError((error) =>
@@ -321,8 +338,7 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 		);
 		const conv = yield* store.maybeConversation(id);
 		if (conv === null) return { conversation: id, gone: true };
-		if ((yield* run(id, conv.envoy !== null && conv.integration !== null)).ran)
-			return { conversation: id, ran: true };
+		if ((yield* run(id, viaOf(conv))).ran) return { conversation: id, ran: true };
 		if (!turning(id)) {
 			// a card it left waits for the person: the conversation is not running, and their answer starts its next turn
 			yield* store.convChanged(settleSql(id, conv.lease_turn ?? null));
@@ -333,5 +349,5 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 		return { conversation: id, running: true };
 	});
 
-	return { steer, resumeSettled, reportUp, notifyDone, gaveUp, runsEnded, turnRun };
+	return { steer, resumeSettled, reportUp, notifyDone, gaveUp, runsEnded, runJobsDied, turnRun };
 };

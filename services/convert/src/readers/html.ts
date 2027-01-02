@@ -1,6 +1,6 @@
 // HTML by parse5, the WHATWG parser: only the allowed elements survive, `data:` images become image files, remote ones go.
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
-import { escape, inline, type Block, type Cell, type Images } from '../blocks.ts';
+import { escape, inline, picture, type Block, type Cell, type Images } from '../blocks.ts';
 
 type Node5 = DefaultTreeAdapterMap['childNode'];
 const DROP = new Set([
@@ -146,15 +146,16 @@ export function html(source: string, images: Images): Block[] {
 				const data = m?.[2];
 				if (mime !== undefined && data !== undefined) {
 					flush();
-					out.push({
-						t: 'img',
-						src: images.add(Buffer.from(data, 'base64'), mime.toLowerCase()),
-						alt: attr(n, 'alt') ?? ''
-					});
+					out.push(
+						picture(
+							images.add(Buffer.from(data, 'base64'), mime.toLowerCase()),
+							attr(n, 'alt') ?? ''
+						)
+					);
 				}
 			} else {
 				flush();
-				out.push(...flow(n.childNodes));
+				for (const block of flow(n.childNodes)) out.push(block);
 			}
 		}
 		flush();

@@ -10,7 +10,8 @@ import {
 	manifestAccess,
 	resolvePolicyExtends,
 	size_bytes,
-	stateField
+	stateField,
+	writeReach
 } from '@norbital-ai/fuselage/engine';
 import type { EngineManifest, GrantData } from '@norbital-ai/fuselage/engine';
 import {
@@ -744,20 +745,44 @@ function layerRules({ m, at }: RuleContext): void {
 }
 
 /**
- * The models a holder of `policies` may update, delete or erase but never reach: a write targets only the rows read by a
- * policy that itself grants the verb, so a holder whose granting policies hold no query of the model reaches none.
+ * The scopes on `c` whose rows a holder of `policies` may change by `verb`, as the engine takes them (`writeReach`);
+ * `undefined`: none of the policies, nor one they extend, grants it.
  */
+const writeScopes = (
+	m: EngineManifest,
+	policies: readonly string[],
+	c: string,
+	verb: 'update' | 'delete' | 'erase'
+): readonly unknown[] | undefined => {
+	const held = resolvePolicyExtends(policies, m.policies).map((policy) => ({
+		policy,
+		grant: m.policies[policy]?.grants[c] ?? {}
+	}));
+	const writers = held
+		.filter(({ grant }) => grant[verb] !== undefined)
+		.map(({ policy }) => ({
+			policy,
+			inherits: resolvePolicyExtends([policy], m.policies).slice(1)
+		}));
+	if (writers.length === 0) return undefined;
+	const reads = held.flatMap(({ policy, grant }) =>
+		grantedQueries(grant).map(([query, read]) => ({ policy, query, where: read.scopes?.[c] }))
+	);
+	return writeReach(reads, writers).map(({ where }) => where);
+};
+
+/** The models a holder of `policies` may update, delete or erase but never reach: no policy that grants it reads them. */
 const blindWrites = (m: EngineManifest, policies: readonly string[]): readonly string[] => {
 	const out: string[] = [];
-	const grants = policies.flatMap((p) => Object.entries(m.policies[p]?.grants ?? {}));
-	for (const model of new Set(grants.map(([c]) => c)))
-		for (const verb of ['update', 'delete', 'erase'] as const) {
-			const granting = grants.filter(([c, g]) => c === model && g[verb] !== undefined);
-			if (granting.length > 0 && granting.every(([, g]) => grantedQueries(g).length === 0))
+	const models = resolvePolicyExtends(policies, m.policies).flatMap((p) =>
+		Object.keys(m.policies[p]?.grants ?? {})
+	);
+	for (const model of new Set(models))
+		for (const verb of ['update', 'delete', 'erase'] as const)
+			if (writeScopes(m, policies, model, verb)?.length === 0)
 				out.push(
 					`${verb} of ${model} is granted, but no policy that grants it reads ${model}; the write reaches no row`
 				);
-		}
 	return out;
 };
 
@@ -782,27 +807,10 @@ const narrowerRootThan = (
 	);
 };
 
-/** Whether a lock's `where` unconditionally matches every row in `stateValue` (depends only on `stateField`). */
-const lockAppliesUnconditionallyToState = (
-	lockWhere: unknown,
-	stateName: string,
-	stateValue: string
-): boolean => {
-	if (!Predicate.isObject(lockWhere)) return false;
-	const keys = Object.keys(lockWhere);
-	if (keys.length === 0) return true;
-	if (keys.length === 1 && keys[0] === stateName) {
-		const cond = lockWhere[stateName];
-		if (cond === stateValue) return true;
-		if (Predicate.isObject(cond)) {
-			if (cond['eq'] === stateValue) return true;
-			if (Array.isArray(cond['in']) && cond['in'].includes(stateValue)) return true;
-			if (typeof cond['neq'] === 'string' && cond['neq'] !== stateValue) return true;
-			if (Array.isArray(cond['not_in']) && !cond['not_in'].includes(stateValue)) return true;
-		}
-	}
-	return false;
-};
+/** Whether a lock holds of every row in `stateValue`: no row in that state is outside its `where`. */
+const lockHoldsInState = (lockWhere: unknown, stateName: string, stateValue: string): boolean =>
+	!hasNonEmptyWhere(lockWhere) ||
+	predicatesDisjoint({ [stateName]: { eq: stateValue } }, { not: lockWhere });
 
 /**
  * A grant that cannot work: undeclared moves, disjoint write/read scopes, unreachable moves, locked write fields,
@@ -880,24 +888,21 @@ function grantRules({ m, at }: RuleContext): void {
 					`${c}: grants update/delete/erase without any query of ${c}; add queries so the write can reach rows`
 				);
 
-			// access/disjoint-write-scope: every granted query's scope is statically disjoint from update.where / delete.where
-			if (queries.length > 0) {
-				for (const verb of ['update', 'delete'] as const) {
-					const writeWhere = g[verb]?.where;
-					if (!hasNonEmptyWhere(writeWhere)) continue;
-					const allDisjoint = queries.every(([, read]) => {
-						const qWhere = read.scopes?.[c];
-						return hasNonEmptyWhere(qWhere) && predicatesDisjoint(qWhere, writeWhere);
-					});
-					if (allDisjoint) {
-						at(
-							'access/disjoint-write-scope',
-							'policy',
-							p,
-							`${c}: ${verb}.where is statically disjoint from every query scope this policy grants on ${c}`
-						);
-					}
-				}
+			// access/disjoint-write-scope: every scope the write reaches is statically disjoint from update.where / delete.where
+			for (const verb of ['update', 'delete'] as const) {
+				const writeWhere = g[verb]?.where;
+				if (!hasNonEmptyWhere(writeWhere)) continue;
+				const scopes = writeScopes(m, [p], c, verb) ?? [];
+				if (
+					scopes.length > 0 &&
+					scopes.every((scope) => hasNonEmptyWhere(scope) && predicatesDisjoint(scope, writeWhere))
+				)
+					at(
+						'access/disjoint-write-scope',
+						'policy',
+						p,
+						`${c}: ${verb}.where is statically disjoint from every query scope this ${verb} reaches on ${c} ('default', its own or extended; its other queries only where it has no 'default')`
+					);
 			}
 
 			// access/mixed-query-scope: a policy restricts default or an actor-scoped query while another unscoped
@@ -948,7 +953,7 @@ function grantRules({ m, at }: RuleContext): void {
 						permitted.every((s) =>
 							locks.some(
 								(lock) =>
-									lockAppliesUnconditionallyToState(lock.where, state.name, s) &&
+									lockHoldsInState(lock.where, state.name, s) &&
 									nonStateCols.every((col) => !(lock.except ?? []).includes(col))
 							)
 						)
@@ -1754,6 +1759,14 @@ function kioskRules({ m, bodies, at }: RuleContext): void {
 				at('kiosk/policy', 'app', kiosk, `policies: there is no policy '${p}'`);
 		if (Object.keys(s.pages ?? {}).length === 0)
 			at('kiosk/pages', 'app', kiosk, 'a kiosk has at least one page');
+		for (const [page, { policies }] of Object.entries(s.pages))
+			if (policies !== undefined)
+				at(
+					'kiosk/page-policy',
+					'app',
+					kiosk,
+					`page '${page}' declares policies; a kiosk's pages open to the kiosk's own policies`
+				);
 		// A kiosk's authority is fixed and always on: its policies admit no open-ended grant. Every query it reads
 		// lists its fields (a narrow one; its history shows the same), every create and update lists its
 		// fields, and nothing deletes.

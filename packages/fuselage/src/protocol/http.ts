@@ -54,18 +54,20 @@ import {
 	decode_acts,
 	startCharge
 } from '../engine/callables/index.ts';
-import {
-	AgentBackground,
-	agentCallables,
-	conversationFor,
-	type AgentCallables
-} from '../engine/agent/callables.ts';
+import { agentCallables, conversationFor, type AgentCallables } from '../engine/agent/callables.ts';
 import { isStaff } from '../engine/agent/schema.ts';
 import { transcriptRow } from '../engine/agent/transcript-row.ts';
 import { mcpServers } from '../engine/agent/mcp.ts';
-import { agentSettings, allowedModel, spent, translationSpent } from '../engine/agent/settings.ts';
+import {
+	agentSettings,
+	allowedModel,
+	SpendActor,
+	spent,
+	translationSpent
+} from '../engine/agent/settings.ts';
 import { previewPdf } from '../engine/facilities.ts';
 import { translatedModels } from '../engine/runs/translation.ts';
+import { REFUSED_WAIT_SECONDS } from '../engine/live/connections.kernel.ts';
 import { lower_read, readableBy, viewRows } from '../engine/query/engine.ts';
 import { grantedArms, queriesOf, readsAny } from '../engine/access/authority.ts';
 import { client_contract } from '../engine/access/operation-outputs.ts';
@@ -140,7 +142,6 @@ export class AgentTurns extends Context.Service<
 	AgentTurns,
 	{
 		readonly start: (turn: Effect.Effect<unknown, EngineError>) => Effect.Effect<void>;
-		readonly settled: Effect.Effect<void>;
 	}
 >()('fuselage/AgentTurns') {
 	static readonly layer = Layer.effect(
@@ -151,8 +152,7 @@ export class AgentTurns extends Context.Service<
 				start: (turn: Effect.Effect<unknown, EngineError>) =>
 					FiberSet.run(turns, turn.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)).pipe(
 						Effect.asVoid
-					),
-				settled: FiberSet.awaitEmpty(turns)
+					)
 			};
 		})
 	);
@@ -162,9 +162,7 @@ export class AgentCallTable extends Context.Service<AgentCallTable, AgentCallabl
 ) {
 	static readonly layer = Layer.effect(
 		AgentCallTable,
-		Effect.flatMap(AgentTurns, (turns) =>
-			agentCallables.pipe(Effect.provideService(AgentBackground, { start: turns.start }))
-		)
+		Effect.flatMap(AgentTurns, ({ start }) => agentCallables(start))
 	);
 }
 const errorJson = (
@@ -181,6 +179,11 @@ const errorJson = (
 /** Every `rate_limited` refusal on the wire: one message and `Retry-After`. */
 export const rateLimitedResponse = (retryAfter: number) =>
 	errorJson('rate_limited', RATE_LIMITED, 429, { 'retry-after': String(retryAfter) });
+/** As many pages are open as a generation serves (`LIVE.maxConnections`): they go on, and this one asks again later. */
+const noRoom = () =>
+	errorJson('unavailable', 'This workspace serves no more open pages now.', 503, {
+		'retry-after': String(REFUSED_WAIT_SECONDS)
+	});
 export const requestUrl = (request: HttpServerRequest.HttpServerRequest) =>
 	new URL(request.url, 'http://fuselage.local');
 export const header = (request: HttpServerRequest.HttpServerRequest, name: string) =>
@@ -1015,7 +1018,8 @@ export const FuselageRoutes = {
 			_request: HttpServerRequest.HttpServerRequest,
 			authority: Authority
 		) {
-			return sseResponse((yield* Live).connect(authority));
+			const live = yield* Live;
+			return (yield* live.room) ? sseResponse(live.connect(authority)) : noRoom();
 		})
 	},
 	[`GET ${PATHS.notices}` as const]: {
@@ -1024,8 +1028,9 @@ export const FuselageRoutes = {
 			request: HttpServerRequest.HttpServerRequest,
 			authority: Authority
 		) {
-			const read = yield* lower(authority, { m: 'inbox', a: [] }),
-				live = yield* Live;
+			const live = yield* Live;
+			if (!(yield* live.room)) return noRoom();
+			const read = yield* lower(authority, { m: 'inbox', a: [] });
 			const since = Date.parse(
 				header(request, 'Last-Event-ID') ?? requestUrl(request).searchParams.get('since') ?? ''
 			);
@@ -1261,6 +1266,16 @@ export const FuselageRoutes = {
 			request: HttpServerRequest.HttpServerRequest,
 			authority: Authority
 		) {
+			if (
+				authority.actor.kind !== 'member' ||
+				authority.actor.external ||
+				authority.kiosk !== undefined ||
+				authority.render === true
+			)
+				return yield* Effect.fail(
+					forbidden('Only internal workspace members may describe filters.')
+				);
+			const member = authority.actor.id;
 			const b = yield* bindings;
 			const limits = yield* RateLimits,
 				charges = charges_for(authority, ['agent'], individual(authority)),
@@ -1279,11 +1294,13 @@ export const FuselageRoutes = {
 							authority,
 							bindings: b,
 							...(body.fields === undefined ? {} : { localFields: body.fields }),
+							...(body.locale === undefined ? {} : { page: body.locale }),
 							onStep: (step) => {
 								Queue.offerUnsafe(queue, { t: 'step', step });
 							}
 						})
 						.pipe(
+							Effect.provideService(SpendActor, { member, policies: authority.policies }),
 							Effect.catch((error) => {
 								const code = error instanceof FuselageError ? error.code : 'internal';
 								const log =

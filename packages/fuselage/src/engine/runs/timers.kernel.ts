@@ -38,6 +38,10 @@ const INSTANT_OFFSET_RE = /^(-?\d+)(s|min|h|d)$/;
 const PERIOD_RE = /^([1-9]\d{0,2})(d|w|mo|y)$/;
 const GRAIN_RE = /^([1-9]\d{0,2})(s|min|h)$/;
 const EXACT_FLOOR_MS = 1_000;
+const MINUTE_MS = 60_000,
+	DAY_MS = 86_400_000;
+/** How far ahead a cron is looked for: a 29 February is at most this far, but for the years around 2100. */
+const CRON_SEARCH_MS = 4 * 366 * DAY_MS;
 
 const PG_UNIT: Readonly<Record<string, string>> = {
 	s: 'seconds',
@@ -120,7 +124,7 @@ export function parseCronPart(
 			const dash = rangeStr.indexOf('-');
 			if (dash < 0) {
 				lo = Number(rangeStr);
-				hi = stepStr === undefined ? lo : max;
+				hi = stepStr === undefined ? lo : wrap7 ? 7 : max;
 			} else {
 				lo = Number(rangeStr.slice(0, dash));
 				hi = Number(rangeStr.slice(dash + 1));
@@ -149,19 +153,19 @@ export function isCronSlotReusable(
 	return knownFrom <= afterMs && afterMs < knownSlotMs;
 }
 
-/** Standard Vixie cron day-of-month / day-of-week matching rule (OR when both are constrained, AND otherwise). */
+/**
+ * Standard Vixie cron day-of-month / day-of-week matching rule: a day is in both where either part starts with a star
+ * (`*`, a step of it too), else in either one.
+ */
 export function cronDayMatches(
-	domWild: boolean,
-	dowWild: boolean,
+	domStar: boolean,
+	dowStar: boolean,
 	doms: ReadonlySet<number>,
 	dows: ReadonlySet<number>,
 	day: number,
 	dow: number
 ): boolean {
-	if (domWild && dowWild) return true;
-	if (domWild) return dows.has(dow);
-	if (dowWild) return doms.has(day);
-	return doms.has(day) || dows.has(dow);
+	return domStar || dowStar ? doms.has(day) && dows.has(dow) : doms.has(day) || dows.has(dow);
 }
 
 /** Conservative positive forward step (in ms) for cron search that never skips across a DST boundary or matching minute. */
@@ -184,6 +188,95 @@ export function cronAdvanceStepMs(
 		return min < 25 ? (25 - min) * 60_000 : 60_000;
 	}
 	return minOk ? 0 : 60_000;
+}
+
+/** The five parts of a cron, read. */
+type CronParts = Readonly<{
+	readonly mins: ReadonlySet<number>;
+	readonly hrs: ReadonlySet<number>;
+	readonly doms: ReadonlySet<number>;
+	readonly mons: ReadonlySet<number>;
+	readonly dows: ReadonlySet<number>;
+	/** Whether the part starts with a star: an hour that does names an interval, not a time of day. */
+	readonly hourStar: boolean;
+	readonly domStar: boolean;
+	readonly dowStar: boolean;
+}>;
+
+/** Reads a cron's five parts (`undefined`: not five, or one is no part of a cron). */
+export function parseCronParts(fields: string): CronParts | undefined {
+	const [minute, hour, dom, month, dow, ...more] = fields.trim().split(/\s+/);
+	if (
+		minute === undefined ||
+		hour === undefined ||
+		dom === undefined ||
+		month === undefined ||
+		dow === undefined ||
+		more.length > 0
+	)
+		return undefined;
+	const mins = parseCronPart(minute, 0, 59, false);
+	const hrs = parseCronPart(hour, 0, 23, false);
+	const doms = parseCronPart(dom, 1, 31, false);
+	const mons = parseCronPart(month, 1, 12, false);
+	const dows = parseCronPart(dow, 0, 6, true);
+	return mins && hrs && doms && mons && dows
+		? {
+				mins,
+				hrs,
+				doms,
+				mons,
+				dows,
+				hourStar: hour.startsWith('*'),
+				domStar: dom.startsWith('*'),
+				dowStar: dow.startsWith('*')
+			}
+		: undefined;
+}
+
+/**
+ * The local times an instant stands for, each a number of ms that reads as that time in UTC. A time the clock skips falls
+ * as long after the change as it was to come after it, beside the time the clock then shows. A time it repeats is the
+ * first of the two alone, so the second stands for none, except in an `interval`, which would be silent for that long.
+ */
+function localTimes(
+	at: number,
+	aheadMs: (at: number) => number,
+	interval: boolean
+): readonly number[] {
+	const ahead = aheadMs(at),
+		change = ahead - aheadMs(at - DAY_MS);
+	if (change > 0 && aheadMs(at - change) < ahead) return [at + ahead, at + ahead - change];
+	if (!interval && change < 0 && aheadMs(at + change) > ahead) return [];
+	return [at + ahead];
+}
+
+/**
+ * The first whole minute after `afterMs` that a cron names in a zone whose clock is `aheadMs(at)` ahead of UTC at the
+ * instant `at`; `undefined` for one that names none (`0 0 31 2 *`).
+ */
+export function nextCronMs(
+	cron: CronParts,
+	afterMs: number,
+	aheadMs: (at: number) => number
+): number | undefined {
+	let at = Math.floor(afterMs / MINUTE_MS) * MINUTE_MS + MINUTE_MS;
+	const limit = at + CRON_SEARCH_MS;
+	while (at <= limit) {
+		const steps = localTimes(at, aheadMs, cron.hourStar).map((ms) => {
+			const local = new Date(ms);
+			const [day, hr, min] = [local.getUTCDate(), local.getUTCHours(), local.getUTCMinutes()];
+			const monOk = cron.mons.has(local.getUTCMonth() + 1);
+			const dayOk =
+				monOk &&
+				cronDayMatches(cron.domStar, cron.dowStar, cron.doms, cron.dows, day, local.getUTCDay());
+			return cronAdvanceStepMs(monOk, dayOk, cron.hrs.has(hr), cron.mins.has(min), day, hr, min);
+		});
+		const step = steps.length === 0 ? MINUTE_MS : Math.min(...steps);
+		if (step === 0) return at;
+		at += step;
+	}
+	return undefined;
 }
 
 /** Schedule due timestamp: rounded up to `grainSeconds` (or 1s resolution when `0`), clamped at `>= nowMs`. */
