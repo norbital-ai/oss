@@ -1,6 +1,6 @@
 // Shared Vitest runner for colocated platform kernel TLA+ specifications (`src/**/*.verify.tla.ts`).
 import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
 	describe as defaultDescribe,
@@ -37,8 +37,14 @@ export interface PlatformTlaSpecsOptions {
 	readonly testFileUrl: string;
 	/** Optional explicit package root directory; defaults to the parent of `testFileUrl`. */
 	readonly packageRoot?: string | undefined;
-	/** Minimum number of colocated `.verify.tla.ts` specs expected to be discovered under `src/` (default `1`). */
+	/** Minimum number of colocated `.verify.tla.ts` specs expected to be discovered under `src/` (default `1`), whatever `part` this file checks. */
 	readonly minSpecs?: number | undefined;
+	/**
+	 * The share of the package's specs this file checks, `[index, of]` from 1, where all of them in one file outlast a CI
+	 * shard: a file is the least a shard can take. The files are `tla-specs.<index>.test.ts`, and each checks that the
+	 * others are there.
+	 */
+	readonly part?: readonly [index: number, of: number] | undefined;
 	/** Maximum distinct states explored per spec (default `200_000`). */
 	readonly maxStates?: number | undefined;
 	/** Maximum BFS depth per spec (default `30`). */
@@ -70,6 +76,14 @@ export function collectVerifySpecs(
 	return found.toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
+/** Part `index` (from 1) of a sorted list shared by `of` files: every `of`-th entry, so each is in one part alone and a folder's costly specs are spread. */
+export function specsOfPart<A>(
+	specs: readonly A[],
+	[index, of]: readonly [index: number, of: number]
+): readonly A[] {
+	return specs.filter((_, at) => at % of === index - 1);
+}
+
 /**
  * Registers a Vitest suite that discovers every colocated `.verify.tla.ts` spec under a platform
  * package's `src/` tree, runs AST spec lint (`lintVerifySpec`), and exhaustively model-checks each spec with `tla-ts`.
@@ -81,6 +95,7 @@ export function describePlatformTlaSpecs(options: PlatformTlaSpecsOptions): void
 		options.packageRoot ?? resolve(dirname(fileURLToPath(options.testFileUrl)), '..');
 	const srcDir = join(packageRoot, 'src');
 	const specFiles = collectVerifySpecs(srcDir, packageRoot);
+	const { part } = options;
 	const minSpecs = options.minSpecs ?? 1;
 	const maxStates = options.maxStates ?? 200_000;
 	const maxDepth = options.maxDepth ?? 30;
@@ -91,7 +106,7 @@ export function describePlatformTlaSpecs(options: PlatformTlaSpecsOptions): void
 	const suiteIt = options.suite?.it ?? defaultIt;
 
 	suiteDescribe(
-		`${options.label} formal verification specifications (src/**/*.verify.tla.ts)`,
+		`${options.label} formal verification specifications (src/**/*.verify.tla.ts)${part === undefined ? '' : `, part ${part[0]} of ${part[1]}`}`,
 		() => {
 			suiteIt(
 				`discovers ${options.label} TLA+ specifications and locates the tla-ts backend`,
@@ -101,7 +116,20 @@ export function describePlatformTlaSpecs(options: PlatformTlaSpecsOptions): void
 				}
 			);
 
-			for (const spec of specFiles) {
+			if (part !== undefined)
+				suiteIt(`has a test file for each part of ${options.label}'s specifications`, () => {
+					const [index, of] = part;
+					const testFile = fileURLToPath(options.testFileUrl);
+					const files = Array.from({ length: of }, (_, at) => `tla-specs.${at + 1}.test.ts`);
+					suiteExpect(basename(testFile)).toBe(files[index - 1]);
+					suiteExpect(
+						readdirSync(dirname(testFile))
+							.filter((name) => /^tla-specs(?:\.\d+)?\.test\.ts$/.test(name))
+							.toSorted()
+					).toEqual(files.toSorted());
+				});
+
+			for (const spec of part === undefined ? specFiles : specsOfPart(specFiles, part)) {
 				suiteIt.live(
 					`verifies ${spec.name}`,
 					() =>
