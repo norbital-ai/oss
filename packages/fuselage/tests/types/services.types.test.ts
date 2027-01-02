@@ -6,7 +6,8 @@ import type {
 	DeliveryReport,
 	DriverEvent,
 	ImportStart,
-	PortFailure
+	PortFailure,
+	Sql
 } from '@norbital-ai/host-api';
 // Type corpus for the engine service contracts: each pinned member's parameters and answer, exactly. Never run,
 // only checked (`tsrs -p tests/tsconfig.json`): a Shape that drifts from its pin is a type error on its line.
@@ -27,6 +28,7 @@ import type {
 import type { EngineError } from '../../src/engine/errors.ts';
 import type { FuselageError } from '../../src/protocol/errors.ts';
 import type { Holder } from '../../src/engine/access/authority.ts';
+import type { Printed } from '../../src/engine/query/reader.ts';
 import type { Verb } from '../../src/engine/write/act.ts';
 import type { DeadlineTimer } from '@norbital-ai/host-api';
 import type { AiEvent, OpenAiChat } from '@norbital-ai/host-api';
@@ -80,6 +82,8 @@ is<
 	>
 >();
 is<Eq<Answer<ReadsShape['run']>, Effect.Effect<readonly Json[], EngineError>>>();
+// a compiled read is no statement: no database is handed one, so its rows are parsed by `read_composed` alone, once
+is<Eq<Printed extends Sql ? true : false, false>>();
 
 // ── writes: one planner request, its mode a sink; the batch path commits and owns key, expiry and retry ──
 is<Eq<keyof ActMode, 'sink' | 'pending' | 'carriedBy' | 'sync'>>();

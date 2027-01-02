@@ -78,11 +78,10 @@ import { actor_ref } from '../access/actor.ts';
 import {
 	composable,
 	isComposable,
-	isPrinted,
-	printed,
 	readOptions,
 	reads_i18n,
-	resolverOf
+	resolverOf,
+	type Printed
 } from './reader.ts';
 import {
 	checkStrictRootBounds,
@@ -303,7 +302,7 @@ const decodeComposedRow = Schema.decodeUnknownEffect(
 		j: Schema.fromJsonString(Schema.Array(Schema.Json))
 	})
 );
-/** A printed row (`printed`): its one JSON text, parsed. */
+/** A printed row (`Printed`): its one JSON text, parsed. */
 const decodePrintedRows = Schema.decodeUnknownEffect(
 	Schema.Array(Schema.Struct({ j: Schema.NullOr(Schema.fromJsonString(Schema.Json)) }))
 );
@@ -1258,28 +1257,26 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 				n: number;
 			}
 		>();
-		const mergedSql: Sql[] = [];
+		const mergedSql: Printed[] = [];
 		const gets = irs.flatMap((ir, i) => (ir.kind === 'get' ? [[ir, i] as const] : []));
 		for (const g of Map.groupBy(gets, ([ir]) =>
 			JSON.stringify([ir.model, ir.select, ir.query])
 		).values()) {
 			const first = g[0];
 			if (g.length < 2 || first === undefined) continue;
-			mergedSql.push(
-				composable(
-					printed(
-						yield* compileGets(
-							cat,
-							first[0].model,
-							g.map(([ir]) => ir.id),
-							first[0].select,
-							first[0].query ?? DEFAULT_QUERY,
-							reader,
-							bindings
-						)
+			mergedSql.push({
+				printed: composable(
+					yield* compileGets(
+						cat,
+						first[0].model,
+						g.map(([ir]) => ir.id),
+						first[0].select,
+						first[0].query ?? DEFAULT_QUERY,
+						reader,
+						bindings
 					)
 				)
-			);
+			});
 			g.forEach(([, i], n) => merged.set(i, { s: mergedSql.length - 1, n }));
 		}
 		// history reads of one model, query and fold are one read of every record they name
@@ -1327,8 +1324,8 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			}),
 			{ concurrency: 'unbounded' }
 		);
-		const statements: Sql[] = plans.flatMap((p) =>
-			p._tag === 'compiled' ? [composable(printed(p.compiled.sql))] : []
+		const statements: (Sql | Printed)[] = plans.flatMap((p) =>
+			p._tag === 'compiled' ? [{ printed: composable(p.compiled.sql) }] : []
 		);
 		const base = statements.length;
 		statements.push(...mergedSql);
@@ -1502,7 +1499,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 }
 /**
  * A batch's composable statements as one statement. Each one's rows fold into one JSON array text beside its ordinal: a
- * printed read's rows (`printed`, each one JSON text) joined as they are, any other's each row as its `to_jsonb`; so N
+ * printed read's rows (`Printed`, each one JSON text) joined as they are, any other's each row as its `to_jsonb`; so N
  * reads cost one statement and one snapshot, and every answer is parsed once, here. Any other statement rides the same
  * round trip as itself. Placeholders are renumbered into one parameter list (compiled reads bind only `$n`
  * placeholders; their literals hold no `$<digit>`); past the bind cap or the sub-select cap the batch continues in a
@@ -1510,9 +1507,11 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
  */
 export const read_composed = Effect.fn('Fuselage.read_composed')(function* (
 	db: TenantDb,
-	statements: readonly Sql[]
+	asked: readonly (Sql | Printed)[]
 ) {
 	const corrupt = (message: string) => Effect.fail(DbError.make('22P02', message));
+	const statements = asked.map((one) => ('printed' in one ? one.printed : one));
+	const printed = new Set(asked.flatMap((one, i) => ('printed' in one ? [i] : [])));
 	/** A printed read's rows, each its JSON parsed: the answer decoded as one value. */
 	const parsed = (rows: readonly unknown[]) =>
 		decodePrintedRows(rows).pipe(
@@ -1527,11 +1526,8 @@ export const read_composed = Effect.fn('Fuselage.read_composed')(function* (
 			return yield* corrupt('The read batch returned an incomplete answer.');
 		const answers: Rows[] = [];
 		for (const [index, rows] of result.entries()) {
-			const statement = statements[index];
 			answers.push(
-				statement !== undefined && isPrinted(statement)
-					? { rows: yield* parsed(rows.rows), affected: rows.affected }
-					: rows
+				printed.has(index) ? { rows: yield* parsed(rows.rows), affected: rows.affected } : rows
 			);
 		}
 		return answers;
@@ -1566,7 +1562,7 @@ export const read_composed = Effect.fn('Fuselage.read_composed')(function* (
 						(match, n: string | undefined) => (n === undefined ? match : `$${Number(n) + offset}`)
 					);
 		parts.push(
-			`SELECT ${m} AS m, (SELECT ${isPrinted(s) ? `'[' || coalesce(string_agg(coalesce(s.j, 'null'), ', '), '') || ']'` : `coalesce(jsonb_agg(to_jsonb(s)), '[]'::jsonb)::text`} FROM (${text}) s) AS j`
+			`SELECT ${m} AS m, (SELECT ${printed.has(m) ? `'[' || coalesce(string_agg(coalesce(s.j, 'null'), ', '), '') || ']'` : `coalesce(jsonb_agg(to_jsonb(s)), '[]'::jsonb)::text`} FROM (${text}) s) AS j`
 		);
 		params.push(...s.params);
 	}
@@ -1585,12 +1581,11 @@ export const read_composed = Effect.fn('Fuselage.read_composed')(function* (
 					DbError.make('22P02', `The composed read answer is invalid: ${error.message}`)
 				)
 			);
-			const statement = statements[decoded.m];
-			if (statement === undefined)
+			if (statements[decoded.m] === undefined)
 				return yield* corrupt('The composed read answer is out of bounds.');
 			if (out[decoded.m] !== undefined)
 				return yield* corrupt('The composed read returned a duplicate answer.');
-			const rows = isPrinted(statement)
+			const rows = printed.has(decoded.m)
 				? decoded.j.map((j) => ({ j }))
 				: yield* decodeRecords(decoded.j).pipe(
 						Effect.mapError((error) =>
@@ -1600,10 +1595,10 @@ export const read_composed = Effect.fn('Fuselage.read_composed')(function* (
 			out[decoded.m] = { rows, affected: rows.length };
 		}
 	}
-	for (const [n, [i, statement]] of others.entries()) {
+	for (const [n, [i]] of others.entries()) {
 		const result = res[composed.length + n];
 		if (result === undefined) return yield* corrupt('The read returned no statement answer.');
-		out[i] = isPrinted(statement)
+		out[i] = printed.has(i)
 			? { rows: yield* parsed(result.rows), affected: result.affected }
 			: result;
 	}

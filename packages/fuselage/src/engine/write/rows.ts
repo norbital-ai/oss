@@ -19,7 +19,7 @@ import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import type { EngineError } from '../errors.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { read_composed, read_engine, ReadDeps, readTargets } from '../query/engine.ts';
-import { composable, printed, readOptions, scopeOf } from '../query/reader.ts';
+import { composable, readOptions, scopeOf } from '../query/reader.ts';
 import type { Bridge } from '../services.ts';
 import type { Item } from './flatten.ts';
 import { CommitAnswer, LOST_OUTCOME } from './result.ts';
@@ -106,7 +106,7 @@ export const readRows = Effect.fn('Fuselage.readRows')(function* (
 							}
 			}
 		).pipe(
-			Effect.map((statement) => composable(printed(statement))),
+			Effect.map((statement) => ({ printed: composable(statement) })),
 			Effect.mapError(from_store)
 		);
 	});
@@ -199,9 +199,9 @@ export const wireRows = Effect.fn('Fuselage.wireRows')(function* (
 		select,
 		readOptions({ as: 'workspace' }, b, asOfApproved ? { sources: new Map([[c, baseSource]]) } : {})
 	).pipe(Effect.mapError(from_store));
-	const mainRead = asOfApproved
-		? printed(overHeldBasesSql(cat, compiled, c, baseSource))
-		: composable(printed(compiled));
+	const mainRead = {
+		printed: asOfApproved ? overHeldBasesSql(cat, compiled, c, baseSource) : composable(compiled)
+	};
 	// a write reads every stored layer it may touch, whatever its caller's queries show: the caller's write scope
 	// picks the rows alone
 	const [res, within] = yield* read_composed(db, [
@@ -209,8 +209,8 @@ export const wireRows = Effect.fn('Fuselage.wireRows')(function* (
 		...(writeScope === undefined || preds === undefined
 			? []
 			: [
-					composable(
-						printed(
+					{
+						printed: composable(
 							yield* compile_gets(
 								cat,
 								c,
@@ -222,7 +222,7 @@ export const wireRows = Effect.fn('Fuselage.wireRows')(function* (
 								}
 							).pipe(Effect.mapError(from_store))
 						)
-					)
+					}
 				])
 	]);
 	if (res === undefined)

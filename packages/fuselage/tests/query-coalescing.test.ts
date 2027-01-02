@@ -167,3 +167,72 @@ it.effect(
 				expect(text.split('(SELECT ').length - 1).toBeLessThanOrEqual(LIMITS.statement.selects);
 		})
 );
+
+it.effect(
+	'a compiled read answers its rows, parsed once, over a reader that composes what it is sent',
+	() =>
+		Effect.gen(function* () {
+			// PostgreSQL as both levels ask it: a statement alone answers its rows, a composed one a JSON array a member
+			const order = { id: 'o1', lines: [{ id: 'l1' }] };
+			const calls: (readonly Sql[])[] = [];
+			const db = TenantDb.typed({
+				read: (statements) =>
+					Effect.sync(() => {
+						calls.push(statements);
+						return statements.map(({ text, params }) => {
+							const members = text.split('\nUNION ALL\n');
+							const rows = text.startsWith('SELECT 0 AS m')
+								? members.map((member, m) => ({
+										m,
+										j: member.includes('string_agg')
+											? JSON.stringify([order, null])
+											: member.includes('AS n')
+												? JSON.stringify([{ n: params[m] ?? null }])
+												: JSON.stringify([{ j: JSON.stringify(order) }, { j: null }])
+									}))
+								: text.includes('AS n')
+									? [{ n: params[0] ?? null }]
+									: [{ j: JSON.stringify(order) }, { j: null }];
+							return { rows, affected: rows.length };
+						});
+					}),
+				write: unused,
+				transaction: unused
+			});
+			const read = (n: number) => ({ text: 'SELECT r.j FROM r WHERE r.n = $1', params: [n] });
+			const rows = [{ j: order }, { j: null }];
+			const answered = (answers: readonly { readonly rows: readonly unknown[] }[]) =>
+				answers.map((answer) => answer.rows);
+
+			// a write's one read, alone in its wave, whether it may be folded or not
+			const alone = yield* coalescing(db, 1);
+			expect(answered(yield* read_composed(alone, [{ printed: composable(read(1)) }]))).toEqual([
+				rows
+			]);
+			expect(answered(yield* read_composed(alone, [{ printed: read(1) }]))).toEqual([rows]);
+			// two reads of one batch, folded before the reader has them
+			expect(
+				answered(
+					yield* read_composed(alone, [
+						{ printed: composable(read(1)) },
+						{ printed: composable(read(2)) }
+					])
+				)
+			).toEqual([rows, rows]);
+			expect(calls.map((batch) => batch.length)).toEqual([1, 1, 1]);
+
+			// one read beside another participant's, folded by the reader itself
+			const shared = yield* coalescing(db, 2);
+			const [mine, other] = yield* Effect.all(
+				[
+					read_composed(shared, [{ printed: composable(read(1)) }]),
+					shared.read([composable(sql(7))])
+				],
+				{ concurrency: 'unbounded' }
+			);
+			expect(answered(mine)).toEqual([rows]);
+			expect(answered(other)).toEqual([[{ n: 7 }]]);
+			expect(calls).toHaveLength(4);
+			expect(calls[3]).toHaveLength(1);
+		})
+);

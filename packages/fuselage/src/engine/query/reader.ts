@@ -104,13 +104,11 @@ export function readOptions(
 }
 
 const composableStatements = new WeakSet<Sql>();
-const printedStatements = new WeakSet<Sql>();
-/** Mark a compiled read: each of its rows is one JSON text (`j`), parsed once when its answer arrives (`read_composed`). */
-export const printed = <S extends Sql>(statement: S): S => {
-	printedStatements.add(statement);
-	return statement;
-};
-export const isPrinted = (statement: Sql): boolean => printedStatements.has(statement);
+/**
+ * A compiled read, each of its rows one JSON text (`j`). It is no statement a database takes: `read_composed` sends the
+ * one it holds and parses the rows, so a database that composes reads itself (`coalescing`) never parses them too.
+ */
+export type Printed = { readonly printed: Sql };
 /** Mark a compiled read as safe to fold into the batch's SQL statement. */
 export const composable = <S extends Sql>(statement: S): S => {
 	composableStatements.add(statement);
